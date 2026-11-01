@@ -1,7 +1,7 @@
-import { useRef, useState, type FormEvent } from "react";
+import { type FormEvent, useRef, useState } from "react";
+import { useAuth } from "@/app/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { useAuth } from "@/app/auth-provider";
 import { ApiClientError } from "@/lib/api/client";
 
 export function LoginPage() {
@@ -88,8 +88,14 @@ function loginErrorMessage(error: unknown) {
     if (error.status === 429) {
       return "Too many sign-in attempts. Wait a while before trying again.";
     }
+    if (error.status === 403) {
+      return "Sign-in was blocked by a security policy. Contact your administrator.";
+    }
     if (error.code === "NETWORK_ERROR") {
       return "The service could not be reached. Check your connection and try again.";
+    }
+    if (error.status >= 500) {
+      return "The sign-in service is temporarily unavailable. Try again later.";
     }
   }
 

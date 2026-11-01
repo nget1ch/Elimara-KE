@@ -1,4 +1,3 @@
-import { resolve } from "node:path";
 import {
   createDatabaseClient,
   PrismaAdmissionsStore,
@@ -12,11 +11,10 @@ import {
   PrismaSchoolOperationsStore,
   PrismaStaffStore,
 } from "@elimara/database";
-import dotenv from "dotenv";
 import pino from "pino";
 import { ZodError } from "zod";
 import { createApp } from "./app.js";
-import { parseEnvironment } from "./config/env.js";
+import { loadEnvironment, parseEnvironment } from "./config/env.js";
 import { createRequestLogger } from "./http/middleware/request-logger.js";
 import { executeWithTimeout } from "./http/utils/timeout.js";
 import { AdmissionsService } from "./modules/admissions/admissions-service.js";
@@ -39,8 +37,7 @@ import { StaffService } from "./modules/staff/staff-service.js";
 import { TimetableService } from "./modules/timetable/timetable-service.js";
 
 async function startServer() {
-  dotenv.config();
-  dotenv.config({ path: resolve(process.cwd(), "../../.env") });
+  loadEnvironment();
   const config = parseEnvironment(process.env);
   const logger = pino({ level: config.LOG_LEVEL });
   const maskedDbUrl = config.DATABASE_URL.replace(/:[^:@]+@/, ":***@");

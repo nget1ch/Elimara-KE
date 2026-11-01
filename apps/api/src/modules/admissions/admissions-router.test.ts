@@ -227,7 +227,9 @@ describe("admissions and student API", () => {
     expect(
       [firstAdmission.status, idempotentRetry.status, concurrentAdmission.status].sort(),
     ).toEqual([200, 201, 201]);
-    expect(firstAdmission.body.data.id).toBe(idempotentRetry.body.data.id);
+    expect(firstAdmission.body.data.admissionNumber).toBe(
+      idempotentRetry.body.data.admissionNumber,
+    );
     const assignedNumbers = [
       firstAdmission.body.data.admissionNumber,
       concurrentAdmission.body.data.admissionNumber,

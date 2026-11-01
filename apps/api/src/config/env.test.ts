@@ -1,5 +1,6 @@
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseEnvironment } from "./env.js";
+import { loadEnvironment, parseEnvironment, resolveEnvironmentFiles } from "./env.js";
 
 const validEnvironment = {
   DATABASE_URL: "postgresql://user:password@localhost:5432/elimara",
@@ -52,5 +53,37 @@ describe("parseEnvironment", () => {
         CORS_ORIGINS: "https://school.example/path",
       }),
     ).toThrow();
+  });
+});
+
+describe("resolveEnvironmentFiles and loadEnvironment", () => {
+  it("resolves existing .env files independent of the current working directory", () => {
+    const srcConfigDir = resolve(process.cwd(), "src/config");
+    const distConfigDir = resolve(process.cwd(), "dist/config");
+    const foreignCwd = resolve(process.cwd(), "../..");
+
+    const fromSrc = resolveEnvironmentFiles(srcConfigDir, foreignCwd);
+    const fromDist = resolveEnvironmentFiles(distConfigDir, foreignCwd);
+
+    expect(fromSrc.length).toBeGreaterThanOrEqual(1);
+    expect(fromDist.length).toBeGreaterThanOrEqual(1);
+    expect(fromSrc.some((path) => path.endsWith(".env"))).toBe(true);
+    expect(fromDist.some((path) => path.endsWith(".env"))).toBe(true);
+  });
+
+  it("supports running from both workspace root and apps/api directory", () => {
+    const srcDir = resolve(process.cwd(), "src");
+    const workspaceRoot = resolve(process.cwd(), "../..");
+    const packageRoot = resolve(process.cwd());
+
+    const fromRoot = resolveEnvironmentFiles(srcDir, workspaceRoot);
+    const fromPackage = resolveEnvironmentFiles(srcDir, packageRoot);
+
+    expect(fromRoot).toEqual(fromPackage);
+  });
+
+  it("loads environment files safely without throwing", () => {
+    const loaded = loadEnvironment();
+    expect(Array.isArray(loaded)).toBe(true);
   });
 });

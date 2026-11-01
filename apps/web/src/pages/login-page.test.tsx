@@ -73,9 +73,37 @@ describe("LoginPage", () => {
     fireEvent.submit(loginForm());
 
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "We couldn't sign you in. Check your details and try again.",
+      "The sign-in service is temporarily unavailable. Try again later.",
     );
     expect(screen.queryByText("Database connection string leaked by upstream.")).toBeNull();
+  });
+
+  it("explains when sign-in is blocked without exposing server details", async () => {
+    authMock.login.mockRejectedValue(
+      new ApiClientError("Origin is not allowed.", 403, "ORIGIN_NOT_ALLOWED"),
+    );
+    render(<LoginPage />);
+
+    fireEvent.submit(loginForm());
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Sign-in was blocked by a security policy. Contact your administrator.",
+    );
+    expect(screen.queryByText("Origin is not allowed.")).toBeNull();
+  });
+
+  it("reports service-unavailable responses without exposing server details", async () => {
+    authMock.login.mockRejectedValue(
+      new ApiClientError("Database is unavailable.", 503, "SERVICE_NOT_READY"),
+    );
+    render(<LoginPage />);
+
+    fireEvent.submit(loginForm());
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The sign-in service is temporarily unavailable. Try again later.",
+    );
+    expect(screen.queryByText("Database is unavailable.")).toBeNull();
   });
 
   it("prevents duplicate requests and disables fields while sign-in is pending", async () => {

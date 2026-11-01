@@ -398,4 +398,65 @@ describe("AppRouter dashboard entry", () => {
     expect(await screen.findByText("Current route: /students")).toBeTruthy();
     expect(screen.queryByText("Student dashboard")).toBeNull();
   });
+
+  it("redirects unauthenticated visitors to the login route", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(401, {
+        error: { code: "UNAUTHENTICATED", message: "Unauthorized" },
+      }),
+    );
+
+    renderAppRouter("/dashboard", true);
+
+    expect(await screen.findByText("Sign in to Elimara")).toBeTruthy();
+    expect(await screen.findByText("Current route: /login")).toBeTruthy();
+  });
+
+  it("displays unauthorized state when an authenticated user has no active school access", async () => {
+    mockIdentity([]);
+
+    renderAppRouter("/dashboard");
+
+    expect(await screen.findByText("No active school access")).toBeTruthy();
+    expect(await screen.findByText(/Ask your school administrator to grant access\./)).toBeTruthy();
+  });
+
+  it.each([
+    "/academic-dean",
+    "/principal",
+    "/headteacher",
+    "/bursar",
+    "/registrar",
+    "/librarian",
+    "/hr",
+    "/staff-manager",
+  ])(
+    "does not infer a role dashboard from guessed path %s and falls back to dashboard",
+    async (path) => {
+      mockIdentity([{ id: "school-1", name: "Authorized School", permissions: [] }]);
+
+      renderAppRouter(path, true);
+
+      expect(await screen.findByText("School dashboard content")).toBeTruthy();
+      expect(await screen.findByText("Current route: /dashboard")).toBeTruthy();
+    },
+  );
+
+  it("renders only authorized navigation items matching real registered routes", async () => {
+    mockIdentity([
+      {
+        id: "school-1",
+        name: "Authorized School",
+        permissions: ["admissions.application.read", "academics.configuration.read"],
+      },
+    ]);
+
+    renderAppRouter("/dashboard");
+
+    expect(await screen.findByRole("link", { name: "Dashboard" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Admissions" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Academics" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Finance" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Staff" })).toBeNull();
+  });
 });

@@ -1,3 +1,7 @@
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
 import { z } from "zod";
 
 const postgresUrl = z
@@ -67,4 +71,50 @@ export type AppConfig = z.infer<typeof environmentSchema>;
 
 export function parseEnvironment(environment: NodeJS.ProcessEnv): AppConfig {
   return environmentSchema.parse(environment);
+}
+
+export function resolveEnvironmentFiles(
+  currentModuleDir: string = dirname(fileURLToPath(import.meta.url)),
+  cwd: string = process.cwd(),
+): string[] {
+  const normalized = currentModuleDir.replace(/\\/g, "/");
+  const parts = normalized.split("/");
+  const apiIndex = parts.lastIndexOf("api");
+
+  let packageRoot: string;
+  let workspaceRoot: string;
+
+  if (apiIndex !== -1 && apiIndex >= 2 && parts[apiIndex - 1] === "apps") {
+    packageRoot = resolve(parts.slice(0, apiIndex + 1).join("/"));
+    workspaceRoot = resolve(parts.slice(0, apiIndex - 1).join("/"));
+  } else {
+    packageRoot = resolve(currentModuleDir, "..");
+    workspaceRoot = resolve(currentModuleDir, "../../..");
+  }
+
+  const candidates = [
+    resolve(workspaceRoot, ".env"),
+    resolve(packageRoot, ".env"),
+    resolve(cwd, ".env"),
+  ];
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const candidate of candidates) {
+    const normalizedCandidate = resolve(candidate);
+    const key = normalizedCandidate.toLowerCase();
+    if (!seen.has(key) && existsSync(normalizedCandidate)) {
+      seen.add(key);
+      result.push(normalizedCandidate);
+    }
+  }
+  return result;
+}
+
+export function loadEnvironment(currentModuleDir?: string, cwd?: string): string[] {
+  const paths = resolveEnvironmentFiles(currentModuleDir, cwd);
+  for (const path of paths) {
+    dotenv.config({ path });
+  }
+  return paths;
 }
