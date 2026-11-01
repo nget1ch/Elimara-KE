@@ -154,8 +154,17 @@ startServer().catch((error: unknown) => {
           message: issue.message,
         }))
       : undefined;
+  const errorMessage = error instanceof Error ? error.message : String(error);
+  const errorStack = error instanceof Error ? error.stack : undefined;
   console.error(
-    JSON.stringify({ level: "error", errorName, message: "API startup failed", issues }),
+    JSON.stringify({
+      level: "error",
+      errorName,
+      errorMessage,
+      errorStack,
+      message: "API startup failed",
+      issues,
+    }),
   );
   process.exitCode = 1;
 });

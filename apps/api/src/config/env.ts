@@ -18,8 +18,15 @@ const environmentSchema = z.object({
     .regex(/^[A-Za-z0-9_-]{1,64}$/)
     .default("elimara_csrf"),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(12),
-  COOKIE_SAME_SITE: z.enum(["strict", "lax", "none"]).default("lax"),
-  COOKIE_DOMAIN: z.string().min(1).optional(),
+  COOKIE_SAME_SITE: z
+    .string()
+    .default("lax")
+    .transform((value) => value.toLowerCase())
+    .pipe(z.enum(["strict", "lax", "none"])),
+  COOKIE_DOMAIN: z
+    .string()
+    .transform((value) => (value.trim() === "" ? undefined : value.trim()))
+    .optional(),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
   RATE_LIMIT_HMAC_KEY: z.string().min(32),
   PLATFORM_MFA_ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/),
@@ -28,19 +35,26 @@ const environmentSchema = z.object({
     .string()
     .default("")
     .transform((value) =>
-      value.trim() === "" ? [] : value.split(",").map((origin) => origin.trim()),
+      value
+        .split(",")
+        .map((origin) => origin.trim().replace(/\/+$/, ""))
+        .filter((origin) => origin.length > 0),
     )
     .pipe(
       z.array(
-        z.url().refine((value) => {
-          const url = new URL(value);
-          return (
-            (url.protocol === "http:" || url.protocol === "https:") &&
-            url.origin === value &&
-            url.pathname === "/" &&
-            url.search === "" &&
-            url.hash === ""
-          );
+        z.string().refine((value) => {
+          try {
+            const url = new URL(value);
+            return (
+              (url.protocol === "http:" || url.protocol === "https:") &&
+              url.origin === value &&
+              (url.pathname === "/" || url.pathname === "") &&
+              url.search === "" &&
+              url.hash === ""
+            );
+          } catch {
+            return false;
+          }
         }, "Each CORS origin must be an HTTP(S) origin without a path, query, or fragment"),
       ),
     ),
