@@ -40,6 +40,26 @@ describe("LoginPage", () => {
     expect(password.getAttribute("maxlength")).toBe("1024");
   });
 
+  it("toggles password visibility when the view password button is clicked", () => {
+    render(<LoginPage />);
+
+    const passwordInput = screen.getByLabelText("Password");
+    const toggleButton = screen.getByRole("button", { name: "View password" });
+
+    expect(passwordInput.getAttribute("type")).toBe("password");
+    expect(toggleButton.getAttribute("title")).toBe("View password");
+
+    fireEvent.click(toggleButton);
+
+    expect(passwordInput.getAttribute("type")).toBe("text");
+    expect(screen.getByRole("button", { name: "Hide password" })).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide password" }));
+
+    expect(passwordInput.getAttribute("type")).toBe("password");
+    expect(screen.getByRole("button", { name: "View password" })).toBeDefined();
+  });
+
   it("shows a generic invalid-credentials message instead of server details", async () => {
     authMock.login.mockRejectedValue(
       new ApiClientError("A private or server-provided message.", 401, "INVALID_CREDENTIALS"),
@@ -131,6 +151,9 @@ describe("LoginPage", () => {
     );
     expect(screen.getByRole("textbox", { name: "Email" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByLabelText("Password").hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "View password" }).hasAttribute("disabled")).toBe(
+      true,
+    );
 
     await act(async () => resolveLogin());
   });

@@ -1,3 +1,4 @@
+import { Eye, EyeOff } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import { useAuth } from "@/app/auth-provider";
 import { Button } from "@/components/ui/button";
@@ -8,6 +9,7 @@ export function LoginPage() {
   const { login, error: sessionError } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -57,19 +59,38 @@ export function LoginPage() {
                 onChange={(event) => setEmail(event.target.value)}
               />
             </label>
-            <label className="block space-y-1.5 text-sm">
-              <span>Password</span>
-              <input
-                autoComplete="current-password"
-                className="h-10 w-full rounded-md border border-input bg-background px-3"
-                disabled={submitting}
-                maxLength={1024}
-                required
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </label>
+            <div className="space-y-1.5 text-sm">
+              <label htmlFor="password" className="block">
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="password"
+                  autoComplete="current-password"
+                  className="h-10 w-full rounded-md border border-input bg-background pl-3 pr-10"
+                  disabled={submitting}
+                  maxLength={1024}
+                  required
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+                <button
+                  type="button"
+                  aria-label={showPassword ? "Hide password" : "View password"}
+                  title={showPassword ? "Hide password" : "View password"}
+                  disabled={submitting}
+                  className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 rounded-r-md disabled:pointer-events-none disabled:opacity-50"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            </div>
             <Button className="w-full" disabled={submitting} type="submit">
               {submitting ? "Signing in..." : "Sign in"}
             </Button>
