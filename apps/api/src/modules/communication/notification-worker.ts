@@ -191,7 +191,11 @@ export class NotificationWorker {
       .then(
         () => {},
         (error: unknown) => {
-          this.onError(error instanceof Error ? error.name : "UnknownError");
+          this.onError(
+            error instanceof Error
+              ? `${error.name}: ${error.message}`
+              : "UnknownError",
+          );
         },
       )
       .finally(() => {

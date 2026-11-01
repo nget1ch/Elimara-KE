@@ -43,6 +43,8 @@ async function startServer() {
   dotenv.config({ path: resolve(process.cwd(), "../../.env") });
   const config = parseEnvironment(process.env);
   const logger = pino({ level: config.LOG_LEVEL });
+  const maskedDbUrl = config.DATABASE_URL.replace(/:[^:@]+@/, ":***@");
+  logger.info({ database: maskedDbUrl, dbTimeout: config.DATABASE_READY_TIMEOUT_MS }, "Database target configured");
   const database = createDatabaseClient(config.DATABASE_URL);
   const identityStore = new PrismaIdentityStore(database);
   const admissionsStore = new PrismaAdmissionsStore(database);
@@ -90,13 +92,24 @@ async function startServer() {
   notificationWorker.start();
   const app = createApp(config, {
     checkDatabase: async () => {
-      await executeWithTimeout(
-        async () => {
-          await database.$queryRaw`SELECT 1`;
-        },
-        config.DATABASE_READY_TIMEOUT_MS,
-        "Database readiness check timed out.",
-      );
+      try {
+        await executeWithTimeout(
+          async () => {
+            await database.$queryRaw`SELECT 1`;
+          },
+          config.DATABASE_READY_TIMEOUT_MS,
+          "Database readiness check timed out.",
+        );
+      } catch (error) {
+        logger.error(
+          {
+            errorName: error instanceof Error ? error.name : "UnknownError",
+            message: error instanceof Error ? error.message : String(error),
+          },
+          "Database readiness check failed",
+        );
+        throw error;
+      }
     },
     logger: createRequestLogger(config, logger),
     authService,

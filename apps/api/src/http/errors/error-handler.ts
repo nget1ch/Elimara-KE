@@ -43,7 +43,11 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, request, respo
 
   if (statusCode >= 500) {
     request.log.error(
-      { requestId, errorName: error instanceof Error ? error.name : "UnknownError" },
+      {
+        requestId,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+        errorMessage: error instanceof Error ? error.message : String(error),
+      },
       "Unhandled request error",
     );
   }
