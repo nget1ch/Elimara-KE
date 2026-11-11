@@ -59,3 +59,28 @@ export type PlatformMfaStatus = {
   enrolled: boolean;
   sessionVerified: boolean;
 };
+
+export type PlatformRole =
+  | "PLATFORM_OWNER"
+  | "PLATFORM_ADMINISTRATOR"
+  | "PLATFORM_SECURITY_ADMINISTRATOR"
+  | "PLATFORM_ANALYST"
+  | "PLATFORM_SUPPORT";
+
+export type PlatformAccess = {
+  access: "platform";
+  role: PlatformRole;
+};
+
+export type PlatformAssignmentStatus = "ACTIVE" | "INACTIVE" | "REVOKED" | "UNMAPPED";
+
+export type PlatformAdminDirectoryEntry = {
+  userId: string;
+  role: PlatformRole | null;
+  assignmentStatus: PlatformAssignmentStatus;
+  accountStatus: string;
+  grantedAt: string | null;
+  revokedAt: string | null;
+  email?: string;
+  mfaEnrolled?: boolean;
+};

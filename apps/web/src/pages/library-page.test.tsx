@@ -167,6 +167,7 @@ describe("LibraryPage", () => {
     const reportResponse = new Promise<Response>((resolve) => {
       resolveReport = resolve;
     });
+
     useAuthMock.mockReturnValue({
       school: {
         id: "school-1",
@@ -174,6 +175,7 @@ describe("LibraryPage", () => {
         permissions: ["library.reports.read"],
       },
     });
+
     fetchMock.mockImplementation((input) =>
       String(input).includes("/library/reports/loans?")
         ? reportResponse
@@ -246,6 +248,7 @@ describe("LibraryPage", () => {
           .length,
       ).toBe(2);
     });
+
   });
 
   it("shows loading, empty, and retryable API error states", async () => {
@@ -283,6 +286,7 @@ describe("LibraryPage", () => {
       return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
     });
 
+
     renderLibraryPage();
 
     expect(await screen.findByText("Catalog is empty")).toBeTruthy();
@@ -313,6 +317,7 @@ describe("LibraryPage", () => {
       );
     });
 
+
     renderLibraryPage();
 
     expect(await screen.findByText("No loans in this report range")).toBeTruthy();
@@ -330,6 +335,7 @@ describe("LibraryPage", () => {
       school: { id: "school-1", name: "Authorized School", permissions: [] },
     });
 
+
     renderLibraryPage();
 
     expect(screen.getByText("Library access unavailable")).toBeTruthy();
@@ -343,9 +349,11 @@ describe("LibraryPage", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: "Search title" }), {
       target: { value: "River" },
     });
+
     fireEvent.change(screen.getByRole("combobox", { name: "Category" }), {
       target: { value: "category-1" },
     });
+
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -353,6 +361,7 @@ describe("LibraryPage", () => {
         expect.any(Object),
       );
     });
+
   });
 
   it("loads book details from the item detail endpoint", async () => {
@@ -377,6 +386,7 @@ describe("LibraryPage", () => {
         permissions: ["library.catalog.read"],
       },
     });
+
     renderLibraryPage();
 
     await screen.findByText("Reference book");
@@ -414,6 +424,7 @@ describe("LibraryPage", () => {
       }
       return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
     });
+
 
     renderLibraryPage();
 
@@ -464,6 +475,7 @@ describe("LibraryPage", () => {
           jsonResponse(404, { error: { message: "Unexpected request" } }),
       );
     });
+
     renderLibraryPage();
     fireEvent.click(await screen.findByRole("button", { name: "View copies for Reference book" }));
     const dialog = await screen.findByRole("dialog");
@@ -487,6 +499,7 @@ describe("LibraryPage", () => {
         ).length,
       ).toBeGreaterThanOrEqual(2);
     });
+
   });
 
   it("shows a permission-denied state when the copy inventory API returns 403", async () => {
@@ -501,6 +514,7 @@ describe("LibraryPage", () => {
         defaultFetch?.(input) ?? jsonResponse(404, { error: { message: "Unexpected request" } }),
       );
     });
+
     renderLibraryPage();
     fireEvent.click(await screen.findByRole("button", { name: "View copies for Reference book" }));
 
@@ -523,8 +537,10 @@ describe("LibraryPage", () => {
         expect.any(Object),
       );
     });
-    expect(screen.getByText("2026-10-01 through 2026-10-15")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /export|download/i })).toBeNull();
+expect(screen.getByText("2026-10-01 through 2026-10-15")).toBeTruthy();
+expect(
+  await screen.findByRole("button", { name: /export csv/i }),
+).toBeTruthy();
   });
 
   it("rejects report ranges longer than the backend limit without requesting them", async () => {
@@ -552,6 +568,7 @@ describe("LibraryPage", () => {
         permissions: ["library.reports.read"],
       },
     });
+
     fetchMock.mockImplementation((input, init) => {
       if (String(input).includes("/library/reports/loans?")) {
         return Promise.resolve(
@@ -563,6 +580,7 @@ describe("LibraryPage", () => {
           jsonResponse(404, { error: { message: "Unexpected request" } }),
       );
     });
+
     renderLibraryPage();
 
     expect(await screen.findByText("Loan report access unavailable")).toBeTruthy();
@@ -589,6 +607,7 @@ describe("LibraryPage", () => {
         permissions: ["library.loans.read"],
       },
     });
+
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (url.includes("/library/loans?") && url.includes("status=RETURNED")) {
@@ -601,6 +620,7 @@ describe("LibraryPage", () => {
           jsonResponse(404, { error: { message: "Unexpected request" } }),
       );
     });
+
     renderLibraryPage();
 
     expect(await screen.findByText(returnedLoan.id)).toBeTruthy();
@@ -621,6 +641,7 @@ describe("LibraryPage", () => {
     const initialActiveResponse = new Promise<Response>((resolve) => {
       resolveInitialActive = resolve;
     });
+
     fetchMock.mockImplementation((input) => {
       const url = String(input);
       if (url.includes("/library/loans?") && url.includes("status=ACTIVE")) {
@@ -638,6 +659,7 @@ describe("LibraryPage", () => {
       }
       return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
     });
+
     useAuthMock.mockReturnValue({
       school: {
         id: "school-1",
@@ -645,6 +667,7 @@ describe("LibraryPage", () => {
         permissions: ["library.loans.read"],
       },
     });
+
 
     renderLibraryPage();
 
@@ -681,6 +704,7 @@ describe("LibraryPage", () => {
       }
       return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
     });
+
     useAuthMock.mockReturnValue({
       school: {
         id: "school-1",
@@ -688,6 +712,7 @@ describe("LibraryPage", () => {
         permissions: ["library.loans.read"],
       },
     });
+
 
     renderLibraryPage();
 
@@ -710,6 +735,7 @@ describe("LibraryPage", () => {
         permissions: ["library.loans.read"],
       },
     });
+
     fetchMock.mockImplementation((input) => {
       if (String(input).includes("/library/loans?")) {
         return Promise.resolve(
@@ -718,6 +744,7 @@ describe("LibraryPage", () => {
       }
       return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
     });
+
 
     renderLibraryPage();
 
@@ -752,6 +779,7 @@ describe("LibraryPage", () => {
         permissions: ["library.loans.read"],
       },
     });
+
     fetchMock.mockImplementation((input) => {
       const url = String(input);
       if (url.includes("/library/loans?") && url.includes("status=ACTIVE")) {
@@ -770,6 +798,7 @@ describe("LibraryPage", () => {
       return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
     });
 
+
     renderLibraryPage();
 
     const activeLoans = await screen.findByRole("table", { name: "Active school library loans" });
@@ -784,9 +813,11 @@ describe("LibraryPage", () => {
     fireEvent.change(screen.getByLabelText("Borrower profile ID"), {
       target: { value: "a0b8b1c0-0000-4000-8000-000000000001" },
     });
+
     fireEvent.change(screen.getByLabelText("Catalog item ID"), {
       target: { value: "a0b8b1c0-0000-4000-8000-000000000002" },
     });
+
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
 
     await waitFor(() => {
@@ -797,6 +828,7 @@ describe("LibraryPage", () => {
         expect.any(Object),
       );
     });
+
   });
 
   it("issues a book by backend UUIDs and displays only the server-confirmed loan", async () => {
@@ -805,6 +837,7 @@ describe("LibraryPage", () => {
     const checkoutResponse = new Promise<Response>((resolve) => {
       resolveCheckout = resolve;
     });
+
     const itemId = "a0b8b1c0-0000-4000-8000-000000000003";
     const copyId = "a0b8b1c0-0000-4000-8000-000000000004";
     const studentId = "a0b8b1c0-0000-4000-8000-000000000005";
@@ -821,6 +854,7 @@ describe("LibraryPage", () => {
         ],
       },
     });
+
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (url.includes("/library/catalog/items?")) {
@@ -854,6 +888,7 @@ describe("LibraryPage", () => {
           jsonResponse(404, { error: { message: "Unexpected request" } }),
       );
     });
+
     renderLibraryPage();
 
     fireEvent.click(await screen.findByRole("button", { name: "Issue book" }));
@@ -861,12 +896,15 @@ describe("LibraryPage", () => {
     fireEvent.change(within(dialog).getByLabelText("Borrower profile UUID"), {
       target: { value: studentId },
     });
+
     fireEvent.change(await within(dialog).findByLabelText("Book title"), {
       target: { value: itemId },
     });
+
     fireEvent.change(await within(dialog).findByLabelText("Active copy record"), {
       target: { value: copyId },
     });
+
     expect(within(dialog).queryByLabelText("Due date")).toBeNull();
     const checkoutForm = dialog.querySelector("form");
     if (!checkoutForm) throw new Error("Checkout form was not rendered.");
@@ -882,6 +920,7 @@ describe("LibraryPage", () => {
         ),
       ).toHaveLength(1);
     });
+
     resolveCheckout(
       jsonResponse(201, {
         data: {
@@ -910,6 +949,7 @@ describe("LibraryPage", () => {
       copyId,
       studentId,
     });
+
     await waitFor(() => {
       expect(
         fetchMock.mock.calls.filter(
@@ -928,6 +968,7 @@ describe("LibraryPage", () => {
         ).length,
       ).toBeGreaterThanOrEqual(2);
     });
+
   });
 
   it("blocks checkout when a selected copy lookup fails after cached data was loaded", async () => {
@@ -943,6 +984,7 @@ describe("LibraryPage", () => {
         permissions: ["library.catalog.read", "library.loans.manage"],
       },
     });
+
     fetchMock.mockImplementation((input, init) => {
       const url = new URL(String(input), window.location.origin);
       if (
@@ -973,6 +1015,7 @@ describe("LibraryPage", () => {
       }
       return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
     });
+
     const { queryClient } = renderLibraryPage();
 
     fireEvent.click(await screen.findByRole("button", { name: "Issue book" }));
@@ -980,22 +1023,28 @@ describe("LibraryPage", () => {
     fireEvent.change(within(dialog).getByLabelText("Borrower profile UUID"), {
       target: { value: studentId },
     });
+
     fireEvent.change(await within(dialog).findByLabelText("Book title"), {
       target: { value: itemId },
     });
+
     fireEvent.change(await within(dialog).findByLabelText("Active copy record"), {
       target: { value: copyId },
     });
+
     await act(async () => {
       await queryClient.invalidateQueries({
         queryKey: ["school-data", "school-1", `/library/catalog/items/${itemId}/copies`],
       });
+
     });
+
 
     expect(await within(dialog).findByText("Physical copies could not be loaded.")).toBeTruthy();
     const issueButton = within(dialog).getByRole<HTMLButtonElement>("button", {
       name: "Issue book",
     });
+
     expect(issueButton.disabled).toBe(true);
     const checkoutForm = dialog.querySelector("form");
     if (!checkoutForm) throw new Error("Checkout form was not rendered.");
@@ -1014,6 +1063,7 @@ describe("LibraryPage", () => {
         permissions: ["library.catalog.read", "library.loans.manage"],
       },
     });
+
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (url.includes("/library/catalog/items?")) {
@@ -1044,18 +1094,22 @@ describe("LibraryPage", () => {
           jsonResponse(404, { error: { message: "Unexpected request" } }),
       );
     });
+
     renderLibraryPage();
     fireEvent.click(await screen.findByRole("button", { name: "Issue book" }));
     const dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("Borrower profile UUID"), {
       target: { value: "a0b8b1c0-0000-4000-8000-000000000010" },
     });
+
     fireEvent.change(await within(dialog).findByLabelText("Book title"), {
       target: { value: itemId },
     });
+
     fireEvent.change(await within(dialog).findByLabelText("Active copy record"), {
       target: { value: copyId },
     });
+
     fireEvent.click(within(dialog).getByRole("button", { name: "Issue book" }));
 
     expect((await within(dialog).findByRole("alert")).textContent).toContain(
@@ -1085,6 +1139,7 @@ describe("LibraryPage", () => {
         permissions: ["library.loans.read", "library.loans.manage", "library.reports.read"],
       },
     });
+
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (url.includes("/library/loans?")) {
@@ -1107,6 +1162,7 @@ describe("LibraryPage", () => {
           jsonResponse(404, { error: { message: "Unexpected request" } }),
       );
     });
+
     renderLibraryPage();
 
     fireEvent.click(await screen.findByRole("button", { name: /^Return loan/ }));
@@ -1152,6 +1208,7 @@ describe("LibraryPage", () => {
           .length,
       ).toBeGreaterThanOrEqual(2);
     });
+
   });
 
   it("blocks return when active loans cannot be reloaded after a cached success", async () => {
@@ -1176,6 +1233,7 @@ describe("LibraryPage", () => {
         permissions: ["library.loans.read", "library.loans.manage"],
       },
     });
+
     fetchMock.mockImplementation((input, init) => {
       const url = new URL(String(input), window.location.origin);
       if (url.pathname.endsWith("/library/loans") && url.searchParams.get("status") === "ACTIVE") {
@@ -1208,6 +1266,7 @@ describe("LibraryPage", () => {
       }
       return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
     });
+
     const { queryClient } = renderLibraryPage();
 
     fireEvent.click(await screen.findByRole("button", { name: `Return loan ${loanId}` }));
@@ -1216,7 +1275,9 @@ describe("LibraryPage", () => {
       await queryClient.invalidateQueries({
         queryKey: ["school-data", "school-1", "/library/loans"],
       });
+
     });
+
 
     expect(
       await within(dialog).findByText(
@@ -1250,6 +1311,7 @@ describe("LibraryPage", () => {
         permissions: ["library.loans.read", "library.loans.manage"],
       },
     });
+
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (url.includes("/library/loans?")) {
@@ -1275,6 +1337,7 @@ describe("LibraryPage", () => {
           jsonResponse(404, { error: { message: "Unexpected request" } }),
       );
     });
+
     renderLibraryPage();
     fireEvent.click(await screen.findByRole("button", { name: /^Return loan/ }));
     const dialog = screen.getByRole("dialog");
@@ -1307,6 +1370,7 @@ describe("LibraryPage", () => {
         permissions: ["library.loans.read", "library.loans.manage", "library.reports.read"],
       },
     });
+
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (url.includes("/library/loans?")) {
@@ -1327,6 +1391,7 @@ describe("LibraryPage", () => {
           jsonResponse(404, { error: { message: "Unexpected request" } }),
       );
     });
+
     renderLibraryPage();
     fireEvent.click(await screen.findByRole("button", { name: /^Renew loan/ }));
     const dialog = screen.getByRole("dialog");
@@ -1367,6 +1432,7 @@ describe("LibraryPage", () => {
         permissions: ["library.loans.read", "library.loans.manage"],
       },
     });
+
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
       if (url.includes("/library/loans?")) {
@@ -1389,6 +1455,7 @@ describe("LibraryPage", () => {
           jsonResponse(404, { error: { message: "Unexpected request" } }),
       );
     });
+
     renderLibraryPage();
     fireEvent.click(await screen.findByRole("button", { name: /^Renew loan/ }));
     const dialog = screen.getByRole("dialog");
@@ -1406,6 +1473,7 @@ describe("LibraryPage", () => {
     const createResponse = new Promise<Response>((resolve) => {
       resolveCreate = resolve;
     });
+
     fetchMock.mockImplementation((input, init) => {
       if (
         String(input).endsWith("/library/catalog/items") &&
@@ -1418,6 +1486,7 @@ describe("LibraryPage", () => {
           jsonResponse(404, { error: { message: "Unexpected request" } }),
       );
     });
+
     renderLibraryPage();
 
     fireEvent.click(await screen.findByRole("button", { name: "Register book" }));
@@ -1425,15 +1494,19 @@ describe("LibraryPage", () => {
     fireEvent.change(within(dialog).getByLabelText("Title"), {
       target: { value: "New reference" },
     });
+
     fireEvent.change(within(dialog).getByLabelText("Author"), {
       target: { value: "A. Writer" },
     });
+
     fireEvent.change(within(dialog).getByLabelText("ISBN"), {
       target: { value: "9780000000001" },
     });
+
     fireEvent.change(within(dialog).getByLabelText("Category"), {
       target: { value: "category-1" },
     });
+
     const form = dialog.querySelector("form");
     if (!form) throw new Error("Book form was not rendered.");
     fireEvent.submit(form);
@@ -1448,6 +1521,7 @@ describe("LibraryPage", () => {
         ),
       ).toHaveLength(1);
     });
+
     const postCall = fetchMock.mock.calls.find(
       ([input, init]) =>
         String(input).endsWith("/library/catalog/items") &&
@@ -1460,6 +1534,7 @@ describe("LibraryPage", () => {
       isbn: "9780000000001",
       categoryId: "category-1",
     });
+
 
     resolveCreate(
       jsonResponse(201, {
@@ -1484,6 +1559,7 @@ describe("LibraryPage", () => {
         ).length,
       ).toBeGreaterThanOrEqual(2);
     });
+
   });
 
   it("edits an active book through PATCH without changing its category implicitly", async () => {
@@ -1511,6 +1587,7 @@ describe("LibraryPage", () => {
           jsonResponse(404, { error: { message: "Unexpected request" } }),
       );
     });
+
     renderLibraryPage();
 
     fireEvent.click(await screen.findByRole("button", { name: "Edit Reference book" }));
@@ -1518,6 +1595,7 @@ describe("LibraryPage", () => {
     fireEvent.change(within(dialog).getByLabelText("Title"), {
       target: { value: "Updated reference" },
     });
+
     fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     expect(await screen.findByText("Updated “Updated reference”.")).toBeTruthy();
@@ -1533,6 +1611,7 @@ describe("LibraryPage", () => {
       author: "School Library",
       isbn: null,
     });
+
   });
 
   it("validates required title before making a create request", async () => {

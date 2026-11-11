@@ -80,6 +80,46 @@ export const SYSTEM_PERMISSIONS: readonly SystemPermissionDefinition[] = [
     category: "students",
   },
   {
+    key: "students.transfer.read",
+    description: "View student transfer records and history",
+    category: "students",
+  },
+  {
+    key: "students.transfer.internal.initiate",
+    description: "Initiate an internal student placement transfer",
+    category: "students",
+  },
+  {
+    key: "students.transfer.internal.review",
+    description: "Review internal student placement transfers",
+    category: "students",
+  },
+  {
+    key: "students.transfer.outgoing.initiate",
+    description: "Initiate an inter-school outgoing student transfer",
+    category: "students",
+  },
+  {
+    key: "students.transfer.outgoing.review",
+    description: "Review outgoing inter-school student transfers",
+    category: "students",
+  },
+  {
+    key: "students.transfer.incoming.review",
+    description: "Accept or reject incoming inter-school student transfers",
+    category: "students",
+  },
+  {
+    key: "students.transfer.complete",
+    description: "Complete an approved student transfer",
+    category: "students",
+  },
+  {
+    key: "students.transfer.cancel",
+    description: "Cancel an eligible student transfer",
+    category: "students",
+  },
+  {
     key: "guardians.profile.read",
     description: "View guardian profiles, contacts, and linked student relationships",
     category: "guardians",

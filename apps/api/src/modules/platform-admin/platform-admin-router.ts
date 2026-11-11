@@ -3,13 +3,19 @@ import { z } from "zod";
 import type { AppConfig } from "../../config/env.js";
 import { ApiError } from "../../http/errors/api-error.js";
 import { validateRequest } from "../../http/middleware/validate-request.js";
+import type { PlatformPermission } from "../authorization/platform-permissions.js";
 import {
   requireAuthentication,
   requireCsrf,
-  requirePlatformAdmin,
+  requirePlatformAdminsRead,
+  requirePlatformAuditRead,
+  requirePlatformPermission,
 } from "../identity/auth-middleware.js";
 import type { AuthService } from "../identity/auth-service.js";
-import type { PlatformAdminService } from "./platform-admin-service.js";
+import type {
+  PlatformAdminRequestContext,
+  PlatformAdminService,
+} from "./platform-admin-service.js";
 
 const idParamsSchema = z.object({ id: z.uuid() }).strict();
 const schoolParamsSchema = z.object({ schoolId: z.uuid() }).strict();
@@ -18,6 +24,12 @@ const pageQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
   search: z.string().trim().min(1).max(100).optional(),
 });
+const directoryQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+    offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+  })
+  .strict();
 const schoolListQuerySchema = pageQuerySchema.extend({
   status: z.enum(["ACTIVE", "SUSPENDED", "CLOSED"]).optional(),
 });
@@ -42,7 +54,22 @@ const updateSchoolSchema = z
   })
   .strict()
   .refine((input) => Object.keys(input).length > 0, "Provide at least one field to update.");
-const statusSchema = z.object({ status: z.enum(["ACTIVE", "SUSPENDED", "CLOSED"]) }).strict();
+const statusSchema = z
+  .object({
+    status: z.enum(["ACTIVE", "SUSPENDED", "CLOSED"]),
+    reason: z.string().trim().min(1).max(500),
+    confirmed: z.boolean().optional(),
+  })
+  .strict()
+  .superRefine((input, context) => {
+    if (input.status !== "CLOSED" && input.confirmed !== undefined) {
+      context.addIssue({
+        code: "custom",
+        message: "Closure confirmation is only valid when closing a school.",
+        path: ["confirmed"],
+      });
+    }
+  });
 const entitlementSchema = z
   .record(
     z.string().regex(/^[a-z][a-z0-9_.-]{0,79}$/),
@@ -89,24 +116,28 @@ export function createPlatformAdminRouter(
     next();
   });
   const authenticate = requireAuthentication(authService, config);
-  const platformAdmin = requirePlatformAdmin(authService);
-  const protectedRoute = [authenticate, platformAdmin];
-  const writeRoute = [authenticate, requireCsrf(config), platformAdmin];
+  const protectedRoute = (permission: PlatformPermission) => [
+    authenticate,
+    requirePlatformPermission(authService, permission),
+  ];
+  const writeRoute = (permission: PlatformPermission) => [
+    authenticate,
+    requireCsrf(config),
+    requirePlatformPermission(authService, permission),
+  ];
 
   router.post(
     "/platform/mfa/enrollment",
     authenticate,
     requireCsrf(config),
+    requirePlatformPermission(authService, "platform.mfa.self.enroll", false),
     validateRequest({ body: mfaEnrollmentSchema }),
     endpoint(async (request, response) => {
-      const auth = authenticated(response);
       const body = mfaEnrollmentSchema.parse(request.body);
-      const result = await service.startTotpEnrollment({
-        userId: auth.user.id,
-        email: auth.user.email,
-        password: body.password,
-        requestId: requestId(response),
-      });
+      const result = await service.startTotpEnrollment(
+        platformContext(request, response),
+        body.password,
+      );
       response.setHeader("Cache-Control", "no-store");
       response.status(201).json({ data: result });
     }),
@@ -115,9 +146,9 @@ export function createPlatformAdminRouter(
   router.get(
     "/platform/mfa/status",
     authenticate,
-    endpoint(async (_request, response) => {
-      const auth = authenticated(response);
-      response.json({ data: await service.getTotpStatus(auth.user.id, auth.mfaVerifiedAt) });
+    requirePlatformPermission(authService, "platform.mfa.self.read", false),
+    endpoint(async (request, response) => {
+      response.json({ data: await service.getTotpStatus(platformContext(request, response)) });
     }),
   );
 
@@ -125,16 +156,13 @@ export function createPlatformAdminRouter(
     "/platform/mfa/enrollment/confirm",
     authenticate,
     requireCsrf(config),
+    requirePlatformPermission(authService, "platform.mfa.self.verify", false),
     validateRequest({ body: mfaCodeSchema }),
     endpoint(async (request, response) => {
-      const auth = authenticated(response);
-      await service.completeTotpEnrollment({
-        userId: auth.user.id,
-        sessionId: auth.sessionId,
-        code: mfaCodeSchema.parse(request.body).code,
-        requestId: requestId(response),
-        address: request.ip || "unknown",
-      });
+      await service.completeTotpEnrollment(
+        platformContext(request, response),
+        mfaCodeSchema.parse(request.body).code,
+      );
       response.status(204).end();
     }),
   );
@@ -143,35 +171,47 @@ export function createPlatformAdminRouter(
     "/platform/mfa/verify",
     authenticate,
     requireCsrf(config),
+    requirePlatformPermission(authService, "platform.mfa.self.verify", false),
     validateRequest({ body: mfaCodeSchema }),
     endpoint(async (request, response) => {
-      const auth = authenticated(response);
-      await service.verifyTotp({
-        userId: auth.user.id,
-        sessionId: auth.sessionId,
-        code: mfaCodeSchema.parse(request.body).code,
-        requestId: requestId(response),
-        address: request.ip || "unknown",
-      });
+      await service.verifyTotp(
+        platformContext(request, response),
+        mfaCodeSchema.parse(request.body).code,
+      );
       response.status(204).end();
     }),
   );
 
   router.get(
     "/platform/summary",
-    ...protectedRoute,
-    endpoint(async (_request, response) => {
-      response.json({ data: await service.getSummary() });
+    ...protectedRoute("platform.overview.read"),
+    endpoint(async (request, response) => {
+      response.json({ data: await service.getSummary(platformContext(request, response)) });
+    }),
+  );
+
+  router.get(
+    "/platform/admins",
+    authenticate,
+    requirePlatformAdminsRead(authService),
+    validateRequest({ query: directoryQuerySchema }),
+    endpoint(async (request, response) => {
+      const query = directoryQuerySchema.parse(request.query);
+      const page = await service.listPlatformAdmins(platformContext(request, response), query);
+      response.json({
+        data: page.items,
+        meta: { limit: query.limit, offset: query.offset, total: page.total },
+      });
     }),
   );
 
   router.get(
     "/platform/schools",
-    ...protectedRoute,
+    ...protectedRoute("platform.schools.read"),
     validateRequest({ query: schoolListQuerySchema }),
     endpoint(async (request, response) => {
       const query = schoolListQuerySchema.parse(request.query);
-      const page = await service.listSchools(query);
+      const page = await service.listSchools(platformContext(request, response), query);
       response.json({
         data: page.items,
         meta: { limit: query.limit, offset: query.offset, total: page.total },
@@ -181,39 +221,36 @@ export function createPlatformAdminRouter(
 
   router.post(
     "/platform/schools",
-    ...writeRoute,
+    ...writeRoute("platform.schools.create"),
     validateRequest({ body: createSchoolSchema }),
     endpoint(async (request, response) => {
-      const auth = authenticated(response);
-      const school = await service.createSchool({
-        ...createSchoolSchema.parse(request.body),
-        actorUserId: auth.user.id,
-        requestId: requestId(response),
-      });
+      const school = await service.createSchool(
+        platformContext(request, response),
+        createSchoolSchema.parse(request.body),
+      );
       response.status(201).json({ data: school });
     }),
   );
 
   router.get(
     "/platform/schools/:schoolId",
-    ...protectedRoute,
+    ...protectedRoute("platform.schools.read"),
     validateRequest({ params: schoolParamsSchema }),
     endpoint(async (request, response) => {
-      response.json({ data: await service.getSchool(schoolId(request)) });
+      response.json({
+        data: await service.getSchool(platformContext(request, response), schoolId(request)),
+      });
     }),
   );
 
   router.patch(
     "/platform/schools/:schoolId",
-    ...writeRoute,
+    ...writeRoute("platform.schools.update"),
     validateRequest({ params: schoolParamsSchema, body: updateSchoolSchema }),
     endpoint(async (request, response) => {
-      const auth = authenticated(response);
-      const school = await service.updateSchool({
+      const school = await service.updateSchool(platformContext(request, response), {
         ...updateSchoolSchema.parse(request.body),
         schoolId: schoolId(request),
-        actorUserId: auth.user.id,
-        requestId: requestId(response),
       });
       response.json({ data: school });
     }),
@@ -221,28 +258,58 @@ export function createPlatformAdminRouter(
 
   router.patch(
     "/platform/schools/:schoolId/status",
-    ...writeRoute,
-    validateRequest({ params: schoolParamsSchema, body: statusSchema }),
+    ...writeRoute("platform.schools.status.change"),
+    validateRequest({ params: schoolParamsSchema }),
+    (request, _response, next) => {
+      if (
+        typeof request.body === "object" &&
+        request.body !== null &&
+        "status" in request.body &&
+        request.body.status === "CLOSED"
+      ) {
+        next(
+          new ApiError(
+            409,
+            "INVALID_TRANSITION",
+            "School closure and reopening are unavailable in Milestone 1.",
+          ),
+        );
+        return;
+      }
+      next();
+    },
+    validateRequest({ body: statusSchema }),
     endpoint(async (request, response) => {
-      const auth = authenticated(response);
       const body = statusSchema.parse(request.body);
-      const school = await service.changeSchoolStatus({
+      const school = await service.changeSchoolStatus(platformContext(request, response), {
         schoolId: schoolId(request),
         status: body.status,
-        actorUserId: auth.user.id,
-        requestId: requestId(response),
+        reason: body.reason,
       });
       response.json({ data: school });
     }),
   );
 
+  router.post(
+    "/platform/schools/:schoolId/reopen",
+    ...writeRoute("platform.schools.status.change"),
+    validateRequest({ params: schoolParamsSchema }),
+    endpoint(async () => {
+      throw new ApiError(
+        409,
+        "INVALID_TRANSITION",
+        "School closure and reopening are unavailable in Milestone 1.",
+      );
+    }),
+  );
+
   router.get(
     "/platform/plans",
-    ...protectedRoute,
+    ...protectedRoute("platform.plans.read"),
     validateRequest({ query: planListQuerySchema }),
     endpoint(async (request, response) => {
       const query = planListQuerySchema.parse(request.query);
-      const page = await service.listPlans(query);
+      const page = await service.listPlans(platformContext(request, response), query);
       response.json({
         data: page.items,
         meta: { limit: query.limit, offset: query.offset, total: page.total },
@@ -252,39 +319,47 @@ export function createPlatformAdminRouter(
 
   router.post(
     "/platform/plans",
-    ...writeRoute,
+    ...writeRoute("platform.plans.create"),
     validateRequest({ body: createPlanSchema }),
     endpoint(async (request, response) => {
-      const auth = authenticated(response);
-      const plan = await service.createPlan({
-        ...createPlanSchema.parse(request.body),
-        actorUserId: auth.user.id,
-        requestId: requestId(response),
-      });
+      const plan = await service.createPlan(
+        platformContext(request, response),
+        createPlanSchema.parse(request.body),
+      );
       response.status(201).json({ data: plan });
     }),
   );
 
   router.get(
     "/platform/plans/:id",
-    ...protectedRoute,
+    ...protectedRoute("platform.plans.read"),
     validateRequest({ params: idParamsSchema }),
     endpoint(async (request, response) => {
-      response.json({ data: await service.getPlan(planId(request)) });
+      response.json({
+        data: await service.getPlan(platformContext(request, response), planId(request)),
+      });
     }),
   );
 
   router.patch(
     "/platform/plans/:id",
-    ...writeRoute,
+    authenticate,
+    requireCsrf(config),
+    (request, response, next) => {
+      const permission =
+        typeof request.body === "object" &&
+        request.body !== null &&
+        "active" in request.body &&
+        request.body.active === false
+          ? "platform.plans.deactivate"
+          : "platform.plans.update";
+      requirePlatformPermission(authService, permission)(request, response, next);
+    },
     validateRequest({ params: idParamsSchema, body: updatePlanSchema }),
     endpoint(async (request, response) => {
-      const auth = authenticated(response);
-      const plan = await service.updatePlan({
+      const plan = await service.updatePlan(platformContext(request, response), {
         ...updatePlanSchema.parse(request.body),
         planId: planId(request),
-        actorUserId: auth.user.id,
-        requestId: requestId(response),
       });
       response.json({ data: plan });
     }),
@@ -292,11 +367,15 @@ export function createPlatformAdminRouter(
 
   router.get(
     "/platform/schools/:schoolId/subscriptions",
-    ...protectedRoute,
+    ...protectedRoute("platform.subscriptions.read"),
     validateRequest({ params: schoolParamsSchema, query: pageQuerySchema }),
     endpoint(async (request, response) => {
       const query = pageQuerySchema.parse(request.query);
-      const page = await service.listSubscriptions(schoolId(request), query);
+      const page = await service.listSubscriptions(
+        platformContext(request, response),
+        schoolId(request),
+        query,
+      );
       response.json({
         data: page.items,
         meta: { limit: query.limit, offset: query.offset, total: page.total },
@@ -306,15 +385,12 @@ export function createPlatformAdminRouter(
 
   router.put(
     "/platform/schools/:schoolId/subscription",
-    ...writeRoute,
+    ...writeRoute("platform.subscriptions.assign"),
     validateRequest({ params: schoolParamsSchema, body: assignPlanSchema }),
     endpoint(async (request, response) => {
-      const auth = authenticated(response);
-      const subscription = await service.assignPlan({
+      const subscription = await service.assignPlan(platformContext(request, response), {
         schoolId: schoolId(request),
         planId: assignPlanSchema.parse(request.body).planId,
-        actorUserId: auth.user.id,
-        requestId: requestId(response),
       });
       response.json({ data: subscription });
     }),
@@ -322,14 +398,11 @@ export function createPlatformAdminRouter(
 
   router.post(
     "/platform/schools/:schoolId/subscription/end",
-    ...writeRoute,
+    ...writeRoute("platform.subscriptions.end"),
     validateRequest({ params: schoolParamsSchema }),
     endpoint(async (request, response) => {
-      const auth = authenticated(response);
-      await service.endSubscription({
+      await service.endSubscription(platformContext(request, response), {
         schoolId: schoolId(request),
-        actorUserId: auth.user.id,
-        requestId: requestId(response),
       });
       response.status(204).end();
     }),
@@ -337,11 +410,12 @@ export function createPlatformAdminRouter(
 
   router.get(
     "/platform/audit-events",
-    ...protectedRoute,
+    authenticate,
+    requirePlatformAuditRead(authService),
     validateRequest({ query: pageQuerySchema }),
     endpoint(async (request, response) => {
       const query = pageQuerySchema.parse(request.query);
-      const page = await service.listAuditEvents(query);
+      const page = await service.listAuditEvents(platformContext(request, response), query);
       response.json({
         data: page.items,
         meta: { limit: query.limit, offset: query.offset, total: page.total },
@@ -364,6 +438,14 @@ function authenticated(response: Response) {
   const auth = response.locals.auth;
   if (!auth) throw new ApiError(401, "UNAUTHENTICATED", "Authentication is required.");
   return auth;
+}
+
+function platformContext(request: Request, response: Response): PlatformAdminRequestContext {
+  return {
+    authenticatedSession: authenticated(response),
+    requestId: requestId(response),
+    address: request.ip || "unknown",
+  };
 }
 
 function schoolId(request: Request): string {

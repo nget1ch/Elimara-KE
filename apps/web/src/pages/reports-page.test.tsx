@@ -139,11 +139,10 @@ describe("ReportsPage finance export", () => {
     renderReportsPage();
 
     expect(
-      screen.getByText(
-        "No report exports are available for the permissions in this school context.",
-      ),
+      screen.getByText("No reports are available for the permissions in this school context."),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Download CSV" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "View report" })).toBeNull();
   });
 
   it("does not fetch academic options or expose an export without configuration read access", () => {
@@ -345,7 +344,7 @@ describe("ReportsPage finance export", () => {
     });
   });
 
-  it("does not offer finance export without all required permissions", () => {
+  it("offers the finance report on screen but no CSV export without the export permission", () => {
     useAuthMock.mockReturnValue({
       school: {
         id: "school-1",
@@ -355,7 +354,10 @@ describe("ReportsPage finance export", () => {
     });
     renderReportsPage();
 
-    expect(screen.queryByRole("option", { name: "Finance summary" })).toBeNull();
+    expect(screen.getByRole("option", { name: "Finance summary" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "View report" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download CSV" })).toBeNull();
+    expect(screen.getByText(/do not include report exports/)).toBeTruthy();
     expect(downloadReportMock).not.toHaveBeenCalled();
   });
 

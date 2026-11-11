@@ -47,6 +47,10 @@ function setup(permissions: string[] = [paymentPermission]) {
     { fingerprint: string; record: FinancialPaymentRecord }
   >();
   let paymentWriteCount = 0;
+  const accountQueries: Array<{
+    schoolId: string;
+    query: Parameters<FinanceStore["listAccounts"]>[1];
+  }> = [];
   const emptyPage = async () => ({ items: [], total: 0 });
   const store: FinanceStore = {
     listFeeStructures: emptyPage,
@@ -55,7 +59,10 @@ function setup(permissions: string[] = [paymentPermission]) {
     },
     deactivateFeeStructure: async () => false,
     getAccountSummary: async () => null,
-    listAccounts: emptyPage,
+    listAccounts: async (accountSchoolId, query) => {
+      accountQueries.push({ schoolId: accountSchoolId, query });
+      return emptyPage();
+    },
     listCharges: async () => null,
     postCharge: async () => null,
     listPayments: async () => null,
@@ -118,6 +125,7 @@ function setup(permissions: string[] = [paymentPermission]) {
   return {
     app,
     identityStore,
+    accountQueries,
     get paymentWriteCount() {
       return paymentWriteCount;
     },
@@ -140,6 +148,74 @@ async function login(app: ReturnType<typeof createApp>) {
 }
 
 describe("finance API", () => {
+  it("authenticates, authorizes and scopes student-account searches", async () => {
+    const anonymous = setup(["finance.accounts.read"]);
+    expect(
+      (
+        await request(anonymous.app).get(
+          `/api/v1/schools/${schoolAId}/finance/accounts?search=adm`,
+        )
+      ).status,
+    ).toBe(401);
+
+    const denied = setup();
+    const deniedLogin = await login(denied.app);
+    expect(
+      (
+        await deniedLogin.agent.get(
+          `/api/v1/schools/${schoolAId}/finance/accounts?search=adm`,
+        )
+      ).status,
+    ).toBe(403);
+
+    const authorized = setup(["finance.accounts.read"]);
+    const authorizedLogin = await login(authorized.app);
+    const result = await authorizedLogin.agent
+      .get(`/api/v1/schools/${schoolAId}/finance/accounts`)
+      .query({ limit: 5, offset: 2, search: "  adm-12  " });
+    expect(result.status).toBe(200);
+    expect(authorized.accountQueries).toEqual([
+      { schoolId: schoolAId, query: { limit: 5, offset: 2, search: "adm-12" } },
+    ]);
+
+    const foreignSchool = await authorizedLogin.agent.get(
+      `/api/v1/schools/${schoolBId}/finance/accounts?search=adm`,
+    );
+    expect(foreignSchool.status).toBe(404);
+  });
+
+  it("accepts empty account search but limits it to the accounts endpoint", async () => {
+    const fixture = setup(["finance.accounts.read", "finance.fees.read"]);
+    const { agent } = await login(fixture.app);
+
+    const emptySearch = await agent
+      .get(`/api/v1/schools/${schoolAId}/finance/accounts`)
+      .query({ search: "   " });
+    expect(emptySearch.status).toBe(200);
+    expect(fixture.accountQueries[0]?.query).toEqual({
+      limit: 25,
+      offset: 0,
+      search: "",
+    });
+
+    const tooLong = await agent
+      .get(`/api/v1/schools/${schoolAId}/finance/accounts`)
+      .query({ search: "x".repeat(101) });
+    expect(tooLong.status).toBe(400);
+
+    const maximumLength = await agent
+      .get(`/api/v1/schools/${schoolAId}/finance/accounts`)
+      .query({ search: "x".repeat(100) });
+    expect(maximumLength.status).toBe(200);
+    expect(fixture.accountQueries[1]?.query.search).toHaveLength(100);
+
+    const otherFinanceEndpoint = await agent.get(
+      `/api/v1/schools/${schoolAId}/finance/fee-structures?search=x`,
+    );
+    expect(otherFinanceEndpoint.status).toBe(400);
+    expect(fixture.accountQueries).toHaveLength(2);
+  });
+
   it("requires authentication, a specific permission, and authorized school context", async () => {
     const anonymous = setup();
     expect(

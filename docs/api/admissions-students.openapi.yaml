@@ -236,7 +236,7 @@ paths:
               properties:
                 status:
                   type: string
-                  enum: [TRANSFERRED, GRADUATED, WITHDRAWN]
+                  enum: [GRADUATED, WITHDRAWN]
       responses:
         "200":
           $ref: "#/components/responses/Student"
@@ -287,7 +287,10 @@ paths:
           $ref: "#/components/responses/ApiError"
     post:
       operationId: linkStudentGuardian
-      description: Requires students.guardian.manage; guardian must belong to the same school.
+      description: >
+        Requires students.guardian.manage on the student's exact current branch,
+        or at school scope when the student has no assigned branch. Guardian
+        and student must belong to the same school; duplicate links conflict.
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -322,6 +325,35 @@ paths:
         default:
           $ref: "#/components/responses/ApiError"
 
+  /schools/{schoolId}/students/{id}/guardian-management-access:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getStudentGuardianManagementAccess
+      description: >
+        Requires students.profile.read. Returns whether the caller can manage
+        guardian links at the student's exact current branch, or school scope
+        when the student has no assigned branch. Mutations independently
+        re-check the permission.
+      responses:
+        "200":
+          description: The caller's manage capability for this student's links.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [canManage]
+                    properties:
+                      canManage:
+                        type: boolean
+        default:
+          $ref: "#/components/responses/ApiError"
+
   /schools/{schoolId}/students/{id}/guardians/{guardianId}:
     parameters:
       - $ref: "#/components/parameters/SchoolId"
@@ -329,7 +361,10 @@ paths:
       - $ref: "#/components/parameters/GuardianId"
     patch:
       operationId: updateStudentGuardian
-      description: Requires students.guardian.manage. authorizedAccess can be revoked.
+      description: >
+        Requires students.guardian.manage on the student's exact current branch,
+        or at school scope when the student has no assigned branch.
+        authorizedAccess can be revoked.
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -358,6 +393,20 @@ paths:
                 properties:
                   data:
                     $ref: "#/components/schemas/StudentGuardian"
+        default:
+          $ref: "#/components/responses/ApiError"
+    delete:
+      operationId: removeStudentGuardian
+      description: >
+        Requires students.guardian.manage on the student's exact current branch,
+        or at school scope when the student has no assigned branch. Removes only
+        the relationship and records an audit event; the guardian and student
+        remain.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "204":
+          description: Relationship removed.
         default:
           $ref: "#/components/responses/ApiError"
 
@@ -452,6 +501,31 @@ paths:
         default:
           $ref: "#/components/responses/ApiError"
 
+  /schools/{schoolId}/guardians/{guardianId}/students:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+      - $ref: "#/components/parameters/GuardianId"
+    get:
+      operationId: listGuardianStudents
+      description: >
+        Requires guardians.profile.read and students.profile.read. Returns only
+        relationships and student summaries in the selected school.
+      responses:
+        "200":
+          description: School-scoped linked students and their relationship details.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/GuardianStudent"
+        default:
+          $ref: "#/components/responses/ApiError"
+
   /schools/{schoolId}/guardians/{guardianId}/profile-history:
     parameters:
       - $ref: "#/components/parameters/SchoolId"
@@ -469,6 +543,254 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GuardianRevisionPage"
+        default:
+          $ref: "#/components/responses/ApiError"
+
+  /schools/{schoolId}/student-transfers/branches:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+    get:
+      operationId: listTransferBranches
+      description: >
+        Requires active school membership. Returns only branches with an
+        applicable transfer grant, except students.transfer.read at school
+        scope may list all active branches. Permissions are limited to the
+        caller's own transfer grants.
+      responses:
+        "200":
+          description: Branches the caller may use for transfer operations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/TransferBranch"
+        default:
+          $ref: "#/components/responses/ApiError"
+
+  /schools/{schoolId}/student-transfers:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+    get:
+      operationId: listStudentTransfers
+      description: Requires students.transfer.read at school scope. Source and destination school scoping is enforced server-side.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - $ref: "#/components/parameters/Search"
+        - name: type
+          in: query
+          schema:
+            $ref: "#/components/schemas/StudentTransferType"
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/StudentTransferStatus"
+      responses:
+        "200":
+          $ref: "#/components/responses/StudentTransferPage"
+        default:
+          $ref: "#/components/responses/ApiError"
+
+  /schools/{schoolId}/branches/{branchId}/student-transfers:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+      - $ref: "#/components/parameters/BranchId"
+    get:
+      operationId: listBranchStudentTransfers
+      description: Requires students.transfer.read on this exact branch. Results are filtered before pagination to transfers involving that branch. A branch with students.transfer.incoming.review also sees approved incoming transfers not yet assigned to a destination branch.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - $ref: "#/components/parameters/Search"
+        - name: type
+          in: query
+          schema:
+            $ref: "#/components/schemas/StudentTransferType"
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/StudentTransferStatus"
+      responses:
+        "200":
+          $ref: "#/components/responses/StudentTransferPage"
+        default:
+          $ref: "#/components/responses/ApiError"
+
+  /schools/{schoolId}/student-transfers/internal:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+    post:
+      operationId: initiateInternalStudentTransfer
+      description: Requires students.transfer.internal.initiate for each assigned source/destination branch, or school scope for an unassigned placement. Source branch is derived from the current placement.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InternalStudentTransferInput"
+      responses:
+        "201":
+          $ref: "#/components/responses/StudentTransfer"
+        default:
+          $ref: "#/components/responses/ApiError"
+
+  /schools/{schoolId}/student-transfers/outgoing:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+    post:
+      operationId: initiateOutgoingStudentTransfer
+      description: Requires students.transfer.outgoing.initiate for the source branch (or school scope for an unassigned placement). Destination school is an opaque UUID; no school directory is exposed.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OutgoingStudentTransferInput"
+      responses:
+        "201":
+          $ref: "#/components/responses/StudentTransfer"
+        default:
+          $ref: "#/components/responses/ApiError"
+
+  /schools/{schoolId}/student-transfers/{id}:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getStudentTransfer
+      description: Requires students.transfer.read. Destination views omit source student, placement, and branch identifiers.
+      responses:
+        "200":
+          $ref: "#/components/responses/StudentTransfer"
+        default:
+          $ref: "#/components/responses/ApiError"
+
+  /schools/{schoolId}/branches/{branchId}/student-transfers/{id}:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+      - $ref: "#/components/parameters/BranchId"
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getBranchStudentTransfer
+      description: Requires students.transfer.read on the exact branch and returns only details visible in that branch scope.
+      responses:
+        "200":
+          $ref: "#/components/responses/StudentTransfer"
+        default:
+          $ref: "#/components/responses/ApiError"
+
+  /schools/{schoolId}/student-transfers/{id}/internal-review:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: reviewInternalStudentTransfer
+      description: Requires students.transfer.internal.review for the source branch.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferReviewInput"
+      responses:
+        "200":
+          $ref: "#/components/responses/StudentTransfer"
+        default:
+          $ref: "#/components/responses/ApiError"
+
+  /schools/{schoolId}/student-transfers/{id}/outgoing-review:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: reviewOutgoingStudentTransfer
+      description: Requires students.transfer.outgoing.review for the source branch.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferReviewInput"
+      responses:
+        "200":
+          $ref: "#/components/responses/StudentTransfer"
+        default:
+          $ref: "#/components/responses/ApiError"
+
+  /schools/{schoolId}/student-transfers/{id}/incoming-review:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: reviewIncomingStudentTransfer
+      description: Requires students.transfer.incoming.review for the selected receiving branch or school scope for an unassigned receiving placement.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IncomingTransferReviewInput"
+      responses:
+        "200":
+          $ref: "#/components/responses/StudentTransfer"
+        default:
+          $ref: "#/components/responses/ApiError"
+
+  /schools/{schoolId}/student-transfers/{id}/complete:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: completeStudentTransfer
+      description: Requires students.transfer.complete on the source branch and, for internal transfers, the destination branch. Completion is not allowed before the effective date.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          $ref: "#/components/responses/StudentTransfer"
+        default:
+          $ref: "#/components/responses/ApiError"
+
+  /schools/{schoolId}/student-transfers/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: cancelStudentTransfer
+      description: Requires students.transfer.cancel on the source branch. Inter-school transfers can be cancelled only before destination acceptance.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 1
+                  maxLength: 2000
+      responses:
+        "200":
+          $ref: "#/components/responses/StudentTransfer"
         default:
           $ref: "#/components/responses/ApiError"
 
@@ -496,6 +818,13 @@ components:
         format: uuid
     GuardianId:
       name: guardianId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    BranchId:
+      name: branchId
       in: path
       required: true
       schema:
@@ -544,6 +873,106 @@ components:
     StudentStatus:
       type: string
       enum: [ACTIVE, TRANSFERRED, GRADUATED, WITHDRAWN]
+    StudentTransferType:
+      type: string
+      enum: [INTERNAL, INTER_SCHOOL]
+    StudentTransferStatus:
+      type: string
+      enum: [PENDING, APPROVED, REJECTED, COMPLETED, CANCELLED]
+    TransferBranch:
+      type: object
+      required: [id, name, permissions]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        permissions:
+          type: array
+          items:
+            type: string
+    InternalStudentTransferInput:
+      type: object
+      additionalProperties: false
+      required: [studentId, destinationAcademicYearId, destinationClassId, reason, effectiveDate]
+      properties:
+        studentId:
+          type: string
+          format: uuid
+        destinationBranchId:
+          type: [string, "null"]
+          format: uuid
+        destinationAcademicYearId:
+          type: string
+          format: uuid
+        destinationClassId:
+          type: string
+          format: uuid
+        destinationStreamId:
+          type: [string, "null"]
+          format: uuid
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        effectiveDate:
+          type: string
+          format: date
+    OutgoingStudentTransferInput:
+      type: object
+      additionalProperties: false
+      required: [studentId, destinationSchoolId, reason, effectiveDate]
+      properties:
+        studentId:
+          type: string
+          format: uuid
+        destinationSchoolId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        effectiveDate:
+          type: string
+          format: date
+    TransferReviewInput:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [approve, reject]
+        decisionReason:
+          type: string
+          minLength: 1
+          maxLength: 2000
+    IncomingTransferReviewInput:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [accept, reject]
+        destinationBranchId:
+          type: [string, "null"]
+          format: uuid
+        destinationAcademicYearId:
+          type: string
+          format: uuid
+        destinationClassId:
+          type: string
+          format: uuid
+        destinationStreamId:
+          type: [string, "null"]
+          format: uuid
+        decisionReason:
+          type: string
+          minLength: 1
+          maxLength: 2000
     ApplicationPerson:
       type: object
       additionalProperties: false
@@ -709,7 +1138,7 @@ components:
             type: object
     Student:
       type: object
-      required: [id, admissionNumber, admissionYearId, admissionApplicationId, givenName, familyName, status]
+      required: [id, admissionNumber, admissionYearId, givenName, familyName, status]
       properties:
         id:
           type: string
@@ -721,7 +1150,7 @@ components:
           type: string
           format: uuid
         admissionApplicationId:
-          type: string
+          type: [string, "null"]
           format: uuid
         givenName:
           type: string
@@ -734,6 +1163,95 @@ components:
           format: date
         status:
           $ref: "#/components/schemas/StudentStatus"
+    StudentTransfer:
+      type: object
+      required: [id, type, status, reason, effectiveDate, sourceSchoolName, student, events]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          $ref: "#/components/schemas/StudentTransferType"
+        status:
+          $ref: "#/components/schemas/StudentTransferStatus"
+        reason:
+          type: string
+        effectiveDate:
+          type: string
+          format: date
+        sourceSchoolName:
+          type: string
+        student:
+          type: object
+          required: [givenName, familyName, dateOfBirth]
+          properties:
+            id:
+              type: string
+              format: uuid
+              description: Present only in the source school's view.
+            givenName:
+              type: string
+            middleName:
+              type: [string, "null"]
+            familyName:
+              type: string
+            dateOfBirth:
+              type: [string, "null"]
+              format: date
+        sourceSchoolId:
+          type: string
+          format: uuid
+        sourcePlacementId:
+          type: string
+          format: uuid
+        sourceBranchId:
+          type: [string, "null"]
+          format: uuid
+        destinationSchoolId:
+          type: string
+          format: uuid
+        destinationBranchId:
+          type: [string, "null"]
+          format: uuid
+        destinationAcademicYearId:
+          type: [string, "null"]
+          format: uuid
+        destinationClassId:
+          type: [string, "null"]
+          format: uuid
+        destinationStreamId:
+          type: [string, "null"]
+          format: uuid
+        destinationAccepted:
+          type: boolean
+        events:
+          type: array
+          items:
+            type: object
+            required: [id, side, actorUserId, toStatus, action, occurredAt]
+            properties:
+              id:
+                type: string
+                format: uuid
+              side:
+                type: string
+                enum: [source, destination]
+              actorUserId:
+                type: string
+                format: uuid
+              fromStatus:
+                anyOf:
+                  - $ref: "#/components/schemas/StudentTransferStatus"
+                  - type: "null"
+              toStatus:
+                $ref: "#/components/schemas/StudentTransferStatus"
+              action:
+                type: string
+              reason:
+                type: [string, "null"]
+              occurredAt:
+                type: string
+                format: date-time
     Guardian:
       type: object
       required: [id, givenName, familyName, email, phone]
@@ -771,6 +1289,42 @@ components:
           type: boolean
         guardian:
           $ref: "#/components/schemas/Guardian"
+    GuardianStudent:
+      type: object
+      required: [id, studentId, guardianId, relationship, authorizedAccess, student, canManage]
+      properties:
+        id:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+        guardianId:
+          type: string
+          format: uuid
+        relationship:
+          type: string
+        authorizedAccess:
+          type: boolean
+        canManage:
+          type: boolean
+        student:
+          type: object
+          required: [id, admissionNumber, givenName, familyName, status]
+          properties:
+            id:
+              type: string
+              format: uuid
+            admissionNumber:
+              type: string
+            givenName:
+              type: string
+            middleName:
+              type: [string, "null"]
+            familyName:
+              type: string
+            status:
+              $ref: "#/components/schemas/StudentStatus"
     StudentPlacement:
       type: object
       required: [id, studentId, academicYearId, classId, streamId, startedAt, endedAt]
@@ -936,6 +1490,16 @@ components:
             properties:
               data:
                 $ref: "#/components/schemas/Student"
+    StudentTransfer:
+      description: Transfer record with the caller's source/target visibility applied.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data:
+                $ref: "#/components/schemas/StudentTransfer"
     Guardian:
       description: Guardian profile.
       content:
@@ -972,6 +1536,20 @@ components:
                 type: array
                 items:
                   $ref: "#/components/schemas/Student"
+              meta:
+                $ref: "#/components/schemas/PageMeta"
+    StudentTransferPage:
+      description: Paginated school- or branch-scoped transfers; total uses the same server-side filter.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data, meta]
+            properties:
+              data:
+                type: array
+                items:
+                  $ref: "#/components/schemas/StudentTransfer"
               meta:
                 $ref: "#/components/schemas/PageMeta"
     GuardianPage:

@@ -1,17 +1,21 @@
 import {
+  ArrowLeftRight,
   BookOpen,
   CalendarDays,
+  ClipboardList,
   ClipboardCheck,
   FileBarChart,
   GraduationCap,
   LayoutDashboard,
   type LucideIcon,
   Settings2,
-  UserRoundPlus,
+  UserRound,
+  Users,
   UsersRound,
   WalletCards,
   Waypoints,
 } from "lucide-react";
+import { reportViewPermissions } from "@/config/report-permissions";
 
 export type NavigationItem = {
   label: string;
@@ -20,6 +24,7 @@ export type NavigationItem = {
   icon: LucideIcon;
   requiredPermissions?: readonly string[];
   requiredPermissionSets?: readonly (readonly string[])[];
+  requiredBranchPermissions?: readonly string[];
 };
 
 export const navigationItems: NavigationItem[] = [
@@ -30,18 +35,43 @@ export const navigationItems: NavigationItem[] = [
     icon: LayoutDashboard,
   },
   {
-    label: "Admissions",
-    href: "/admissions",
-    description: "Review and manage school admission applications.",
-    icon: UserRoundPlus,
-    requiredPermissions: ["admissions.application.read"],
+    label: "My Student Portal",
+    href: "/student",
+    description: "Your own student record and attendance.",
+    icon: UserRound,
+    requiredPermissions: ["portal.self.read"],
   },
   {
-    label: "Students",
+    label: "My Children",
+    href: "/parent",
+    description: "Your linked children's records, attendance and fee balance.",
+    icon: Users,
+    requiredPermissions: ["portal.children.read"],
+  },
+  {
+    label: "Student Records Dashboard",
+    href: "/registrar",
+    description:
+      "A permission-scoped overview of student, guardian, placement, and transfer records.",
+    icon: ClipboardList,
+    requiredPermissions: ["students.profile.read"],
+    requiredPermissionSets: [["guardians.profile.read"], ["students.transfer.read"]],
+    requiredBranchPermissions: ["students.transfer.read"],
+  },
+  {
+    label: "Registrar / Student Records",
     href: "/students",
-    description: "View student profiles and linked guardian records.",
+    description: "Manage enrolled student profiles and linked guardian records.",
     icon: GraduationCap,
     requiredPermissions: ["students.profile.read"],
+  },
+  {
+    label: "Student Transfers",
+    href: "/student-transfers",
+    description: "Review and manage authorized internal and inter-school student transfers.",
+    icon: ArrowLeftRight,
+    requiredPermissions: ["students.transfer.read"],
+    requiredBranchPermissions: ["students.transfer.read"],
   },
   {
     label: "Academics",
@@ -84,13 +114,16 @@ export const navigationItems: NavigationItem[] = [
   {
     label: "Library",
     href: "/library",
-    description: "Library catalog and circulation overview.",
+    description: "Library catalog, circulation, and reservations.",
     icon: BookOpen,
     requiredPermissions: [
       "library.catalog.read",
       "library.catalog.manage",
       "library.loans.read",
       "library.loans.manage",
+      "library.reservations.read",
+      "library.reservations.manage",
+      "library.policy.manage",
       "library.reports.read",
     ],
   },
@@ -113,18 +146,8 @@ export const navigationItems: NavigationItem[] = [
     href: "/reports",
     description: "Review school reports available to your permissions.",
     icon: Waypoints,
-    requiredPermissionSets: [
-      ["reports.exports.generate", "reports.students.read", "students.profile.read"],
-      ["reports.exports.generate", "reports.attendance.read", "attendance.register.read"],
-      [
-        "reports.exports.generate",
-        "reports.academics.read",
-        "assessments.read",
-        "academics.configuration.read",
-      ],
-      ["reports.exports.generate", "reports.finance.read", "finance.reports.read"],
-      ["reports.exports.generate", "reports.staff.read", "staff.profile.read"],
-    ],
+    // Any complete on-screen report permission set; CSV export is gated separately on the page.
+    requiredPermissionSets: Object.values(reportViewPermissions),
   },
   {
     label: "Settings",
@@ -142,13 +165,20 @@ export type SchoolNavigationAccess =
   | null
   | undefined;
 
-export function getVisibleSchoolNavigationItems(access: SchoolNavigationAccess) {
+export function getVisibleSchoolNavigationItems(
+  access: SchoolNavigationAccess,
+  branchPermissions: readonly string[] = [],
+) {
   const granted = new Set(access?.permissions ?? []);
+  const branchGranted = new Set(branchPermissions);
   return navigationItems.filter(
     (item) =>
       item.href === "/dashboard" ||
       (!item.requiredPermissions && !item.requiredPermissionSets) ||
       Boolean(item.requiredPermissions?.some((permission) => granted.has(permission))) ||
+      Boolean(
+        item.requiredBranchPermissions?.some((permission) => branchGranted.has(permission)),
+      ) ||
       Boolean(
         item.requiredPermissionSets?.some((permissions) =>
           permissions.every((permission) => granted.has(permission)),

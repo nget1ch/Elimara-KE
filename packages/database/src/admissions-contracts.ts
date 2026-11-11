@@ -8,6 +8,8 @@ export type AdmissionApplicationStatus =
   | "ADMITTED";
 
 export type StudentStatus = "ACTIVE" | "TRANSFERRED" | "GRADUATED" | "WITHDRAWN";
+export type StudentTransferType = "INTERNAL" | "INTER_SCHOOL";
+export type StudentTransferStatus = "PENDING" | "APPROVED" | "REJECTED" | "COMPLETED" | "CANCELLED";
 
 export type ApplicationGuardianInput =
   | {
@@ -99,7 +101,7 @@ export type StudentRecord = {
   id: string;
   admissionNumber: string;
   admissionYearId: string;
-  admissionApplicationId: string;
+  admissionApplicationId: string | null;
   givenName: string;
   middleName: string | null;
   familyName: string;
@@ -115,9 +117,56 @@ export type StudentPlacementRecord = {
   academicYearId: string;
   classId: string;
   streamId: string | null;
+  branchId: string | null;
   startedAt: Date;
   endedAt: Date | null;
 };
+
+export type StudentTransferEventRecord = {
+  id: string;
+  side: "SOURCE" | "DESTINATION";
+  actorUserId: string;
+  fromStatus: StudentTransferStatus | null;
+  toStatus: StudentTransferStatus;
+  action: string;
+  reason: string | null;
+  requestId: string | null;
+  occurredAt: Date;
+};
+
+export type StudentTransferRecord = {
+  id: string;
+  sourceSchoolId: string;
+  destinationSchoolId: string;
+  sourceStudentId: string;
+  sourcePlacementId: string;
+  sourceBranchId: string | null;
+  destinationBranchId: string | null;
+  destinationAcademicYearId: string | null;
+  destinationClassId: string | null;
+  destinationStreamId: string | null;
+  type: StudentTransferType;
+  status: StudentTransferStatus;
+  reason: string;
+  effectiveDate: Date;
+  sourceSchoolName: string;
+  givenName: string;
+  middleName: string | null;
+  familyName: string;
+  dateOfBirth: Date | null;
+  createdByUserId: string;
+  approvedByUserId: string | null;
+  approvedAt: Date | null;
+  destinationAcceptedById: string | null;
+  destinationAcceptedAt: Date | null;
+  completedByUserId: string | null;
+  completedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  events: StudentTransferEventRecord[];
+};
+
+export type StudentTransferBranchRecord = { id: string; name: string };
 
 export type StudentGuardianRecord = {
   id: string;
@@ -126,6 +175,18 @@ export type StudentGuardianRecord = {
   relationship: string;
   authorizedAccess: boolean;
   guardian: GuardianRecord;
+};
+
+export type GuardianStudentRecord = {
+  id: string;
+  studentId: string;
+  guardianId: string;
+  relationship: string;
+  authorizedAccess: boolean;
+  student: Pick<
+    StudentRecord,
+    "id" | "admissionNumber" | "givenName" | "middleName" | "familyName" | "status"
+  >;
 };
 
 export type AdmissionApplicationPageQuery = {
@@ -157,6 +218,16 @@ export type GuardianPageQuery = {
 export type ProfileHistoryQuery = {
   limit: number;
   offset: number;
+};
+
+export type StudentTransferPageQuery = {
+  limit: number;
+  offset: number;
+  type?: StudentTransferType;
+  status?: StudentTransferStatus;
+  search?: string;
+  branchId?: string;
+  includeUnassignedIncoming?: boolean;
 };
 
 export type EntityPage<T> = { items: T[]; total: number };
@@ -203,7 +274,32 @@ export type UpdateStudentProfileInput = ApplicationWriteContext & {
 
 export type ChangeStudentStatusInput = ApplicationWriteContext & {
   id: string;
-  status: Exclude<StudentStatus, "ACTIVE">;
+  status: Exclude<StudentStatus, "ACTIVE" | "TRANSFERRED">;
+};
+
+export type CreateStudentTransferInput = ApplicationWriteContext & {
+  studentId: string;
+  type: StudentTransferType;
+  destinationSchoolId?: string;
+  destinationBranchId?: string;
+  destinationAcademicYearId?: string;
+  destinationClassId?: string;
+  destinationStreamId?: string;
+  reason: string;
+  effectiveDate: string;
+  expectedSourceBranchId: string | null;
+};
+
+export type TransitionStudentTransferInput = ApplicationWriteContext & {
+  id: string;
+  action: "approve" | "reject" | "accept" | "cancel" | "complete";
+  decisionReason?: string;
+  destinationBranchId?: string | null;
+  destinationAcademicYearId?: string;
+  destinationClassId?: string;
+  destinationStreamId?: string | null;
+  expectedSourceBranchId?: string | null;
+  expectedDestinationBranchId?: string | null;
 };
 
 export type CreateGuardianInput = ApplicationWriteContext & {
@@ -226,6 +322,7 @@ export type UpdateGuardianInput = ApplicationWriteContext & {
 export type UpdateStudentGuardianInput = ApplicationWriteContext & {
   studentId: string;
   guardianId: string;
+  expectedBranchId: string | null;
   relationship?: string;
   authorizedAccess?: boolean;
 };
@@ -233,8 +330,15 @@ export type UpdateStudentGuardianInput = ApplicationWriteContext & {
 export type CreateStudentGuardianInput = ApplicationWriteContext & {
   studentId: string;
   guardianId: string;
+  expectedBranchId: string | null;
   relationship: string;
   authorizedAccess: boolean;
+};
+
+export type RemoveStudentGuardianInput = ApplicationWriteContext & {
+  studentId: string;
+  guardianId: string;
+  expectedBranchId: string | null;
 };
 
 export interface AdmissionsStore {
@@ -255,16 +359,31 @@ export interface AdmissionsStore {
   getStudent(schoolId: string, id: string): Promise<StudentRecord | null>;
   updateStudentProfile(input: UpdateStudentProfileInput): Promise<StudentRecord | null>;
   changeStudentStatus(input: ChangeStudentStatusInput): Promise<StudentRecord | null>;
+  listStudentTransferBranches(schoolId: string): Promise<StudentTransferBranchRecord[]>;
+  listStudentTransfers(
+    schoolId: string,
+    query: StudentTransferPageQuery,
+  ): Promise<EntityPage<StudentTransferRecord>>;
+  getStudentTransfer(schoolId: string, id: string): Promise<StudentTransferRecord | null>;
+  createStudentTransfer(input: CreateStudentTransferInput): Promise<StudentTransferRecord>;
+  transitionStudentTransfer(
+    input: TransitionStudentTransferInput,
+  ): Promise<StudentTransferRecord | null>;
   listGuardians(schoolId: string, query: GuardianPageQuery): Promise<EntityPage<GuardianRecord>>;
   getGuardian(schoolId: string, id: string): Promise<GuardianRecord | null>;
   createGuardian(input: CreateGuardianInput): Promise<GuardianRecord>;
   updateGuardian(input: UpdateGuardianInput): Promise<GuardianRecord | null>;
+  listGuardianStudents(
+    schoolId: string,
+    guardianId: string,
+  ): Promise<GuardianStudentRecord[] | null>;
   listStudentGuardians(
     schoolId: string,
     studentId: string,
   ): Promise<StudentGuardianRecord[] | null>;
   createStudentGuardian(input: CreateStudentGuardianInput): Promise<StudentGuardianRecord>;
   updateStudentGuardian(input: UpdateStudentGuardianInput): Promise<StudentGuardianRecord | null>;
+  removeStudentGuardian(input: RemoveStudentGuardianInput): Promise<boolean>;
   listStudentPlacements(
     schoolId: string,
     studentId: string,

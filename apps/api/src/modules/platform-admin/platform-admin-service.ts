@@ -4,9 +4,11 @@ import type {
   CreatePlatformSchoolInput,
   CreateSaasPlanInput,
   IdentityStore,
+  PlatformAdminDirectoryRecord,
   PlatformAdminStore,
   PlatformAuditQuery,
   PlatformSchoolListQuery,
+  ReopenClosedPlatformSchoolInput,
   SaasPlanListQuery,
   UpdatePlatformSchoolInput,
   UpdateSaasPlanInput,
@@ -14,7 +16,17 @@ import type {
 import { PlatformAdminStoreError } from "@elimara/database";
 import type { AppConfig } from "../../config/env.js";
 import { ApiError } from "../../http/errors/api-error.js";
-import type { AuthService } from "../identity/auth-service.js";
+import {
+  isPlatformRole,
+  type PlatformPermission,
+  type PlatformRole,
+  platformAuditEventAllowlist,
+} from "../authorization/platform-permissions.js";
+import type {
+  AuthenticatedSession,
+  AuthService,
+  PlatformSessionAuthorization,
+} from "../identity/auth-service.js";
 import {
   createTotpSecret,
   decryptTotpSecret,
@@ -26,6 +38,23 @@ import {
 const mfaAttemptLimitByIdentity = 10;
 const mfaAttemptLimitByAddress = 60;
 
+export type PlatformAdminDirectoryEntry = {
+  userId: string;
+  role: PlatformRole | null;
+  assignmentStatus: "ACTIVE" | "INACTIVE" | "REVOKED" | "UNMAPPED";
+  accountStatus: string;
+  grantedAt: Date | null;
+  revokedAt: Date | null;
+  email?: string;
+  mfaEnrolled?: boolean;
+};
+
+export type PlatformAdminRequestContext = {
+  authenticatedSession: AuthenticatedSession;
+  requestId: string;
+  address: string;
+};
+
 export class PlatformAdminService {
   constructor(
     private readonly store: PlatformAdminStore,
@@ -34,79 +63,172 @@ export class PlatformAdminService {
     private readonly config: AppConfig,
   ) {}
 
-  async listSchools(query: PlatformSchoolListQuery) {
+  async listSchools(context: PlatformAdminRequestContext, query: PlatformSchoolListQuery) {
+    await this.requirePermission(context, "platform.schools.read");
     return this.store.listSchools(query);
   }
 
-  async getSchool(schoolId: string) {
+  async getSchool(context: PlatformAdminRequestContext, schoolId: string) {
+    await this.requirePermission(context, "platform.schools.read");
     const school = await this.store.getSchool(schoolId);
     if (!school) throw notFound("SCHOOL_NOT_FOUND", "The school was not found.");
     return school;
   }
 
-  async createSchool(input: CreatePlatformSchoolInput) {
-    return this.run(() => this.store.createSchool(input));
+  async createSchool(
+    context: PlatformAdminRequestContext,
+    input: Omit<CreatePlatformSchoolInput, "actorUserId" | "requestId">,
+  ) {
+    const { session } = await this.requirePermission(context, "platform.schools.create");
+    return this.run(() =>
+      this.store.createSchool({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      }),
+    );
   }
 
-  async updateSchool(input: UpdatePlatformSchoolInput) {
+  async updateSchool(
+    context: PlatformAdminRequestContext,
+    input: Omit<UpdatePlatformSchoolInput, "actorUserId" | "requestId">,
+  ) {
+    const { session } = await this.requirePermission(context, "platform.schools.update");
     return this.run(async () => {
-      const school = await this.store.updateSchool(input);
+      const school = await this.store.updateSchool({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      });
       if (!school) throw notFound("SCHOOL_NOT_FOUND", "The school was not found.");
       return school;
     });
   }
 
-  async changeSchoolStatus(input: ChangePlatformSchoolStatusInput) {
+  async changeSchoolStatus(
+    context: PlatformAdminRequestContext,
+    input: Omit<ChangePlatformSchoolStatusInput, "actorUserId" | "requestId">,
+  ) {
+    const { session } = await this.requirePermission(context, "platform.schools.status.change");
+    if (input.status === "CLOSED") {
+      throw new ApiError(
+        409,
+        "INVALID_TRANSITION",
+        "School closure and reopening are unavailable in Milestone 1.",
+      );
+    }
     return this.run(async () => {
-      const school = await this.store.changeSchoolStatus(input);
+      const school = await this.store.changeSchoolStatus({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      });
       if (!school) throw notFound("SCHOOL_NOT_FOUND", "The school was not found.");
       return school;
     });
   }
 
-  async listPlans(query: SaasPlanListQuery) {
+  async reopenClosedSchool(
+    context: PlatformAdminRequestContext,
+    _input: Omit<ReopenClosedPlatformSchoolInput, "actorUserId" | "requestId">,
+  ): Promise<never> {
+    await this.requirePermission(context, "platform.schools.status.change");
+    throw new ApiError(
+      409,
+      "INVALID_TRANSITION",
+      "School closure and reopening are unavailable in Milestone 1.",
+    );
+  }
+
+  async listPlans(context: PlatformAdminRequestContext, query: SaasPlanListQuery) {
+    await this.requirePermission(context, "platform.plans.read");
     return this.store.listPlans(query);
   }
 
-  async getPlan(planId: string) {
+  async getPlan(context: PlatformAdminRequestContext, planId: string) {
+    await this.requirePermission(context, "platform.plans.read");
     const plan = await this.store.getPlan(planId);
     if (!plan) throw notFound("PLAN_NOT_FOUND", "The subscription plan was not found.");
     return plan;
   }
 
-  async createPlan(input: CreateSaasPlanInput) {
-    return this.run(() => this.store.createPlan(input));
+  async createPlan(
+    context: PlatformAdminRequestContext,
+    input: Omit<CreateSaasPlanInput, "actorUserId" | "requestId">,
+  ) {
+    const { session } = await this.requirePermission(context, "platform.plans.create");
+    return this.run(() =>
+      this.store.createPlan({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      }),
+    );
   }
 
-  async updatePlan(input: UpdateSaasPlanInput) {
+  async updatePlan(
+    context: PlatformAdminRequestContext,
+    input: Omit<UpdateSaasPlanInput, "actorUserId" | "requestId">,
+  ) {
+    const permission =
+      input.active === false ? "platform.plans.deactivate" : "platform.plans.update";
+    const { session } = await this.requirePermission(context, permission);
     return this.run(async () => {
-      const plan = await this.store.updatePlan(input);
+      const plan = await this.store.updatePlan({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      });
       if (!plan) throw notFound("PLAN_NOT_FOUND", "The subscription plan was not found.");
       return plan;
     });
   }
 
-  async listSubscriptions(schoolId: string, query: PlatformAuditQuery) {
-    await this.getSchool(schoolId);
+  async listSubscriptions(
+    context: PlatformAdminRequestContext,
+    schoolId: string,
+    query: PlatformAuditQuery,
+  ) {
+    await this.requirePermission(context, "platform.subscriptions.read");
+    if (!(await this.store.getSchool(schoolId))) {
+      throw notFound("SCHOOL_NOT_FOUND", "The school was not found.");
+    }
     return this.store.listSubscriptions(schoolId, query);
   }
 
-  async assignPlan(input: {
-    actorUserId: string;
-    requestId: string;
-    schoolId: string;
-    planId: string;
-  }) {
-    await this.getSchool(input.schoolId);
-    const plan = await this.getPlan(input.planId);
+  async assignPlan(
+    context: PlatformAdminRequestContext,
+    input: {
+      schoolId: string;
+      planId: string;
+    },
+  ) {
+    const { session } = await this.requirePermission(context, "platform.subscriptions.assign");
+    if (!(await this.store.getSchool(input.schoolId))) {
+      throw notFound("SCHOOL_NOT_FOUND", "The school was not found.");
+    }
+    const plan = await this.store.getPlan(input.planId);
+    if (!plan) throw notFound("PLAN_NOT_FOUND", "The subscription plan was not found.");
     if (!plan.active) {
       throw new ApiError(409, "PLAN_INACTIVE", "An inactive plan cannot be assigned.");
     }
-    return this.run(() => this.store.assignPlan(input));
+    return this.run(() =>
+      this.store.assignPlan({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      }),
+    );
   }
 
-  async endSubscription(input: { actorUserId: string; requestId: string; schoolId: string }) {
-    const subscription = await this.store.endSubscription(input);
+  async endSubscription(context: PlatformAdminRequestContext, input: { schoolId: string }) {
+    const { session } = await this.requirePermission(context, "platform.subscriptions.end");
+    const storeInput = {
+      ...input,
+      actorUserId: session.user.id,
+      requestId: context.requestId,
+    };
+    const subscription = await this.store.endSubscription(storeInput);
     if (!subscription) {
       const school = await this.store.getSchool(input.schoolId);
       if (!school) throw notFound("SCHOOL_NOT_FOUND", "The school was not found.");
@@ -114,31 +236,79 @@ export class PlatformAdminService {
     return subscription;
   }
 
-  getSummary() {
+  async getSummary(context: PlatformAdminRequestContext) {
+    await this.requirePermission(context, "platform.overview.read");
     return this.store.getSummary();
   }
 
-  listAuditEvents(query: PlatformAuditQuery) {
-    return this.store.listAuditEvents(query);
+  async listPlatformAdmins(context: PlatformAdminRequestContext, query: PlatformAuditQuery) {
+    const role = await this.requireRolePermission(context, {
+      PLATFORM_OWNER: "platform.admins.read",
+      PLATFORM_ADMINISTRATOR: "platform.admins.read",
+      PLATFORM_SECURITY_ADMINISTRATOR: "platform.admins.security.read",
+      PLATFORM_ANALYST: null,
+      PLATFORM_SUPPORT: null,
+    });
+    const visibility = {
+      PLATFORM_OWNER: {
+        analystAssignmentsOnly: false,
+        includeEmail: true,
+        includeMfaEnrolled: true,
+      },
+      PLATFORM_ADMINISTRATOR: {
+        analystAssignmentsOnly: true,
+        includeEmail: false,
+        includeMfaEnrolled: false,
+      },
+      PLATFORM_SECURITY_ADMINISTRATOR: {
+        analystAssignmentsOnly: false,
+        includeEmail: false,
+        includeMfaEnrolled: true,
+      },
+      PLATFORM_ANALYST: null,
+      PLATFORM_SUPPORT: null,
+    } as const;
+    const roleVisibility = visibility[role];
+    if (!roleVisibility) throw forbidden();
+    const page = await this.store.listPlatformAdmins({ ...query, ...roleVisibility });
+    return {
+      items: page.items.map((record) => mapPlatformAdminDirectoryRecord(record, role)),
+      total: page.total,
+    };
   }
 
-  async getTotpStatus(userId: string, mfaVerifiedAt: Date | null) {
-    const admin = await this.store.getPlatformMfa(userId);
+  async listAuditEvents(context: PlatformAdminRequestContext, query: PlatformAuditQuery) {
+    const role = await this.requireRolePermission(context, {
+      PLATFORM_OWNER: "platform.audit.read",
+      PLATFORM_ADMINISTRATOR: "platform.audit.read.operations",
+      PLATFORM_SECURITY_ADMINISTRATOR: "platform.audit.read.security",
+      PLATFORM_ANALYST: null,
+      PLATFORM_SUPPORT: null,
+    });
+    return this.store.listAuditEvents(query, platformAuditEventAllowlist[role]);
+  }
+
+  async getTotpStatus(context: PlatformAdminRequestContext) {
+    const { session } = await this.requirePermission(context, "platform.mfa.self.read", false);
+    const admin = await this.store.getPlatformMfa(session.user.id);
     if (!admin?.active || admin.revokedAt) throw forbidden();
-    const age = mfaVerifiedAt ? Date.now() - mfaVerifiedAt.getTime() : Number.POSITIVE_INFINITY;
+    const age = session.mfaVerifiedAt
+      ? Date.now() - session.mfaVerifiedAt.getTime()
+      : Number.POSITIVE_INFINITY;
     return {
       enrolled: admin.totpEnabledAt !== null && admin.totpSecretEncrypted !== null,
       sessionVerified: age >= 0 && age <= 12 * 60 * 60 * 1000,
     };
   }
 
-  async startTotpEnrollment(input: {
-    userId: string;
-    email: string;
-    password: string;
-    requestId: string;
-  }): Promise<{ secret: string; provisioningUri: string }> {
-    const admin = await this.store.getPlatformMfa(input.userId);
+  async startTotpEnrollment(
+    context: PlatformAdminRequestContext,
+    password: string,
+  ): Promise<{ secret: string; provisioningUri: string }> {
+    const { session } = await this.requirePermission(context, "platform.mfa.self.enroll", false);
+    const userId = session.user.id;
+    const email = session.user.email;
+    const admin = await this.store.getPlatformMfa(userId);
     if (!admin?.active || admin.revokedAt) {
       throw forbidden();
     }
@@ -149,36 +319,30 @@ export class PlatformAdminService {
         "Platform multi-factor authentication is already enabled.",
       );
     }
-    if (
-      !(await this.authService.verifyCurrentPassword(input.userId, input.email, input.password))
-    ) {
-      await this.auditMfaFailure(input.userId, input.requestId);
+    if (!(await this.authService.verifyCurrentPassword(userId, email, password))) {
+      await this.auditMfaFailure(userId, context.requestId);
       throw new ApiError(401, "INVALID_CREDENTIALS", "Email or password is incorrect.");
     }
     const secret = createTotpSecret();
     const encryptedSecret = encryptTotpSecret(secret, this.config.PLATFORM_MFA_ENCRYPTION_KEY);
     const saved = await this.store.savePendingTotpSecret({
-      actorUserId: input.userId,
-      userId: input.userId,
-      requestId: input.requestId,
+      actorUserId: userId,
+      userId,
+      requestId: context.requestId,
       secret: encryptedSecret,
       expiresAt: new Date(Date.now() + 15 * 60 * 1000),
     });
     if (!saved) throw forbidden();
     return {
       secret,
-      provisioningUri: totpProvisioningUri(secret, input.email),
+      provisioningUri: totpProvisioningUri(secret, email),
     };
   }
 
-  async completeTotpEnrollment(input: {
-    userId: string;
-    sessionId: string;
-    code: string;
-    requestId: string;
-    address: string;
-  }): Promise<void> {
-    const record = await this.prepareMfaAttempt(input.userId, input.address, input.requestId);
+  async completeTotpEnrollment(context: PlatformAdminRequestContext, code: string): Promise<void> {
+    const { session } = await this.requirePermission(context, "platform.mfa.self.verify", false);
+    const userId = session.user.id;
+    const record = await this.prepareMfaAttempt(userId, context.address, context.requestId);
     if (
       !record.active ||
       record.revokedAt ||
@@ -194,30 +358,26 @@ export class PlatformAdminService {
       this.config.PLATFORM_MFA_ENCRYPTION_KEY,
     );
     const now = new Date();
-    const step = matchingTotpStep(secret, input.code, now);
+    const step = matchingTotpStep(secret, code, now);
     if (step === null) {
-      await this.auditMfaFailure(input.userId, input.requestId);
+      await this.auditMfaFailure(userId, context.requestId);
       throw invalidTotp();
     }
     const enabled = await this.store.completeTotpEnrollment({
-      actorUserId: input.userId,
-      sessionId: input.sessionId,
+      actorUserId: userId,
+      sessionId: session.sessionId,
       encryptedSecret: record.pendingTotpSecretEncrypted,
       step,
       now,
-      requestId: input.requestId,
+      requestId: context.requestId,
     });
     if (!enabled) throw invalidTotp();
   }
 
-  async verifyTotp(input: {
-    userId: string;
-    sessionId: string;
-    code: string;
-    requestId: string;
-    address: string;
-  }): Promise<void> {
-    const record = await this.prepareMfaAttempt(input.userId, input.address, input.requestId);
+  async verifyTotp(context: PlatformAdminRequestContext, code: string): Promise<void> {
+    const { session } = await this.requirePermission(context, "platform.mfa.self.verify", false);
+    const userId = session.user.id;
+    const record = await this.prepareMfaAttempt(userId, context.address, context.requestId);
     if (
       !record.active ||
       record.revokedAt ||
@@ -231,22 +391,43 @@ export class PlatformAdminService {
       this.config.PLATFORM_MFA_ENCRYPTION_KEY,
     );
     const now = new Date();
-    const step = matchingTotpStep(secret, input.code, now);
+    const step = matchingTotpStep(secret, code, now);
     if (step === null || (record.totpLastUsedStep !== null && step <= record.totpLastUsedStep)) {
-      await this.auditMfaFailure(input.userId, input.requestId);
+      await this.auditMfaFailure(userId, context.requestId);
       throw invalidTotp();
     }
     const verified = await this.store.markTotpVerified({
-      actorUserId: input.userId,
-      sessionId: input.sessionId,
+      actorUserId: userId,
+      sessionId: session.sessionId,
       step,
       now,
-      requestId: input.requestId,
+      requestId: context.requestId,
     });
     if (!verified) {
-      await this.auditMfaFailure(input.userId, input.requestId);
+      await this.auditMfaFailure(userId, context.requestId);
       throw invalidTotp();
     }
+  }
+
+  private requirePermission(
+    context: PlatformAdminRequestContext | undefined,
+    permission: PlatformPermission | Readonly<Record<PlatformRole, PlatformPermission | null>>,
+    requireMfa = true,
+  ): Promise<PlatformSessionAuthorization> {
+    if (!context?.requestId) throw forbidden();
+    return this.authService.requirePlatformSessionPermission(
+      context.authenticatedSession,
+      permission,
+      requireMfa,
+    );
+  }
+
+  private async requireRolePermission(
+    context: PlatformAdminRequestContext,
+    permissionByRole: Record<PlatformRole, PlatformPermission | null>,
+  ): Promise<PlatformRole> {
+    const authorization = await this.requirePermission(context, permissionByRole);
+    return authorization.role;
   }
 
   private async prepareMfaAttempt(userId: string, address: string, requestId: string) {
@@ -311,6 +492,41 @@ function invalidTotp(): ApiError {
 
 function forbidden(): ApiError {
   return new ApiError(403, "FORBIDDEN", "You are not authorized to perform this action.");
+}
+
+function mapPlatformAdminDirectoryRecord(
+  record: PlatformAdminDirectoryRecord,
+  viewerRole: PlatformRole,
+): PlatformAdminDirectoryEntry {
+  const mappedRole = record.role && isPlatformRole(record.role) ? record.role : null;
+  const assignmentStatus = record.revokedAt
+    ? "REVOKED"
+    : !record.active
+      ? "INACTIVE"
+      : mappedRole === null
+        ? "UNMAPPED"
+        : "ACTIVE";
+  const entry: PlatformAdminDirectoryEntry = {
+    userId: record.userId,
+    role: mappedRole,
+    assignmentStatus,
+    accountStatus: record.accountStatus,
+    grantedAt: record.grantedAt,
+    revokedAt: record.revokedAt,
+  };
+  if (viewerRole === "PLATFORM_OWNER") {
+    if (record.email === null || record.mfaEnrolled === null) {
+      throw new Error("Owner directory fields were not selected by the platform store.");
+    }
+    entry.email = record.email;
+    entry.mfaEnrolled = record.mfaEnrolled;
+  } else if (viewerRole === "PLATFORM_SECURITY_ADMINISTRATOR") {
+    if (record.mfaEnrolled === null) {
+      throw new Error("Security directory MFA metadata was not selected by the platform store.");
+    }
+    entry.mfaEnrolled = record.mfaEnrolled;
+  }
+  return entry;
 }
 
 function notFound(code: string, message: string): ApiError {

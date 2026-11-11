@@ -31,13 +31,39 @@ describe("getVisibleSchoolNavigationItems", () => {
       permissions: ["students.profile.read", "finance.fees.read"],
     });
 
-    expect(visible.map((item) => item.href)).toEqual(["/dashboard", "/students", "/finance"]);
+    expect(visible.map((item) => item.href)).toEqual([
+      "/dashboard",
+      "/registrar",
+      "/students",
+      "/finance",
+    ]);
   });
 
   it("does not infer access when the server returns no permissions", () => {
     const visible = getVisibleSchoolNavigationItems({ permissions: [] });
 
     expect(visible.map((item) => item.href)).toEqual(["/dashboard"]);
+  });
+
+  it("shows Student Transfers only for the server-granted transfer read permission", () => {
+    expect(
+      getVisibleSchoolNavigationItems({ permissions: ["students.transfer.read"] }).map(
+        (item) => item.href,
+      ),
+    ).toContain("/student-transfers");
+    expect(
+      getVisibleSchoolNavigationItems({ permissions: ["students.transfer.complete"] }).map(
+        (item) => item.href,
+      ),
+    ).not.toContain("/student-transfers");
+  });
+
+  it("shows Student Transfers for a server-granted branch read permission", () => {
+    expect(
+      getVisibleSchoolNavigationItems({ permissions: [] }, ["students.transfer.read"]).map(
+        (item) => item.href,
+      ),
+    ).toEqual(["/dashboard", "/registrar", "/student-transfers"]);
   });
 
   it("does not expose feature navigation for unknown permission keys", () => {
@@ -71,10 +97,30 @@ describe("getVisibleSchoolNavigationItems", () => {
     );
   });
 
-  it("hides Reports for partial or non-export report permissions", () => {
+  it.each([
+    ["students", ["reports.students.read", "students.profile.read"]],
+    ["attendance", ["reports.attendance.read", "attendance.register.read"]],
+    ["academics", ["reports.academics.read", "assessments.read", "academics.configuration.read"]],
+    ["finance", ["reports.finance.read", "finance.reports.read"]],
+    ["staff", ["reports.staff.read", "staff.profile.read"]],
+  ])(
+    "shows Reports for the complete %s view permission set without export",
+    (_report, permissions) => {
+      expect(getVisibleSchoolNavigationItems({ permissions }).map((item) => item.href)).toContain(
+        "/reports",
+      );
+    },
+  );
+
+  it("hides Reports for partial report permissions", () => {
     expect(
       getVisibleSchoolNavigationItems({
-        permissions: ["reports.students.read", "students.profile.read"],
+        permissions: ["reports.exports.generate", "reports.students.read"],
+      }).map((item) => item.href),
+    ).not.toContain("/reports");
+    expect(
+      getVisibleSchoolNavigationItems({
+        permissions: ["reports.finance.read"],
       }).map((item) => item.href),
     ).not.toContain("/reports");
     expect(

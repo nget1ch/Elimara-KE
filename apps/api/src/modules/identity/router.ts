@@ -6,10 +6,11 @@ import { validateRequest } from "../../http/middleware/validate-request.js";
 import {
   requireAuthentication,
   requireCsrf,
-  requirePlatformAdmin,
+  requirePlatformPermission,
   requireSchoolMembership,
 } from "./auth-middleware.js";
 import type { AuthService } from "./auth-service.js";
+import { toSchoolAccessResponse } from "./school-access-response.js";
 import { clearSessionCookies, setSessionCookies } from "./session-cookies.js";
 
 const loginBodySchema = z.object({
@@ -133,20 +134,32 @@ export function createIdentityRouter(service: AuthService, config: AppConfig): R
     authenticate,
     validateRequest({ params: schoolParamsSchema }),
     requireSchoolMembership(service),
-    (_request, response) => {
-      const access = response.locals.schoolAccess;
-      if (!access)
-        throw new ApiError(500, "INTERNAL_ERROR", "School access context is unavailable.");
-      response.json({ data: { school: access } });
+    async (request, response, next) => {
+      try {
+        const auth = response.locals.auth;
+        if (!auth || !response.locals.schoolAccess) {
+          throw new ApiError(500, "INTERNAL_ERROR", "School access context is unavailable.");
+        }
+        const { schoolId } = schoolParamsSchema.parse(request.params);
+        // Role context and permissions come from one lookup of the same active school-wide
+        // grants. Nothing from the request other than the session and school selector is used.
+        const context = await service.getSchoolAccessContext(auth.user.id, schoolId);
+        response.json({ data: toSchoolAccessResponse(context) });
+      } catch (error) {
+        next(error);
+      }
     },
   );
 
   router.get(
     "/platform/access",
     authenticate,
-    requirePlatformAdmin(service),
+    requirePlatformPermission(service, "platform.overview.read", false),
     (_request, response) => {
-      response.json({ data: { access: "platform" } });
+      const role = response.locals.platformRole;
+      if (!role)
+        throw new ApiError(403, "FORBIDDEN", "You are not authorized to perform this action.");
+      response.json({ data: { access: "platform", role } });
     },
   );
 

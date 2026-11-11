@@ -187,7 +187,7 @@ export interface FinanceStore {
   ): Promise<FinancialAccountSummary | null>;
   listAccounts(
     schoolId: string,
-    query: FinancePageQuery,
+    query: FinancePageQuery & { search?: string },
   ): Promise<{ items: FinancialAccountSummary[]; total: number }>;
   listCharges(
     schoolId: string,

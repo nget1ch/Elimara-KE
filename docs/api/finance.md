@@ -42,7 +42,7 @@ operations are denied.
 | `GET /schools/{schoolId}/finance/fee-structures?limit=25&offset=0` | `finance.fees.read` | List fee structures, including inactive historical structures. |
 | `POST /schools/{schoolId}/finance/fee-structures` | `finance.fees.manage` | Create an active year/term/class structure and its items. |
 | `POST /schools/{schoolId}/finance/fee-structures/{feeStructureId}/deactivate` | `finance.fees.manage` | Deactivate without deleting historical charges. |
-| `GET /schools/{schoolId}/finance/accounts?limit=25&offset=0` | `finance.accounts.read` | List accounts that have had a charge or payment. |
+| `GET /schools/{schoolId}/finance/accounts?limit=25&offset=0&search=...` | `finance.accounts.read` | List accounts that have had a charge or payment; optionally search admission number and student names. |
 | `GET /schools/{schoolId}/students/{studentId}/finance/account` | `finance.accounts.read` | Read derived account balance. |
 | `GET /schools/{schoolId}/students/{studentId}/finance/charges?limit=25&offset=0` | `finance.accounts.read` | List immutable posted charges and their current outstanding amounts. |
 | `POST /schools/{schoolId}/students/{studentId}/finance/charges` | `finance.charges.post` | Post a fee structure for the student's active placement. Body: `{ "feeStructureId": "uuid" }`. |
@@ -76,6 +76,12 @@ used.
 
 Successful responses use `{ "data": ... }`. Lists use `data` and
 `meta: { "limit": 25, "offset": 0, "total": 0 }`.
+
+The student-account list accepts an optional `search` query parameter. Its
+value is trimmed, limited to 100 characters, and matched case-insensitively as
+a partial value against admission number, given name, or family name. The
+filtered total is returned in `meta.total`; search applies only to the
+school-wide account list.
 
 Account summaries return exact string amounts. For example:
 

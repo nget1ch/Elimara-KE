@@ -5,6 +5,9 @@ import { useAuth } from "@/app/auth-provider";
 import { SummaryCard, type SummaryCardItem } from "@/components/dashboard/summary-card";
 import { LibraryCatalogWorkspace } from "@/components/library/library-catalog-workspace";
 import { LibraryLoanWorkspace } from "@/components/library/library-loan-workspace";
+import { LibraryOverdueLoans } from "@/components/library/library-overdue-loans";
+import { LibraryPolicyPanel } from "@/components/library/library-policy-panel";
+import { LibraryReservationsWorkspace } from "@/components/library/library-reservations-workspace";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -74,8 +77,18 @@ export function LibraryPage() {
   const canReadLoans = permissions.has("library.loans.read");
   const canManageLoans = permissions.has("library.loans.manage");
   const canReadReport = permissions.has("library.reports.read");
+  const canReadReservations = permissions.has("library.reservations.read");
+  const canManageReservations = permissions.has("library.reservations.manage");
+  const canManagePolicy = permissions.has("library.policy.manage");
   const canReadLibrary =
-    canReadCatalog || canManageCatalog || canReadLoans || canManageLoans || canReadReport;
+    canReadCatalog ||
+    canManageCatalog ||
+    canReadLoans ||
+    canManageLoans ||
+    canReadReport ||
+    canReadReservations ||
+    canManageReservations ||
+    canManagePolicy;
   const [dateRange, setDateRange] = useState(getDateRange);
   const [reportDraft, setReportDraft] = useState(dateRange);
   const [reportFilterError, setReportFilterError] = useState("");
@@ -110,7 +123,7 @@ export function LibraryPage() {
     return (
       <div className="mx-auto max-w-3xl rounded-xl border p-8">
         <UnauthorizedState
-          description="The server returned no library catalog, loan, or report permission for this school context. Contact an administrator if access is expected."
+          description="The server returned no library catalog, loan, reservation, policy, or report permission for this school context. Contact an administrator if access is expected."
           title="Library access unavailable"
         />
       </div>
@@ -252,6 +265,16 @@ export function LibraryPage() {
                 queryKey: ["school-data", school?.id, "/library/loans"],
               });
             }
+            if (canManagePolicy) {
+              void queryClient.invalidateQueries({
+                queryKey: ["school-data", school?.id, "/library/policy"],
+              });
+            }
+            if (canReadReservations) {
+              void queryClient.invalidateQueries({
+                queryKey: ["school-data", school?.id, "/library/reservations"],
+              });
+            }
             if (canReadReport) void reportQuery.refetch();
           }}
           size="sm"
@@ -299,6 +322,57 @@ export function LibraryPage() {
           >
             {reportQuery.isFetching ? "Loading report..." : "Apply date range"}
           </Button>
+          {/* Export CSV button */}
+          <Button
+            className="w-full sm:w-auto ml-2"
+            disabled={
+              reportQuery.isFetching ||
+              !reportQuery.data?.data ||
+              reportQuery.isError
+            }
+            size="sm"
+            onClick={() => {
+              const data = reportQuery.data?.data;
+              if (!data) return;
+              const rows = [];
+              rows.push(["Date Range", "From", "To"]);
+              rows.push(["", dateRange.from, dateRange.to]);
+              rows.push([]);
+              rows.push(["Metric", "Value", "Definition"]);
+              rows.push([
+                "Checkouts",
+                String(data.checkedOut),
+                "Loans checked out in the selected inclusive date range",
+              ]);
+              rows.push([
+                "Active loans in range",
+                String(data.active),
+                "Current state for loans checked out in the selected date range",
+              ]);
+              rows.push([
+                "Overdue loans",
+                String(data.overdue),
+                "Active loans in this range due before today's UTC date",
+              ]);
+              rows.push([
+                "Returned loans",
+                String(data.returned),
+                "Current state for loans checked out in the selected date range",
+              ]);
+              const csvContent = rows
+                .map((r) => r.map((v) => `"${v.replace(/"/g, '""')}"`).join(","))
+                .join("\n");
+              const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `library-loan-summary-${dateRange.from}-to-${dateRange.to}.csv`;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+          >
+            Export CSV
+          </Button>
           {reportFilterError && (
             <p className="text-sm text-destructive sm:col-span-3" role="alert">
               {reportFilterError}
@@ -330,6 +404,8 @@ export function LibraryPage() {
         </section>
       )}
 
+      {canManagePolicy && <LibraryPolicyPanel />}
+
       {(canReadCatalog || canManageCatalog) && (
         <LibraryCatalogWorkspace
           canManageCatalog={canManageCatalog}
@@ -342,6 +418,16 @@ export function LibraryPage() {
           canManageLoans={canManageLoans}
           canReadCatalog={canReadCatalog}
           canReadLoans={canReadLoans}
+        />
+      )}
+
+      {canReadLoans && <LibraryOverdueLoans canReadCatalog={canReadCatalog} />}
+
+      {(canReadReservations || canManageReservations) && (
+        <LibraryReservationsWorkspace
+          canManageReservations={canManageReservations}
+          canReadCatalog={canReadCatalog}
+          canReadReservations={canReadReservations}
         />
       )}
 

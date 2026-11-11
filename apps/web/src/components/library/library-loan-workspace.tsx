@@ -525,7 +525,7 @@ function ReturnedLoanHistory({
   );
 }
 
-function LibraryBookReference({
+export function LibraryBookReference({
   canReadCatalog,
   itemId,
 }: {

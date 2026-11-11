@@ -4,8 +4,13 @@ import { useLocation } from "react-router";
 import { useAuth } from "@/app/auth-provider";
 import { DashboardWorkspaceLayout } from "@/components/layout/dashboard-workspace-layout";
 import { WorkspaceNavigationLinks } from "@/components/layout/workspace-navigation";
+import { usePlatformAccess } from "@/components/superadmin/superadmin-access-gate";
 import { Button } from "@/components/ui/button";
-import { superadminNavigationItems } from "@/config/superadmin-navigation";
+import { platformRoleLabels } from "@/config/platform-roles";
+import {
+  getVisibleSuperadminNavigationItems,
+  superadminNavigationItems,
+} from "@/config/superadmin-navigation";
 
 function Brand() {
   return (
@@ -31,6 +36,8 @@ type SidebarContentProps = {
 
 function SidebarContent({ onNavigate }: SidebarContentProps) {
   const { user, logout } = useAuth();
+  const { role } = usePlatformAccess();
+  const navigationItems = getVisibleSuperadminNavigationItems(role);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [logoutPending, setLogoutPending] = useState(false);
   const logoutPendingRef = useRef(false);
@@ -67,7 +74,7 @@ function SidebarContent({ onNavigate }: SidebarContentProps) {
       </p>
       <WorkspaceNavigationLinks
         ariaLabel="Platform navigation"
-        items={superadminNavigationItems}
+        items={navigationItems}
         onNavigate={onNavigate}
       />
 
@@ -81,7 +88,10 @@ function SidebarContent({ onNavigate }: SidebarContentProps) {
               <p className="truncate text-xs font-semibold text-foreground">
                 {user?.email || "Signed-in user"}
               </p>
-              <p className="text-[10px] text-muted-foreground">Platform access verified</p>
+              <p className="truncate text-[10px] text-muted-foreground">
+                <span className="sr-only">Signed in as </span>
+                {platformRoleLabels[role]}
+              </p>
             </div>
           </div>
           <Button
@@ -107,22 +117,28 @@ function SidebarContent({ onNavigate }: SidebarContentProps) {
 
 export function SuperadminShell() {
   const location = useLocation();
+  const { role } = usePlatformAccess();
+  const navigationItems = getVisibleSuperadminNavigationItems(role);
   const currentPath = location.pathname.replace(/\/+$/, "") || "/";
+  const matchesPath = (item: { href: string }) =>
+    item.href === "/superadmin"
+      ? currentPath === item.href
+      : currentPath === item.href || currentPath.startsWith(`${item.href}/`);
+  // Title from the visible item for this path, then any known area (including ones the role
+  // cannot open), so a role with no visible navigation never dereferences a missing item.
   const activeItem =
-    superadminNavigationItems.find(
-      (item) => currentPath === item.href || currentPath.startsWith(`${item.href}/`),
-    ) ?? superadminNavigationItems[0];
+    navigationItems.find(matchesPath) ?? superadminNavigationItems.find(matchesPath) ?? null;
 
   return (
     <DashboardWorkspaceLayout
       navigationLabel="platform navigation"
-      pageTitle={activeItem.label}
+      pageTitle={activeItem?.label ?? "Platform console"}
       workspaceHref="/superadmin"
       renderSidebar={(onNavigate) => <SidebarContent onNavigate={onNavigate} />}
       status={
         <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
           <CheckCircle2 aria-hidden="true" className="size-3" />
-          MFA protected
+          MFA verified
         </span>
       }
       workspaceLabel="Platform control plane"

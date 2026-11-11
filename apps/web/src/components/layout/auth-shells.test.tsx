@@ -1,6 +1,8 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PlatformAccessProvider } from "@/components/superadmin/superadmin-access-gate";
 import { AppShell } from "./app-shell";
 import { SuperadminShell } from "./superadmin-shell";
 
@@ -19,15 +21,29 @@ vi.mock("@/app/auth-provider", () => ({
 function renderShell(shell: "school" | "platform") {
   const path = shell === "school" ? "/dashboard" : "/superadmin";
   const element = shell === "school" ? <AppShell /> : <SuperadminShell />;
+  const routes = (
+    <Routes>
+      <Route element={element} path={path}>
+        <Route index element={<p>Workspace content</p>} />
+      </Route>
+    </Routes>
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
 
   return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route element={element} path={path}>
-          <Route index element={<p>Workspace content</p>} />
-        </Route>
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[path]}>
+        {shell === "platform" ? (
+          <PlatformAccessProvider access={{ access: "platform", role: "PLATFORM_ADMINISTRATOR" }}>
+            {routes}
+          </PlatformAccessProvider>
+        ) : (
+          routes
+        )}
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 

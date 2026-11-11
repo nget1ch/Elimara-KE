@@ -1,35 +1,88 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldAlert } from "lucide-react";
-import { useState } from "react";
+import { createContext, lazy, type ReactNode, Suspense, useContext, useState } from "react";
 import { Link, Outlet } from "react-router";
 import { RequestError, RequestLoading } from "@/components/api/request-state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ApiClientError, apiRequest } from "@/lib/api/client";
-import type { PlatformMfaStatus } from "@/lib/api/platform-types";
+import type { PlatformAccess, PlatformMfaStatus, PlatformRole } from "@/lib/api/platform-types";
 
 type EnrollmentResponse = { secret: string; provisioningUri: string };
+const PlatformSecurityPage = lazy(() =>
+  import("@/pages/superadmin/platform-security-page").then((module) => ({
+    default: module.PlatformSecurityPage,
+  })),
+);
+const PlatformAccessContext = createContext<PlatformAccess | null>(null);
+
+export function usePlatformAccess(): PlatformAccess {
+  const access = useContext(PlatformAccessContext);
+  if (!access) throw new Error("Platform access context is unavailable.");
+  return access;
+}
+
+export function PlatformAccessProvider({
+  access,
+  children,
+}: {
+  access: PlatformAccess;
+  children: ReactNode;
+}) {
+  return <PlatformAccessContext.Provider value={access}>{children}</PlatformAccessContext.Provider>;
+}
+
+export function PlatformRoleRoute({
+  allowedRoles,
+  children,
+}: {
+  allowedRoles: readonly PlatformRole[];
+  children: ReactNode;
+}) {
+  const access = usePlatformAccess();
+  if (allowedRoles.includes(access.role)) return children;
+  // An area with no allowed roles is unavailable to everyone; do not imply a role could open it.
+  const unavailableToAll = allowedRoles.length === 0;
+  return (
+    <main className="mx-auto flex min-h-48 max-w-xl flex-col items-center justify-center gap-3 p-6 text-center">
+      <p className="text-sm text-destructive" role="alert">
+        {unavailableToAll
+          ? "This platform area is not available yet. No platform API supports it, so no role can open it."
+          : "This platform area is not available for your assigned role."}
+      </p>
+      <Button asChild size="sm" variant="outline">
+        <Link to="/superadmin">Return to platform overview</Link>
+      </Button>
+    </main>
+  );
+}
 
 export function SuperadminAccessGate() {
   const access = useQuery({
     queryKey: ["platform-access"],
-    queryFn: ({ signal }) =>
-      apiRequest<{ data: { access: "platform" } }>("/platform/access", { signal }),
+    queryFn: ({ signal }) => apiRequest<{ data: PlatformAccess }>("/platform/access", { signal }),
     retry: false,
   });
   const requiresMfa =
     access.error instanceof ApiClientError && access.error.code === "PLATFORM_MFA_REQUIRED";
+  const selfMfaOnly = access.error instanceof ApiClientError && access.error.code === "FORBIDDEN";
   const mfa = useQuery({
     queryKey: ["platform-mfa-status"],
     queryFn: ({ signal }) =>
       apiRequest<{ data: PlatformMfaStatus }>("/platform/mfa/status", { signal }),
-    enabled: requiresMfa,
+    enabled: requiresMfa || selfMfaOnly,
     retry: false,
   });
 
   if (access.isPending) return <RequestLoading />;
-  if (access.isSuccess) return <Outlet />;
+  if (access.isSuccess) {
+    return (
+      <PlatformAccessProvider access={access.data.data}>
+        <Outlet />
+      </PlatformAccessProvider>
+    );
+  }
   if (requiresMfa) {
     if (mfa.isPending) return <RequestLoading />;
     if (mfa.isError) {
@@ -51,6 +104,34 @@ export function SuperadminAccessGate() {
       );
     }
     return <MfaStepUp status={mfa.data.data} />;
+  }
+  if (selfMfaOnly) {
+    if (mfa.isPending) return <RequestLoading />;
+    if (mfa.isError) {
+      // Both checks denied: the account has no usable platform assignment, which retrying
+      // cannot change. Other failures (network, server) remain retryable.
+      const noPlatformAccess = mfa.error instanceof ApiClientError && mfa.error.status === 403;
+      return noPlatformAccess ? (
+        <AccessMessage
+          description="This account does not have platform access. Platform access requires an out-of-band platform assignment; school membership does not grant it."
+          error={null}
+        />
+      ) : (
+        <AccessMessage
+          description="Self-service platform MFA is unavailable for this account."
+          error={mfa.error}
+          onRetry={() => void mfa.refetch()}
+        />
+      );
+    }
+    if (!mfa.data.data.enrolled || !mfa.data.data.sessionVerified) {
+      return <MfaStepUp selfMfaOnly status={mfa.data.data} />;
+    }
+    return (
+      <Suspense fallback={<RequestLoading />}>
+        <PlatformSecurityPage />
+      </Suspense>
+    );
   }
 
   return (
@@ -82,7 +163,8 @@ function AccessMessage({
           <CardTitle className="pt-3 text-xl">Platform access is unavailable</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3 text-center text-sm leading-6 text-muted-foreground">
-          <p>{description}</p>
+          {/* Announce the denial itself when there is no separate error alert. */}
+          <p role={error ? undefined : "alert"}>{description}</p>
           {error && <RequestError error={error} />}
           <div className="flex flex-wrap justify-center gap-2">
             {onRetry && (
@@ -100,7 +182,13 @@ function AccessMessage({
   );
 }
 
-function MfaStepUp({ status }: { status: PlatformMfaStatus }) {
+function MfaStepUp({
+  status,
+  selfMfaOnly = false,
+}: {
+  status: PlatformMfaStatus;
+  selfMfaOnly?: boolean;
+}) {
   const queryClient = useQueryClient();
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -125,7 +213,7 @@ function MfaStepUp({ status }: { status: PlatformMfaStatus }) {
       }),
     onSuccess: async () => {
       setCode("");
-      await refreshPlatformAccess(queryClient);
+      await (selfMfaOnly ? refreshSelfMfaStatus(queryClient) : refreshPlatformAccess(queryClient));
     },
   });
   const completeEnrollment = useMutation({
@@ -137,7 +225,7 @@ function MfaStepUp({ status }: { status: PlatformMfaStatus }) {
     onSuccess: async () => {
       setCode("");
       setEnrollment(null);
-      await refreshPlatformAccess(queryClient);
+      await (selfMfaOnly ? refreshSelfMfaStatus(queryClient) : refreshPlatformAccess(queryClient));
     },
   });
   const mutationError = startEnrollment.error ?? completeEnrollment.error ?? stepUp.error;
@@ -263,7 +351,11 @@ function MfaCodeField({ code, onChange }: { code: string; onChange(value: string
   );
 }
 
-async function refreshPlatformAccess(queryClient: ReturnType<typeof useQueryClient>) {
+export async function refreshPlatformAccess(queryClient: ReturnType<typeof useQueryClient>) {
   await queryClient.invalidateQueries({ queryKey: ["platform-mfa-status"] });
   await queryClient.invalidateQueries({ queryKey: ["platform-access"] });
+}
+
+async function refreshSelfMfaStatus(queryClient: ReturnType<typeof useQueryClient>) {
+  await queryClient.invalidateQueries({ queryKey: ["platform-mfa-status"] });
 }

@@ -1,8 +1,8 @@
 # Admissions and student records API
 
-**Phase:** 04 implementation proposal, pending database-backed validation and
-joint frontend review. The endpoints are under `/api/v1`; no interfaces have
-been added to `packages/shared`.
+**Phase:** Existing admissions/student records implementation plus the
+approved Registrar transfer workflow. The transfer migration is new and
+unapplied; no interfaces have been added to `packages/shared`.
 
 ## Security and permissions
 
@@ -24,10 +24,20 @@ match the `X-CSRF-Token` header.
 | `students.profile.status` | Move an active student to a terminal status. |
 | `guardians.profile.read` | List/read guardians and profile history. |
 | `guardians.profile.manage` | Create or correct guardian profiles; the old profile is retained. |
-| `students.guardian.manage` | Create a student-guardian link or change its relationship/access flag. |
+| `students.guardian.manage` | Manage a student-guardian link. For a placed student, this permission is required on the exact current branch; when no branch is assigned, it is required at school scope. |
 | `students.placement.manage` | Reserved for future placement operations; initial placement is created only through admission and requires `admissions.application.admit`. |
+| `students.transfer.read` | Read transfer records and history at the explicitly granted school or branch scope. |
+| `students.transfer.internal.initiate` | Initiate internal branch/class/stream/year transfers; source and destination branch grants are checked independently. |
+| `students.transfer.internal.review` | Review internal transfer requests at the source branch. |
+| `students.transfer.outgoing.initiate` | Initiate an inter-school outgoing transfer at the source branch. |
+| `students.transfer.outgoing.review` | Approve or reject an outgoing transfer at the source branch. |
+| `students.transfer.incoming.review` | Accept or reject an incoming transfer at the destination branch. |
+| `students.transfer.complete` | Complete an approved transfer at the source branch; internal completion also checks the destination branch. |
+| `students.transfer.cancel` | Cancel an eligible transfer at the source branch. |
 
-There is no Platform Super Admin bypass for these school-level operations.
+Transfer permission definitions are present in the permission catalog but are
+not granted to any role by this change. There is no Platform Super Admin
+bypass for these school-level operations.
 Guardian links do not create accounts or portal access. Public intake,
 documents, exports, deletion, and public lookups are not implemented.
 
@@ -50,15 +60,30 @@ search. Responses use `{ "data": ... }`; paginated responses include
 | `GET /schools/{schoolId}/students` | `students.profile.read` | Paginated list; optional status and search; sort by `admissionNumber`, `familyName`, or `createdAt`. |
 | `GET /schools/{schoolId}/students/{id}` | `students.profile.read` | Read a school-scoped student profile. |
 | `PATCH /schools/{schoolId}/students/{id}` | `students.profile.update` | Correct given/middle/family names or date of birth. At least one field is required; prior values are retained in profile history. |
-| `POST /schools/{schoolId}/students/{id}/status` | `students.profile.status` | Body is one of `TRANSFERRED`, `GRADUATED`, `WITHDRAWN`; only an active student can transition. |
+| `POST /schools/{schoolId}/students/{id}/status` | `students.profile.status` | Body is `GRADUATED` or `WITHDRAWN`; `TRANSFERRED` is reserved for completed outgoing transfers. |
 | `GET /schools/{schoolId}/students/{id}/profile-history` | `students.profile.read` | Read prior student profile snapshots, newest first; paginated. |
 | `GET /schools/{schoolId}/students/{id}/guardians` | `students.profile.read` and `guardians.profile.read` | List linked guardians and each relationship's explicit authorized-access flag. |
-| `POST /schools/{schoolId}/students/{id}/guardians` | `students.guardian.manage` | Link an existing same-school guardian, with relationship and access flag. |
-| `PATCH /schools/{schoolId}/students/{id}/guardians/{guardianId}` | `students.guardian.manage` | Update relationship or revoke/restore authorized access. No delete operation. |
-| `GET /schools/{schoolId}/students/{id}/placements` | `students.profile.read` | Read placement history. Admission creates one placement per student and year. |
+| `GET /schools/{schoolId}/students/{id}/guardian-management-access` | `students.profile.read` | Return whether the caller can manage guardian links for this student's current branch, or school scope when unassigned. Used only to present authorized UI actions; mutations recheck access. |
+| `POST /schools/{schoolId}/students/{id}/guardians` | `students.guardian.manage` at exact current branch, or school scope when unassigned | Link an existing same-school guardian, with relationship and access flag. Duplicate links conflict; the guardian may be linked to multiple students. |
+| `PATCH /schools/{schoolId}/students/{id}/guardians/{guardianId}` | `students.guardian.manage` at exact current branch, or school scope when unassigned | Update relationship or revoke/restore authorized access. |
+| `DELETE /schools/{schoolId}/students/{id}/guardians/{guardianId}` | `students.guardian.manage` at exact current branch, or school scope when unassigned | Remove only the relationship; the guardian and student records remain. The actor and request are audited. |
+| `GET /schools/{schoolId}/students/{id}/placements` | `students.profile.read` | Read placement history, including nullable branch assignment. Admission creates the first placement. |
+| `GET /schools/{schoolId}/student-transfers/branches` | Membership plus an applicable transfer grant | Returns active branch choices only when the caller has a transfer permission on that branch; school-level transfer read may view all branch names. Permission values are restricted to the caller's own transfer grants. |
+| `GET /schools/{schoolId}/student-transfers` | `students.transfer.read` at school scope | Paginated source/target school records; optional `type`, `status`, and case-insensitive partial `q` over transfer names, source school name, or reason. Filtering applies before pagination and totals. |
+| `GET /schools/{schoolId}/branches/{branchId}/student-transfers` | `students.transfer.read` on the exact branch | Same query contract, filtered to transfers involving that branch before pagination. A branch with `students.transfer.incoming.review` also sees approved incoming transfers that have not yet been assigned to a destination branch. |
+| `GET /schools/{schoolId}/student-transfers/{id}` | `students.transfer.read` | Reads only records where the caller's school is source or destination. Destination responses omit source student, placement, and branch IDs. |
+| `GET /schools/{schoolId}/branches/{branchId}/student-transfers/{id}` | `students.transfer.read` on the exact branch | Reads a record only if that exact branch participates; only that branch's details are returned. |
+| `POST /schools/{schoolId}/student-transfers/internal` | `students.transfer.internal.initiate` | Requires an active source student/current placement and independently checks the exact source and destination branch. Body provides destination branch/year/class/optional stream, reason, and effective date. |
+| `POST /schools/{schoolId}/student-transfers/outgoing` | `students.transfer.outgoing.initiate` | Starts a source-school request with destination school UUID, reason, and effective date. The UUID is validated without exposing a school directory; the destination assigns placement on acceptance. |
+| `POST /schools/{schoolId}/student-transfers/{id}/internal-review` | `students.transfer.internal.review` | Source branch approves or rejects a pending internal request; rejection requires a reason. |
+| `POST /schools/{schoolId}/student-transfers/{id}/outgoing-review` | `students.transfer.outgoing.review` | Source branch approves or rejects a pending outgoing request; rejection requires a reason. |
+| `POST /schools/{schoolId}/student-transfers/{id}/incoming-review` | `students.transfer.incoming.review` | Destination school independently accepts with its own branch/year/class/optional stream or rejects with a reason. |
+| `POST /schools/{schoolId}/student-transfers/{id}/complete` | `students.transfer.complete` | Source completes only after approval, destination acceptance for inter-school requests, and the effective date. Placement/status/student creation is atomic. |
+| `POST /schools/{schoolId}/student-transfers/{id}/cancel` | `students.transfer.cancel` | Source may cancel pending or approved transfers before destination acceptance; reason required. |
 | `GET /schools/{schoolId}/guardians` | `guardians.profile.read` | Paginated school guardian search; sort by `familyName` or `createdAt`. |
 | `POST /schools/{schoolId}/guardians` | `guardians.profile.manage` | Create a guardian with names and at least one contact method. |
 | `GET /schools/{schoolId}/guardians/{guardianId}` | `guardians.profile.read` | Read one guardian profile. |
+| `GET /schools/{schoolId}/guardians/{guardianId}/students` | `guardians.profile.read` and `students.profile.read` | List the guardian's linked students and relationship details, limited to this school. Each relationship includes whether the caller may manage it at the student's current branch. |
 | `PATCH /schools/{schoolId}/guardians/{guardianId}` | `guardians.profile.manage` | Correct profile fields; at least one contact method must remain. Prior values are retained. |
 | `GET /schools/{schoolId}/guardians/{guardianId}/profile-history` | `guardians.profile.read` | Read prior guardian snapshots, newest first; paginated. |
 
@@ -79,8 +104,26 @@ search. Responses use `{ "data": ... }`; paginated responses include
   Numbers are unique within the school and selected academic year. Committed
   numbers are not reused. Exhaustion returns a conflict.
 - Admission requires an active academic year and class in that year. Optional
-  stream must be active and belong to that class. A student may have one
-  placement per academic year. No reassignment or transfer workflow is exposed.
+  stream must be active and belong to that class. Existing placements retain
+  `branchId = NULL`; no branch is inferred or backfilled.
+- A placement change closes the old placement and adds a new one. The database
+  permits at most one current placement per student/year while retaining
+  same-year history. A partial unique index enforces this current-placement
+  invariant.
+- Internal transfers progress `PENDING -> APPROVED -> COMPLETED` or
+  `REJECTED`/`CANCELLED`. Inter-school transfers progress through source
+  approval, destination acceptance/rejection, then source completion. Source
+  may cancel only before destination acceptance. Completion is not allowed
+  before the effective date; all placement/status changes are transactional.
+- Only completed outgoing transfers mark the source student `TRANSFERRED`.
+  Completion creates a new destination student and admission number linked to
+  the transfer; the destination does not receive the source student ID,
+  admission number, guardian links, or historical finance/attendance/academic
+  records. Admission application linkage is nullable only for transfer-origin
+  students.
+- Transfer events record actor, school side, timestamp, action, reason and
+  request ID. School and branch access are independently enforced. IDs from
+  another school return non-disclosing not-found errors.
 - One student is created per application. Admissions do not create fee,
   attendance, or assessment records. Guardians can be linked to multiple
   students; each link's authorized-access flag is explicit and revocable.
@@ -160,8 +203,9 @@ session token, guardian contact, or student record is returned in an error.
 
 ## Integration status
 
-The Prisma migration is unapplied. TypeScript/schema/build and HTTP tests are
-local checks; database migration execution, real PostgreSQL constraints, and
-concurrent allocation require an approved disposable non-production database.
-Treat this document and the OpenAPI file as a proposal until both developers
-approve the request/response contract.
+The new Prisma migration is unapplied. Schema validation, package builds,
+store-query tests, and fake-store HTTP tests are local checks. Applying the
+migration, exercising partial indexes/foreign keys, and concurrent lifecycle
+tests require an approved disposable non-production PostgreSQL database.
+Transfer permission keys remain ungranted pending the separate role-assignment
+decision.

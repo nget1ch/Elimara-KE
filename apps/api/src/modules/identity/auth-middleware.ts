@@ -1,16 +1,19 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import type { BranchAccessRecord, SchoolAccessRecord } from "@elimara/database";
 import type { RequestHandler } from "express";
-import type { SchoolAccessRecord } from "@elimara/database";
 import type { AppConfig } from "../../config/env.js";
 import { ApiError } from "../../http/errors/api-error.js";
 import { assertPermission } from "../authorization/permission-policy.js";
-import type { AuthService, AuthenticatedSession } from "./auth-service.js";
+import type { PlatformPermission, PlatformRole } from "../authorization/platform-permissions.js";
+import type { AuthenticatedSession, AuthService } from "./auth-service.js";
 
 declare global {
   namespace Express {
     interface Locals {
       auth?: AuthenticatedSession;
       schoolAccess?: SchoolAccessRecord;
+      branchAccess?: BranchAccessRecord;
+      platformRole?: PlatformRole;
     }
   }
 }
@@ -89,11 +92,105 @@ export function requireSchoolMembership(service: AuthService): RequestHandler {
 }
 
 export function requirePlatformAdmin(service: AuthService): RequestHandler {
+  return requirePlatformPermission(service, "platform.overview.read");
+}
+
+export function requirePlatformPermission(
+  service: AuthService,
+  permission: PlatformPermission,
+  requireMfa = true,
+): RequestHandler {
   return async (_request, response, next) => {
     try {
       const auth = response.locals.auth;
       if (!auth) throw new ApiError(401, "UNAUTHENTICATED", "Authentication is required.");
-      await service.requirePlatformAdmin(auth.user.id, auth.mfaVerifiedAt);
+      response.locals.platformRole = await service.requirePlatformPermission(
+        auth.user.id,
+        auth.mfaVerifiedAt,
+        permission,
+        requireMfa,
+      );
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+export function requirePlatformAuditRead(service: AuthService): RequestHandler {
+  return async (_request, response, next) => {
+    try {
+      const auth = response.locals.auth;
+      if (!auth) throw new ApiError(401, "UNAUTHENTICATED", "Authentication is required.");
+      const role = await service.getPlatformRole(auth.user.id);
+      const permissionByRole = {
+        PLATFORM_OWNER: "platform.audit.read",
+        PLATFORM_ADMINISTRATOR: "platform.audit.read.operations",
+        PLATFORM_SECURITY_ADMINISTRATOR: "platform.audit.read.security",
+        PLATFORM_ANALYST: null,
+        PLATFORM_SUPPORT: null,
+      } as const satisfies Record<PlatformRole, PlatformPermission | null>;
+      const permission = permissionByRole[role];
+      if (!permission) {
+        throw new ApiError(403, "FORBIDDEN", "You are not authorized to perform this action.");
+      }
+      response.locals.platformRole = await service.requirePlatformPermission(
+        auth.user.id,
+        auth.mfaVerifiedAt,
+        permission,
+      );
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+export function requirePlatformAdminsRead(service: AuthService): RequestHandler {
+  return async (_request, response, next) => {
+    try {
+      const auth = response.locals.auth;
+      if (!auth) throw new ApiError(401, "UNAUTHENTICATED", "Authentication is required.");
+      const role = await service.getPlatformRole(auth.user.id);
+      const permissionByRole = {
+        PLATFORM_OWNER: "platform.admins.read",
+        PLATFORM_ADMINISTRATOR: "platform.admins.read",
+        PLATFORM_SECURITY_ADMINISTRATOR: "platform.admins.security.read",
+        PLATFORM_ANALYST: null,
+        PLATFORM_SUPPORT: null,
+      } as const;
+      const permission = permissionByRole[role];
+      if (!permission) {
+        throw new ApiError(403, "FORBIDDEN", "You are not authorized to perform this action.");
+      }
+      response.locals.platformRole = await service.requirePlatformPermission(
+        auth.user.id,
+        auth.mfaVerifiedAt,
+        permission,
+      );
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+export function requireBranchPermission(service: AuthService, permission: string): RequestHandler {
+  return async (request, response, next) => {
+    try {
+      const auth = response.locals.auth;
+      if (!auth) throw new ApiError(401, "UNAUTHENTICATED", "Authentication is required.");
+      const schoolId = request.params["schoolId"];
+      const branchId = request.params["branchId"];
+      if (typeof schoolId !== "string" || typeof branchId !== "string") {
+        throw new ApiError(400, "INVALID_CONTEXT", "Both schoolId and branchId are required.");
+      }
+      const access = await service.getBranchAccess(auth.user.id, schoolId, branchId);
+      if (!access) {
+        throw new ApiError(403, "FORBIDDEN", "No grant for the requested branch.");
+      }
+      assertPermission(access.permissions, permission);
+      response.locals.branchAccess = access;
       next();
     } catch (error) {
       next(error);

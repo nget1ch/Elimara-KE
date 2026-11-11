@@ -71,7 +71,10 @@ async function login(app: ReturnType<typeof createApp>) {
   return { agent, csrfToken };
 }
 
-function addAssessment(store: FakeAssessmentStore, status: "OPEN" | "PUBLISHED" = "OPEN") {
+function addAssessment(
+  store: FakeAssessmentStore,
+  status: "OPEN" | "MODERATION" | "PUBLISHED" = "OPEN",
+) {
   store.schoolIds.set(assessmentId, schoolAId);
   store.assessments.set(assessmentId, {
     id: assessmentId,
@@ -142,6 +145,28 @@ describe("assessments and results API", () => {
       .set("X-CSRF-Token", csrfToken);
     expect(response.status).toBe(403);
     expect(store.assessments.get(assessmentId)?.status).toBe("OPEN");
+  });
+
+  it("denies moderation and finalization to an actor with only result-entry permission", async () => {
+    const { app, store } = setup(["results.enter"]);
+    addAssessment(store, "OPEN");
+    const { agent, csrfToken } = await login(app);
+    const base = `/api/v1/schools/${schoolAId}/assessments/${assessmentId}`;
+
+    const moderation = await agent
+      .post(`${base}/submit-for-moderation`)
+      .set("X-CSRF-Token", csrfToken);
+    expect(moderation.status).toBe(403);
+    expect(store.assessments.get(assessmentId)?.status).toBe("OPEN");
+
+    const finalizationContext = setup(["results.enter"]);
+    addAssessment(finalizationContext.store, "MODERATION");
+    const finalizationSession = await login(finalizationContext.app);
+    const finalization = await finalizationSession.agent
+      .post(`${base}/finalize`)
+      .set("X-CSRF-Token", finalizationSession.csrfToken);
+    expect(finalization.status).toBe(403);
+    expect(finalizationContext.store.assessments.get(assessmentId)?.status).toBe("MODERATION");
   });
 
   it("does not allow an open assessment to be published as finalized", async () => {

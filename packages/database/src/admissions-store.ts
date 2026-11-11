@@ -1,5 +1,4 @@
-import { type TransactionTimeoutOptions, resolveTransactionOptions } from "./transaction-options.js";
-import { Prisma, SchoolStatus, type PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient, SchoolStatus } from "@prisma/client";
 import type {
   AdmissionApplicationPageQuery,
   AdmissionApplicationRecord,
@@ -8,25 +7,36 @@ import type {
   AdmitApplicationInput,
   AdmitApplicationResult,
   ApplicationTransitionInput,
+  ChangeStudentStatusInput,
   CreateAdmissionApplicationInput,
   CreateGuardianInput,
+  CreateStudentGuardianInput,
+  CreateStudentTransferInput,
   EntityPage,
+  GuardianStudentRecord,
   GuardianPageQuery,
   GuardianProfileRevisionRecord,
   GuardianRecord,
   ProfileHistoryQuery,
+  RemoveStudentGuardianInput,
   StudentGuardianRecord,
   StudentPageQuery,
   StudentPlacementRecord,
   StudentProfileRevisionRecord,
   StudentRecord,
+  StudentTransferBranchRecord,
+  StudentTransferPageQuery,
+  StudentTransferRecord,
+  TransitionStudentTransferInput,
   UpdateAdmissionApplicationInput,
   UpdateGuardianInput,
   UpdateStudentGuardianInput,
   UpdateStudentProfileInput,
-  ChangeStudentStatusInput,
-  CreateStudentGuardianInput,
 } from "./admissions-contracts.js";
+import {
+  resolveTransactionOptions,
+  type TransactionTimeoutOptions,
+} from "./transaction-options.js";
 
 export class AdmissionsStoreError extends Error {
   constructor(
@@ -575,6 +585,433 @@ export class PrismaAdmissionsStore implements AdmissionsStore {
     });
   }
 
+  async listStudentTransferBranches(schoolId: string): Promise<StudentTransferBranchRecord[]> {
+    return this.prisma.branch.findMany({
+      where: { schoolId, active: true },
+      select: { id: true, name: true },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+    });
+  }
+
+  async listStudentTransfers(
+    schoolId: string,
+    query: StudentTransferPageQuery,
+  ): Promise<EntityPage<StudentTransferRecord>> {
+    const where: Prisma.StudentTransferWhereInput = {
+      AND: [
+        { OR: [{ sourceSchoolId: schoolId }, { destinationSchoolId: schoolId }] },
+        ...(query.branchId
+          ? [
+              {
+                OR: [
+                  { sourcePlacement: { is: { branchId: query.branchId } } },
+                  { destinationBranchId: query.branchId },
+                  ...(query.includeUnassignedIncoming
+                    ? [
+                        {
+                          type: "INTER_SCHOOL" as const,
+                          status: "APPROVED" as const,
+                          destinationSchoolId: schoolId,
+                          destinationBranchId: null,
+                        },
+                      ]
+                    : []),
+                ],
+              },
+            ]
+          : []),
+        ...(query.type ? [{ type: query.type }] : []),
+        ...(query.status ? [{ status: query.status }] : []),
+        ...(query.search
+          ? [
+              {
+                OR: [
+                  { givenName: { contains: query.search, mode: "insensitive" as const } },
+                  { middleName: { contains: query.search, mode: "insensitive" as const } },
+                  { familyName: { contains: query.search, mode: "insensitive" as const } },
+                  { sourceSchoolName: { contains: query.search, mode: "insensitive" as const } },
+                  { reason: { contains: query.search, mode: "insensitive" as const } },
+                ],
+              },
+            ]
+          : []),
+      ],
+    };
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.studentTransfer.findMany({
+        where,
+        select: studentTransferSelect,
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+        skip: query.offset,
+        take: query.limit,
+      }),
+      this.prisma.studentTransfer.count({ where }),
+    ]);
+    return { items: items.map(toStudentTransferRecord), total };
+  }
+
+  async getStudentTransfer(schoolId: string, id: string): Promise<StudentTransferRecord | null> {
+    const transfer = await this.prisma.studentTransfer.findFirst({
+      where: {
+        id,
+        OR: [{ sourceSchoolId: schoolId }, { destinationSchoolId: schoolId }],
+      },
+      select: studentTransferSelect,
+    });
+    return transfer ? toStudentTransferRecord(transfer) : null;
+  }
+
+  async createStudentTransfer(input: CreateStudentTransferInput): Promise<StudentTransferRecord> {
+    return this.transaction(async (tx) => {
+      const destinationSchoolId =
+        input.type === "INTERNAL" ? input.schoolId : input.destinationSchoolId;
+      if (
+        !destinationSchoolId ||
+        (input.type === "INTER_SCHOOL" && destinationSchoolId === input.schoolId)
+      ) {
+        throw invalidTransition(
+          "An inter-school transfer must have a different destination school.",
+        );
+      }
+      for (const id of [input.schoolId, destinationSchoolId].sort()) {
+        await lockActiveSchool(tx, id);
+      }
+      const student = await lockStudent(tx, input.schoolId, input.studentId);
+      if (student?.status !== "ACTIVE") throw notFound();
+
+      const placement = await tx.studentPlacement.findFirst({
+        where: { schoolId: input.schoolId, studentId: student.id, endedAt: null },
+        orderBy: [{ startedAt: "desc" }, { id: "asc" }],
+      });
+      if (!placement || placement.branchId !== input.expectedSourceBranchId) {
+        throw new AdmissionsStoreError(
+          "CONCURRENT_CHANGE",
+          "The student's current placement changed. Reload and retry.",
+        );
+      }
+
+      const destination =
+        input.type === "INTERNAL"
+          ? {
+              branchId: input.destinationBranchId ?? null,
+              academicYearId: input.destinationAcademicYearId,
+              classId: input.destinationClassId,
+              streamId: input.destinationStreamId ?? null,
+            }
+          : { branchId: null, academicYearId: null, classId: null, streamId: null };
+      if (input.type === "INTERNAL") {
+        await validateTransferPlacement(tx, input.schoolId, destination);
+      }
+
+      const sourceSchool = await tx.school.findUnique({
+        where: { id: input.schoolId },
+        select: { name: true },
+      });
+      if (!sourceSchool) throw notFound();
+      const transfer = await tx.studentTransfer.create({
+        data: {
+          sourceSchoolId: input.schoolId,
+          destinationSchoolId,
+          sourceStudentId: student.id,
+          sourcePlacementId: placement.id,
+          destinationBranchId: destination.branchId,
+          destinationAcademicYearId: destination.academicYearId,
+          destinationClassId: destination.classId,
+          destinationStreamId: destination.streamId,
+          type: input.type,
+          reason: input.reason,
+          effectiveDate: asDate(input.effectiveDate),
+          sourceSchoolName: sourceSchool.name,
+          givenName: student.givenName,
+          middleName: student.middleName,
+          familyName: student.familyName,
+          dateOfBirth: student.dateOfBirth,
+          createdByUserId: input.actorUserId,
+        },
+        select: { id: true },
+      });
+      await tx.studentTransferEvent.create({
+        data: {
+          transferId: transfer.id,
+          side: "SOURCE",
+          actorUserId: input.actorUserId,
+          fromStatus: null,
+          toStatus: "PENDING",
+          action: "INITIATED",
+          reason: input.reason,
+          requestId: input.requestId,
+        },
+      });
+      await recordAudit(tx, input, "STUDENT_TRANSFER_INITIATED", transfer.id);
+      const record = await findStudentTransfer(tx, input.schoolId, transfer.id);
+      if (!record) throw new Error("Created transfer could not be loaded.");
+      return record;
+    });
+  }
+
+  async transitionStudentTransfer(
+    input: TransitionStudentTransferInput,
+  ): Promise<StudentTransferRecord | null> {
+    return this.transaction(async (tx) => {
+      const transfer = await lockStudentTransfer(tx, input.schoolId, input.id);
+      if (!transfer) return null;
+      const sourceSide = transfer.sourceSchoolId === input.schoolId;
+      const destinationSide = transfer.destinationSchoolId === input.schoolId;
+      if (!sourceSide && !destinationSide) return null;
+      if (
+        input.expectedSourceBranchId !== undefined &&
+        input.expectedSourceBranchId !== transfer.sourceBranchId
+      ) {
+        throw new AdmissionsStoreError(
+          "CONCURRENT_CHANGE",
+          "The source branch changed. Reload and retry.",
+        );
+      }
+
+      if (input.action === "accept") {
+        if (
+          transfer.type !== "INTER_SCHOOL" ||
+          !destinationSide ||
+          transfer.status !== "APPROVED" ||
+          transfer.destinationAcceptedAt
+        ) {
+          throw invalidTransition("This transfer cannot be accepted.");
+        }
+        const branchId = input.destinationBranchId ?? null;
+        if (
+          input.expectedDestinationBranchId !== undefined &&
+          input.expectedDestinationBranchId !== branchId
+        ) {
+          throw new AdmissionsStoreError(
+            "CONCURRENT_CHANGE",
+            "The destination branch changed. Reload and retry.",
+          );
+        }
+        const placement = {
+          branchId,
+          academicYearId: input.destinationAcademicYearId,
+          classId: input.destinationClassId,
+          streamId: input.destinationStreamId ?? null,
+        };
+        await validateTransferPlacement(tx, input.schoolId, placement);
+        const accepted = await tx.studentTransfer.update({
+          where: { id: transfer.id },
+          data: {
+            destinationBranchId: branchId,
+            destinationAcademicYearId: placement.academicYearId,
+            destinationClassId: placement.classId,
+            destinationStreamId: placement.streamId,
+            destinationAcceptedById: input.actorUserId,
+            destinationAcceptedAt: new Date(),
+          },
+          select: { id: true },
+        });
+        await addTransferEvent(tx, input, transfer, transfer.status, "APPROVED", "ACCEPTED");
+        await recordAudit(tx, input, "STUDENT_TRANSFER_ACCEPTED", accepted.id);
+      } else if (input.action === "approve" || input.action === "reject") {
+        const sourceReview = sourceSide && transfer.status === "PENDING";
+        const destinationRejection =
+          input.action === "reject" &&
+          transfer.type === "INTER_SCHOOL" &&
+          destinationSide &&
+          transfer.status === "APPROVED" &&
+          !transfer.destinationAcceptedAt;
+        if (
+          (input.action === "approve" && !sourceReview) ||
+          (input.action === "reject" && !sourceReview && !destinationRejection)
+        ) {
+          throw invalidTransition("This transfer cannot be reviewed in its current state.");
+        }
+        const status = input.action === "approve" ? "APPROVED" : "REJECTED";
+        const updated = await tx.studentTransfer.update({
+          where: { id: transfer.id },
+          data: {
+            status,
+            ...(status === "APPROVED"
+              ? { approvedByUserId: input.actorUserId, approvedAt: new Date() }
+              : {}),
+          },
+          select: { id: true },
+        });
+        await addTransferEvent(
+          tx,
+          input,
+          transfer,
+          transfer.status,
+          status,
+          status,
+          input.decisionReason,
+        );
+        await recordAudit(tx, input, `STUDENT_TRANSFER_${status}`, updated.id);
+      } else if (input.action === "cancel") {
+        if (
+          !sourceSide ||
+          (transfer.status !== "PENDING" && transfer.status !== "APPROVED") ||
+          transfer.destinationAcceptedAt
+        ) {
+          throw invalidTransition("This transfer can no longer be cancelled.");
+        }
+        await tx.studentTransfer.update({
+          where: { id: transfer.id },
+          data: { status: "CANCELLED" },
+          select: { id: true },
+        });
+        await addTransferEvent(
+          tx,
+          input,
+          transfer,
+          transfer.status,
+          "CANCELLED",
+          "CANCELLED",
+          input.decisionReason,
+        );
+        await recordAudit(tx, input, "STUDENT_TRANSFER_CANCELLED", transfer.id);
+      } else {
+        if (
+          input.expectedDestinationBranchId !== undefined &&
+          input.expectedDestinationBranchId !== transfer.destinationBranchId
+        ) {
+          throw new AdmissionsStoreError(
+            "CONCURRENT_CHANGE",
+            "The destination branch changed. Reload and retry.",
+          );
+        }
+        if (
+          !sourceSide ||
+          transfer.status !== "APPROVED" ||
+          (transfer.type === "INTER_SCHOOL" && !transfer.destinationAcceptedAt)
+        ) {
+          throw invalidTransition("The transfer is not ready to complete.");
+        }
+        const today = new Date();
+        today.setUTCHours(0, 0, 0, 0);
+        if (transfer.effectiveDate > today) {
+          throw invalidTransition("The transfer cannot complete before its effective date.");
+        }
+        const yearId = transfer.destinationAcademicYearId;
+        const classId = transfer.destinationClassId;
+        if (!yearId || !classId) {
+          throw invalidTransition("Receiving placement was not accepted.");
+        }
+        const sourcePlacement = await tx.studentPlacement.findFirst({
+          where: {
+            schoolId: transfer.sourceSchoolId,
+            id: transfer.sourcePlacementId,
+            studentId: transfer.sourceStudentId,
+            endedAt: null,
+          },
+        });
+        if (
+          !sourcePlacement ||
+          utcDateOnly(sourcePlacement.startedAt).getTime() > transfer.effectiveDate.getTime()
+        ) {
+          throw invalidTransition("The source placement is no longer current.");
+        }
+        await tx.studentPlacement.update({
+          where: { id: sourcePlacement.id },
+          data: { endedAt: transfer.effectiveDate },
+        });
+
+        if (transfer.type === "INTERNAL") {
+          const student = await lockStudent(tx, transfer.sourceSchoolId, transfer.sourceStudentId);
+          if (student?.status !== "ACTIVE") throw invalidTransition();
+          await tx.studentPlacement.create({
+            data: {
+              schoolId: transfer.destinationSchoolId,
+              studentId: transfer.sourceStudentId,
+              academicYearId: yearId,
+              classId,
+              streamId: transfer.destinationStreamId,
+              branchId: transfer.destinationBranchId,
+              transferId: transfer.id,
+              assignedByUserId: input.actorUserId,
+              startedAt: transfer.effectiveDate,
+            },
+          });
+        } else {
+          const year = await lockActiveYear(tx, transfer.destinationSchoolId, yearId);
+          const sequence = await nextAdmissionSequence(tx, transfer.destinationSchoolId, year.id);
+          const admissionNumber = `${year.startsOn.getUTCFullYear()}/${String(sequence).padStart(3, "0")}`;
+          const receivingStudent = await tx.student.create({
+            data: {
+              schoolId: transfer.destinationSchoolId,
+              receivedFromTransferId: transfer.id,
+              admissionYearId: year.id,
+              admissionNumber,
+              givenName: transfer.givenName,
+              middleName: transfer.middleName,
+              familyName: transfer.familyName,
+              dateOfBirth: transfer.dateOfBirth,
+            },
+            select: { id: true },
+          });
+          await tx.studentPlacement.create({
+            data: {
+              schoolId: transfer.destinationSchoolId,
+              studentId: receivingStudent.id,
+              academicYearId: year.id,
+              classId,
+              streamId: transfer.destinationStreamId,
+              branchId: transfer.destinationBranchId,
+              transferId: transfer.id,
+              assignedByUserId: input.actorUserId,
+              startedAt: transfer.effectiveDate,
+            },
+          });
+          await tx.studentStatusEvent.create({
+            data: {
+              schoolId: transfer.destinationSchoolId,
+              studentId: receivingStudent.id,
+              actorUserId: input.actorUserId,
+              fromStatus: null,
+              toStatus: "ACTIVE",
+              requestId: input.requestId,
+            },
+          });
+          const sourceStudent = await lockStudent(
+            tx,
+            transfer.sourceSchoolId,
+            transfer.sourceStudentId,
+          );
+          if (sourceStudent?.status !== "ACTIVE") throw invalidTransition();
+          await tx.student.update({
+            where: { id: transfer.sourceStudentId },
+            data: { status: "TRANSFERRED" },
+          });
+          await tx.studentStatusEvent.create({
+            data: {
+              schoolId: transfer.sourceSchoolId,
+              studentId: transfer.sourceStudentId,
+              actorUserId: input.actorUserId,
+              fromStatus: "ACTIVE",
+              toStatus: "TRANSFERRED",
+              requestId: input.requestId,
+            },
+          });
+          await recordAudit(
+            tx,
+            { ...input, schoolId: transfer.destinationSchoolId },
+            "STUDENT_TRANSFER_RECEIVING_RECORD_CREATED",
+            receivingStudent.id,
+          );
+        }
+        await tx.studentTransfer.update({
+          where: { id: transfer.id },
+          data: {
+            status: "COMPLETED",
+            completedByUserId: input.actorUserId,
+            completedAt: new Date(),
+          },
+          select: { id: true },
+        });
+        await addTransferEvent(tx, input, transfer, "APPROVED", "COMPLETED", "COMPLETED");
+        await recordAudit(tx, input, "STUDENT_TRANSFER_COMPLETED", transfer.id);
+      }
+
+      return findStudentTransfer(tx, input.schoolId, input.id);
+    });
+  }
+
   async listGuardians(
     schoolId: string,
     query: GuardianPageQuery,
@@ -704,11 +1141,49 @@ export class PrismaAdmissionsStore implements AdmissionsStore {
     });
   }
 
+  async listGuardianStudents(
+    schoolId: string,
+    guardianId: string,
+  ): Promise<GuardianStudentRecord[] | null> {
+    const guardian = await this.prisma.guardian.findFirst({
+      where: { schoolId, id: guardianId },
+      select: { id: true },
+    });
+    if (!guardian) return null;
+    return this.prisma.studentGuardian.findMany({
+      where: { schoolId, guardianId },
+      select: {
+        id: true,
+        studentId: true,
+        guardianId: true,
+        relationship: true,
+        authorizedAccess: true,
+        student: {
+          select: {
+            id: true,
+            admissionNumber: true,
+            givenName: true,
+            middleName: true,
+            familyName: true,
+            status: true,
+          },
+        },
+      },
+      orderBy: [{ student: { admissionNumber: "asc" } }, { id: "asc" }],
+    });
+  }
+
   async updateStudentGuardian(
     input: UpdateStudentGuardianInput,
   ): Promise<StudentGuardianRecord | null> {
     return this.transaction(async (tx) => {
       await lockActiveSchool(tx, input.schoolId);
+      await assertExpectedStudentBranch(
+        tx,
+        input.schoolId,
+        input.studentId,
+        input.expectedBranchId,
+      );
       const current = await tx.studentGuardian.findFirst({
         where: {
           schoolId: input.schoolId,
@@ -744,6 +1219,12 @@ export class PrismaAdmissionsStore implements AdmissionsStore {
   async createStudentGuardian(input: CreateStudentGuardianInput): Promise<StudentGuardianRecord> {
     return this.transaction(async (tx) => {
       await lockActiveSchool(tx, input.schoolId);
+      await assertExpectedStudentBranch(
+        tx,
+        input.schoolId,
+        input.studentId,
+        input.expectedBranchId,
+      );
       const student = await tx.student.findFirst({
         where: { schoolId: input.schoolId, id: input.studentId },
         select: { id: true },
@@ -772,6 +1253,30 @@ export class PrismaAdmissionsStore implements AdmissionsStore {
       });
       await recordAudit(tx, input, "STUDENT_GUARDIAN_CREATED", record.id);
       return record;
+    });
+  }
+
+  async removeStudentGuardian(input: RemoveStudentGuardianInput): Promise<boolean> {
+    return this.transaction(async (tx) => {
+      await lockActiveSchool(tx, input.schoolId);
+      await assertExpectedStudentBranch(
+        tx,
+        input.schoolId,
+        input.studentId,
+        input.expectedBranchId,
+      );
+      const current = await tx.studentGuardian.findFirst({
+        where: {
+          schoolId: input.schoolId,
+          studentId: input.studentId,
+          guardianId: input.guardianId,
+        },
+        select: { id: true },
+      });
+      if (!current) return false;
+      await tx.studentGuardian.delete({ where: { id: current.id } });
+      await recordAudit(tx, input, "STUDENT_GUARDIAN_REMOVED", current.id);
+      return true;
     });
   }
 
@@ -997,9 +1502,64 @@ const placementSelect = {
   academicYearId: true,
   classId: true,
   streamId: true,
+  branchId: true,
   startedAt: true,
   endedAt: true,
 } satisfies Prisma.StudentPlacementSelect;
+
+const studentTransferSelect = {
+  id: true,
+  sourceSchoolId: true,
+  destinationSchoolId: true,
+  sourceStudentId: true,
+  sourcePlacementId: true,
+  sourcePlacement: { select: { branchId: true } },
+  destinationBranchId: true,
+  destinationAcademicYearId: true,
+  destinationClassId: true,
+  destinationStreamId: true,
+  type: true,
+  status: true,
+  reason: true,
+  effectiveDate: true,
+  sourceSchoolName: true,
+  givenName: true,
+  middleName: true,
+  familyName: true,
+  dateOfBirth: true,
+  createdByUserId: true,
+  approvedByUserId: true,
+  approvedAt: true,
+  destinationAcceptedById: true,
+  destinationAcceptedAt: true,
+  completedByUserId: true,
+  completedAt: true,
+  createdAt: true,
+  updatedAt: true,
+  events: {
+    select: {
+      id: true,
+      side: true,
+      actorUserId: true,
+      fromStatus: true,
+      toStatus: true,
+      action: true,
+      reason: true,
+      requestId: true,
+      occurredAt: true,
+    },
+    orderBy: [{ occurredAt: "asc" as const }, { id: "asc" as const }],
+  },
+} satisfies Prisma.StudentTransferSelect;
+
+type SelectedStudentTransfer = Prisma.StudentTransferGetPayload<{
+  select: typeof studentTransferSelect;
+}>;
+
+function toStudentTransferRecord(transfer: SelectedStudentTransfer): StudentTransferRecord {
+  const { sourcePlacement, ...record } = transfer;
+  return { ...record, sourceBranchId: sourcePlacement.branchId };
+}
 
 async function findApplication(
   tx: Prisma.TransactionClient,
@@ -1011,6 +1571,96 @@ async function findApplication(
     select: applicationSelect,
   });
   return application ? toApplicationRecord(application) : null;
+}
+
+async function findStudentTransfer(
+  tx: Prisma.TransactionClient,
+  schoolId: string,
+  id: string,
+): Promise<StudentTransferRecord | null> {
+  const transfer = await tx.studentTransfer.findFirst({
+    where: { id, OR: [{ sourceSchoolId: schoolId }, { destinationSchoolId: schoolId }] },
+    select: studentTransferSelect,
+  });
+  return transfer ? toStudentTransferRecord(transfer) : null;
+}
+
+async function lockStudentTransfer(
+  tx: Prisma.TransactionClient,
+  schoolId: string,
+  id: string,
+): Promise<StudentTransferRecord | null> {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "student_transfers"
+    WHERE "id" = ${id}::uuid
+      AND ("source_school_id" = ${schoolId}::uuid OR "destination_school_id" = ${schoolId}::uuid)
+    FOR UPDATE
+  `;
+  if (rows.length !== 1) return null;
+  const transfer = await findStudentTransfer(tx, schoolId, id);
+  if (!transfer) return null;
+  for (const relatedSchoolId of [transfer.sourceSchoolId, transfer.destinationSchoolId].sort()) {
+    await lockActiveSchool(tx, relatedSchoolId);
+  }
+  return transfer;
+}
+
+async function validateTransferPlacement(
+  tx: Prisma.TransactionClient,
+  schoolId: string,
+  input: {
+    branchId: string | null;
+    academicYearId: string | null | undefined;
+    classId: string | null | undefined;
+    streamId: string | null;
+  },
+): Promise<void> {
+  if (!input.academicYearId || !input.classId) {
+    throw invalidTransition("A receiving academic year and class are required.");
+  }
+  const year = await lockActiveYear(tx, schoolId, input.academicYearId);
+  const classRecord = await lockActiveClass(tx, schoolId, input.classId);
+  if (classRecord.academicYearId !== year.id) {
+    throw new AdmissionsStoreError(
+      "CONFIGURATION_CONFLICT",
+      "The selected class does not belong to the selected academic year.",
+    );
+  }
+  if (input.streamId) await lockActiveStream(tx, schoolId, classRecord.id, input.streamId);
+  if (input.branchId) {
+    const branch = await tx.branch.findFirst({
+      where: { schoolId, id: input.branchId, active: true },
+      select: { id: true },
+    });
+    if (!branch) throw parentNotFound();
+  }
+}
+
+async function addTransferEvent(
+  tx: Prisma.TransactionClient,
+  input: { schoolId: string; actorUserId: string; requestId: string },
+  transfer: Pick<StudentTransferRecord, "id" | "sourceSchoolId" | "destinationSchoolId">,
+  fromStatus: StudentTransferRecord["status"] | null,
+  toStatus: StudentTransferRecord["status"],
+  action: string,
+  reason?: string,
+): Promise<void> {
+  await tx.studentTransferEvent.create({
+    data: {
+      transferId: transfer.id,
+      side:
+        input.schoolId === transfer.destinationSchoolId &&
+        input.schoolId !== transfer.sourceSchoolId
+          ? "DESTINATION"
+          : "SOURCE",
+      actorUserId: input.actorUserId,
+      fromStatus,
+      toStatus,
+      action,
+      reason: reason ?? null,
+      requestId: input.requestId,
+    },
+  });
 }
 
 async function lockActiveSchool(tx: Prisma.TransactionClient, schoolId: string): Promise<void> {
@@ -1169,6 +1819,25 @@ async function lockActiveClass(tx: Prisma.TransactionClient, schoolId: string, c
   return record;
 }
 
+async function assertExpectedStudentBranch(
+  tx: Prisma.TransactionClient,
+  schoolId: string,
+  studentId: string,
+  expectedBranchId: string | null,
+): Promise<void> {
+  const placement = await tx.studentPlacement.findFirst({
+    where: { schoolId, studentId, endedAt: null },
+    select: { branchId: true },
+    orderBy: [{ startedAt: "desc" }, { id: "asc" }],
+  });
+  if ((placement?.branchId ?? null) !== expectedBranchId) {
+    throw new AdmissionsStoreError(
+      "CONCURRENT_CHANGE",
+      "The student's current branch changed. Retry the request.",
+    );
+  }
+}
+
 async function lockActiveStream(
   tx: Prisma.TransactionClient,
   schoolId: string,
@@ -1269,6 +1938,10 @@ async function recordAudit(
 
 function asDate(value: string): Date {
   return new Date(`${value}T00:00:00.000Z`);
+}
+
+function utcDateOnly(value: Date): Date {
+  return asDate(value.toISOString().slice(0, 10));
 }
 
 function contactRequired(): AdmissionsStoreError {

@@ -1,8 +1,12 @@
 import type { LucideIcon } from "lucide-react";
-import { ArrowUpRight, CircleAlert, LockKeyhole } from "lucide-react";
+import { ArrowUpRight, CircleAlert, LockKeyhole, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { useAuth } from "@/app/auth-provider";
+import {
+  schoolLeadershipRoleLabels,
+  useVerifiedLeadershipRole,
+} from "@/components/leadership/verified-leadership-role";
 import { Card, CardContent } from "@/components/ui/card";
 import { getVisibleSchoolNavigationItems } from "@/config/navigation";
 
@@ -33,6 +37,7 @@ export function RoleDashboardLayout({
   children?: ReactNode;
 }) {
   const { school } = useAuth();
+  const verifiedRole = useVerifiedLeadershipRole();
   const visibleItems = getVisibleSchoolNavigationItems(school);
   const moduleItems = modules.map((module) => ({
     ...module,
@@ -74,24 +79,47 @@ export function RoleDashboardLayout({
         </div>
       </header>
 
-      <section
-        aria-label="Dashboard routing and authorization status"
-        className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 sm:p-5"
-        role="status"
-      >
-        <LockKeyhole
-          aria-hidden="true"
-          className="mt-0.5 size-5 shrink-0 text-amber-700 dark:text-amber-400"
-        />
-        <div>
-          <p className="text-sm font-semibold">Not available as an authorized role dashboard</p>
-          <p className="mt-1 text-sm leading-6 text-muted-foreground">
-            The authenticated school context currently supplies permissions, not a server-authorized
-            role or active dashboard. This page is an internal integration point; its underlying
-            modules continue to enforce their own server authorization.
-          </p>
-        </div>
-      </section>
+      {verifiedRole ? (
+        <section
+          aria-label="Dashboard routing and authorization status"
+          className="flex items-start gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 sm:p-5"
+          role="status"
+        >
+          <ShieldCheck
+            aria-hidden="true"
+            className="mt-0.5 size-5 shrink-0 text-emerald-700 dark:text-emerald-400"
+          />
+          <div>
+            <p className="text-sm font-semibold">
+              Verified role: {schoolLeadershipRoleLabels[verifiedRole]}
+            </p>
+            <p className="mt-1 text-sm leading-6 text-muted-foreground">
+              The server confirmed this school role for {school?.name ?? "this school"}. The role
+              only selects this dashboard; every module and action still enforces its own server
+              permissions.
+            </p>
+          </div>
+        </section>
+      ) : (
+        <section
+          aria-label="Dashboard routing and authorization status"
+          className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 sm:p-5"
+          role="status"
+        >
+          <LockKeyhole
+            aria-hidden="true"
+            className="mt-0.5 size-5 shrink-0 text-amber-700 dark:text-amber-400"
+          />
+          <div>
+            <p className="text-sm font-semibold">Not available as an authorized role dashboard</p>
+            <p className="mt-1 text-sm leading-6 text-muted-foreground">
+              The authenticated school context currently supplies permissions, not a
+              server-authorized role or active dashboard. This page is an internal integration
+              point; its underlying modules continue to enforce their own server authorization.
+            </p>
+          </div>
+        </section>
+      )}
 
       {children}
 

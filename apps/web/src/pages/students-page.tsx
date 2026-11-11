@@ -12,7 +12,7 @@ import {
   Users,
 } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { useAuth } from "@/app/auth-provider";
 import { RequestError, RequestLoading } from "@/components/api/request-state";
 import { PageHeader } from "@/components/layout/page-header";
@@ -49,7 +49,7 @@ export type Student = {
   id: string;
   admissionNumber: string;
   admissionYearId: string;
-  admissionApplicationId: string;
+  admissionApplicationId: string | null;
   givenName: string;
   middleName: string | null;
   familyName: string;
@@ -65,8 +65,14 @@ export type StudentPlacement = {
   academicYearId: string;
   classId: string;
   streamId: string | null;
+  branchId: string | null;
   startedAt: string;
   endedAt: string | null;
+};
+
+type AcademicRecordName = {
+  id: string;
+  name: string;
 };
 
 export type GuardianRecord = {
@@ -87,6 +93,19 @@ export type StudentGuardianRecord = {
   relationship: string;
   authorizedAccess: boolean;
   guardian: GuardianRecord;
+};
+
+export type GuardianStudentRecord = {
+  id: string;
+  studentId: string;
+  guardianId: string;
+  relationship: string;
+  authorizedAccess: boolean;
+  canManage: boolean;
+  student: Pick<
+    Student,
+    "id" | "admissionNumber" | "givenName" | "middleName" | "familyName" | "status"
+  >;
 };
 
 export type ProfileRevisionRecord = {
@@ -128,22 +147,28 @@ function StudentStatusBadge({ status }: { status: StudentStatus }) {
 // -----------------------------------------------------------------------------
 
 export function StudentsPage() {
+  const [searchParams] = useSearchParams();
   const { school } = useAuth();
   const permissions = new Set(school?.permissions ?? []);
   const canReadStudents = permissions.has("students.profile.read");
   const canReadGuardians = permissions.has("guardians.profile.read");
+  const canReadAcademicConfiguration = permissions.has("academics.configuration.read");
   const canManageGuardians = permissions.has("guardians.profile.manage");
   const canAdmitStudent =
     permissions.has("admissions.application.read") &&
     permissions.has("admissions.application.admit");
   const [studentPageSize, setStudentPageSize] = useState(25);
   const [guardianPageSize, setGuardianPageSize] = useState(25);
-  const [activeTab, setActiveTab] = useState<"students" | "guardians">(
-    canReadStudents ? "students" : "guardians",
+  const [activeTab, setActiveTab] = useState<"students" | "guardians">(() =>
+    searchParams.get("tab") === "guardians" && canReadGuardians
+      ? "guardians"
+      : canReadStudents
+        ? "students"
+        : "guardians",
   );
 
   // Students state
-  const [studentSearch, setStudentSearch] = useState("");
+  const [studentSearch, setStudentSearch] = useState(() => searchParams.get("q") ?? "");
   const [studentStatusFilter, setStudentStatusFilter] = useState("all");
   const [studentOffset, setStudentOffset] = useState(0);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
@@ -181,7 +206,13 @@ export function StudentsPage() {
   );
 
   const selectedStudent = students.data?.data.find((s) => s.id === selectedStudentId);
-  const selectedGuardian = guardians.data?.data.find((g) => g.id === selectedGuardianId);
+  const listedGuardian = guardians.data?.data.find((g) => g.id === selectedGuardianId);
+  const selectedGuardianQuery = useSchoolData<{ data: GuardianRecord }>(
+    `/guardians/${selectedGuardianId ?? ""}`,
+    {},
+    { enabled: canReadGuardians && Boolean(selectedGuardianId) && !listedGuardian },
+  );
+  const selectedGuardian = listedGuardian ?? selectedGuardianQuery.data?.data;
 
   if (!canReadStudents && !canReadGuardians) {
     return (
@@ -211,8 +242,8 @@ export function StudentsPage() {
           ) : undefined
         }
         description="Manage enrolled students, academic placements, and guardian directory relationships."
-        eyebrow={<p className="text-sm font-medium text-primary">Learner & Family Records</p>}
-        title="Students & Guardians"
+        eyebrow={<p className="text-sm font-medium text-primary">Student Records</p>}
+        title="Registrar / Student Records"
       />
 
       {/* Tabs */}
@@ -429,11 +460,9 @@ export function StudentsPage() {
               {!students.isError && !students.isPending && (
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p aria-live="polite" className="text-xs text-muted-foreground">
-                    Showing{" "}
-                    {students.data.meta.total === 0 ? 0 : students.data.meta.offset + 1}–
+                    Showing {students.data.meta.total === 0 ? 0 : students.data.meta.offset + 1}–
                     {students.data.meta.offset + students.data.data.length} of{" "}
-                    {students.data.meta.total}{" "}
-                    students.
+                    {students.data.meta.total} students.
                   </p>
                   <nav aria-label="Student pages" className="flex items-center gap-2">
                     <Button
@@ -451,12 +480,8 @@ export function StudentsPage() {
                       Previous
                     </Button>
                     <span className="text-xs text-muted-foreground">
-                      Page{" "}
-                      {Math.floor(students.data.meta.offset / students.data.meta.limit) + 1} of{" "}
-                      {Math.max(
-                        1,
-                        Math.ceil(students.data.meta.total / students.data.meta.limit),
-                      )}
+                      Page {Math.floor(students.data.meta.offset / students.data.meta.limit) + 1} of{" "}
+                      {Math.max(1, Math.ceil(students.data.meta.total / students.data.meta.limit))}
                     </span>
                     <Button
                       disabled={
@@ -617,11 +642,9 @@ export function StudentsPage() {
               {!guardians.isError && !guardians.isPending && (
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p aria-live="polite" className="text-xs text-muted-foreground">
-                    Showing{" "}
-                    {guardians.data.meta.total === 0 ? 0 : guardians.data.meta.offset + 1}–
+                    Showing {guardians.data.meta.total === 0 ? 0 : guardians.data.meta.offset + 1}–
                     {guardians.data.meta.offset + guardians.data.data.length} of{" "}
-                    {guardians.data.meta.total}{" "}
-                    guardians.
+                    {guardians.data.meta.total} guardians.
                   </p>
                   <nav aria-label="Guardian pages" className="flex items-center gap-2">
                     <Button
@@ -639,8 +662,8 @@ export function StudentsPage() {
                       Previous
                     </Button>
                     <span className="text-xs text-muted-foreground">
-                      Page{" "}
-                      {Math.floor(guardians.data.meta.offset / guardians.data.meta.limit) + 1} of{" "}
+                      Page {Math.floor(guardians.data.meta.offset / guardians.data.meta.limit) + 1}{" "}
+                      of{" "}
                       {Math.max(
                         1,
                         Math.ceil(guardians.data.meta.total / guardians.data.meta.limit),
@@ -653,9 +676,7 @@ export function StudentsPage() {
                       }
                       onClick={() => {
                         setGuardianPageSize(guardians.data.meta.limit);
-                        setGuardianOffset(
-                          guardians.data.meta.offset + guardians.data.meta.limit,
-                        );
+                        setGuardianOffset(guardians.data.meta.offset + guardians.data.meta.limit);
                       }}
                       size="sm"
                       type="button"
@@ -675,7 +696,7 @@ export function StudentsPage() {
       {selectedStudent && (
         <StudentDetailSheet
           canChangeStatus={permissions.has("students.profile.status")}
-          canManageGuardianLinks={permissions.has("students.guardian.manage")}
+          canReadAcademicConfiguration={canReadAcademicConfiguration}
           canReadGuardians={canReadGuardians}
           canUpdateProfile={permissions.has("students.profile.update")}
           onClose={() => setSelectedStudentId(null)}
@@ -688,10 +709,26 @@ export function StudentsPage() {
       {selectedGuardian && (
         <GuardianDetailSheet
           canManage={canManageGuardians}
+          canReadStudents={canReadStudents}
           guardian={selectedGuardian}
           onClose={() => setSelectedGuardianId(null)}
           open={Boolean(selectedGuardianId)}
         />
+      )}
+      {selectedGuardianId && !listedGuardian && selectedGuardianQuery.isError && (
+        <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+          <RequestError error={selectedGuardianQuery.error} />
+          <Button
+            className="mt-2"
+            disabled={selectedGuardianQuery.isFetching}
+            onClick={() => void selectedGuardianQuery.refetch()}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            Retry loading guardian profile
+          </Button>
+        </div>
       )}
 
       {/* Create Guardian Sheet */}
@@ -717,16 +754,16 @@ function StudentDetailSheet({
   onClose,
   canUpdateProfile,
   canChangeStatus,
-  canManageGuardianLinks,
   canReadGuardians,
+  canReadAcademicConfiguration,
 }: {
   student: Student;
   open: boolean;
   onClose: () => void;
   canUpdateProfile: boolean;
   canChangeStatus: boolean;
-  canManageGuardianLinks: boolean;
   canReadGuardians: boolean;
+  canReadAcademicConfiguration: boolean;
 }) {
   // Dialog triggers
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
@@ -737,22 +774,35 @@ function StudentDetailSheet({
   );
 
   // Queries for related student data
-  const placementsQuery = useSchoolData<StudentPlacement[]>(
+  const placementsQuery = useSchoolData<{ data: StudentPlacement[] }>(
     `/students/${student.id}/placements`,
     {},
     { enabled: open },
   );
 
-  const guardiansQuery = useSchoolData<StudentGuardianRecord[]>(
+  const guardiansQuery = useSchoolData<{ data: StudentGuardianRecord[] }>(
     `/students/${student.id}/guardians`,
     {},
     { enabled: open && canReadGuardians },
   );
 
+  const guardianManagementAccessQuery = useSchoolData<{ data: { canManage: boolean } }>(
+    `/students/${student.id}/guardian-management-access`,
+    {},
+    { enabled: open && canReadGuardians },
+  );
+  const canManageGuardianLinks = guardianManagementAccessQuery.data?.data.canManage === true;
+
   const historyQuery = useSchoolData<{ data: ProfileRevisionRecord[] }>(
     `/students/${student.id}/profile-history`,
     { limit: 10 },
     { enabled: open },
+  );
+
+  const admissionYearQuery = useSchoolData<{ data: AcademicRecordName }>(
+    `/academic-years/${encodeURIComponent(student.admissionYearId)}`,
+    {},
+    { enabled: open && canReadAcademicConfiguration },
   );
 
   const fullName = [student.givenName, student.middleName, student.familyName]
@@ -806,24 +856,34 @@ function StudentDetailSheet({
             <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Personal Information
             </h4>
-            <div className="rounded-lg border bg-card p-3 space-y-2 text-sm">
+            <dl className="rounded-lg border bg-card p-3 space-y-2 text-sm">
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Admission Number:</span>
-                <span className="font-mono font-medium">{student.admissionNumber}</span>
+                <dt className="text-muted-foreground">Admission Number:</dt>
+                <dd className="font-mono font-medium">{student.admissionNumber}</dd>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Full Name:</span>
-                <span className="font-medium">{fullName}</span>
+                <dt className="text-muted-foreground">Full Name:</dt>
+                <dd className="font-medium">{fullName}</dd>
               </div>
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Date of Birth:</span>
-                <span>{student.dateOfBirth ? student.dateOfBirth : "Not recorded"}</span>
+                <dt className="text-muted-foreground">Date of Birth:</dt>
+                <dd>{student.dateOfBirth ? student.dateOfBirth : "Not recorded"}</dd>
               </div>
+              <AcademicRecordNameField
+                error={admissionYearQuery.error}
+                isLoading={admissionYearQuery.isPending}
+                label="Admission academic year"
+                name={admissionYearQuery.data?.data.name}
+                onRetry={() => void admissionYearQuery.refetch()}
+                permissionGranted={canReadAcademicConfiguration}
+              />
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Status:</span>
-                <StudentStatusBadge status={student.status} />
+                <dt className="text-muted-foreground">Status:</dt>
+                <dd>
+                  <StudentStatusBadge status={student.status} />
+                </dd>
               </div>
-            </div>
+            </dl>
           </div>
 
           {/* Placements History */}
@@ -846,13 +906,13 @@ function StudentDetailSheet({
                   Retry loading academic placements
                 </Button>
               </div>
-            ) : placementsQuery.data?.length === 0 ? (
+            ) : placementsQuery.data?.data.length === 0 ? (
               <div className="rounded-lg border p-3 text-xs text-muted-foreground">
                 No class placements recorded for this student.
               </div>
             ) : (
               <div className="space-y-2">
-                {placementsQuery.data?.map((placement) => (
+                {placementsQuery.data?.data.map((placement) => (
                   <section
                     key={placement.id}
                     className="space-y-3 rounded-lg border bg-card p-3 text-sm"
@@ -882,10 +942,10 @@ function StudentDetailSheet({
                         </dd>
                       </div>
                     </dl>
-                    <p className="text-xs text-muted-foreground">
-                      Class, stream, and academic-year names are not included in this placement
-                      record.
-                    </p>
+                    <StudentPlacementAcademicDetails
+                      canReadAcademicConfiguration={canReadAcademicConfiguration}
+                      placement={placement}
+                    />
                   </section>
                 ))}
               </div>
@@ -915,6 +975,19 @@ function StudentDetailSheet({
               <p className="rounded-lg border p-3 text-xs text-muted-foreground">
                 Guardian details require guardian-profile read permission.
               </p>
+            ) : guardianManagementAccessQuery.isError ? (
+              <div className="space-y-3">
+                <RequestError error={guardianManagementAccessQuery.error} />
+                <Button
+                  disabled={guardianManagementAccessQuery.isFetching}
+                  onClick={() => void guardianManagementAccessQuery.refetch()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Retry checking relationship permissions
+                </Button>
+              </div>
             ) : guardiansQuery.isPending ? (
               <RequestLoading />
             ) : guardiansQuery.isError ? (
@@ -930,13 +1003,13 @@ function StudentDetailSheet({
                   Retry loading linked guardians
                 </Button>
               </div>
-            ) : guardiansQuery.data?.length === 0 ? (
+            ) : guardiansQuery.data?.data.length === 0 ? (
               <div className="rounded-lg border p-3 text-xs text-muted-foreground">
                 No guardians linked to this student yet.
               </div>
             ) : (
               <div className="space-y-2">
-                {guardiansQuery.data?.map((item) => {
+                {guardiansQuery.data?.data.map((item) => {
                   const g = item.guardian;
                   const guardianName = [g.givenName, g.middleName, g.familyName]
                     .filter(Boolean)
@@ -1085,6 +1158,122 @@ function StudentDetailSheet({
         />
       )}
     </Sheet>
+  );
+}
+
+function AcademicRecordNameField({
+  label,
+  name,
+  isLoading,
+  error,
+  onRetry,
+  permissionGranted,
+}: {
+  label: string;
+  name: string | undefined;
+  isLoading: boolean;
+  error: Error | null;
+  onRetry: () => void;
+  permissionGranted: boolean;
+}) {
+  return (
+    <div className="space-y-1">
+      <dt className="text-muted-foreground">{label}:</dt>
+      <dd>
+        {!permissionGranted
+          ? "Requires academic configuration read permission"
+          : isLoading
+            ? "Loading..."
+            : (name ?? "Unavailable")}
+      </dd>
+      {permissionGranted && error && (
+        <div className="space-y-2">
+          <RequestError error={error} />
+          <Button onClick={onRetry} size="sm" type="button" variant="outline">
+            Retry loading {label.toLowerCase()}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StudentPlacementAcademicDetails({
+  placement,
+  canReadAcademicConfiguration,
+}: {
+  placement: StudentPlacement;
+  canReadAcademicConfiguration: boolean;
+}) {
+  const academicYear = useSchoolData<{ data: AcademicRecordName }>(
+    `/academic-years/${encodeURIComponent(placement.academicYearId)}`,
+    {},
+    { enabled: canReadAcademicConfiguration },
+  );
+  const classRecord = useSchoolData<{ data: AcademicRecordName }>(
+    `/classes/${encodeURIComponent(placement.classId)}`,
+    {},
+    { enabled: canReadAcademicConfiguration },
+  );
+  const stream = useSchoolData<{ data: AcademicRecordName }>(
+    `/streams/${encodeURIComponent(placement.streamId ?? "")}`,
+    {},
+    { enabled: canReadAcademicConfiguration && Boolean(placement.streamId) },
+  );
+
+  if (!canReadAcademicConfiguration) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        Academic year, class, and stream names require academic configuration read permission.
+      </p>
+    );
+  }
+
+  return (
+    <dl className="grid gap-3 text-xs sm:grid-cols-2">
+      <AcademicRecordNameField
+        error={academicYear.error}
+        isLoading={academicYear.isPending}
+        label="Academic year"
+        name={academicYear.data?.data.name}
+        onRetry={() => void academicYear.refetch()}
+        permissionGranted={canReadAcademicConfiguration}
+      />
+      <AcademicRecordNameField
+        error={classRecord.error}
+        isLoading={classRecord.isPending}
+        label="Class"
+        name={classRecord.data?.data.name}
+        onRetry={() => void classRecord.refetch()}
+        permissionGranted={canReadAcademicConfiguration}
+      />
+      <div className="space-y-1">
+        <dt className="text-muted-foreground">Stream</dt>
+        <dd>
+          {!placement.streamId
+            ? "No stream assigned"
+            : stream.isPending
+              ? "Loading..."
+              : (stream.data?.data.name ?? "Unavailable")}
+        </dd>
+        {placement.streamId && stream.error && (
+          <div className="space-y-2">
+            <RequestError error={stream.error} />
+            <Button onClick={() => void stream.refetch()} size="sm" type="button" variant="outline">
+              Retry loading stream
+            </Button>
+          </div>
+        )}
+      </div>
+      <div className="space-y-1">
+        <dt className="text-muted-foreground">Branch assignment</dt>
+        <dd>
+          {placement.branchId
+            ? "Assigned (branch name is not included in the placement record)"
+            : "Unassigned"}
+        </dd>
+      </div>
+    </dl>
   );
 }
 
@@ -1603,6 +1792,9 @@ function UpdateStudentGuardianDialog({
       queryClient.invalidateQueries({
         queryKey: ["school-data", school?.id, `/students/${studentId}/guardians`],
       });
+      queryClient.invalidateQueries({
+        queryKey: ["school-data", school?.id, `/guardians/${link.guardianId}/students`],
+      });
       onUpdated();
     },
     onError: (err) => {
@@ -1707,16 +1899,262 @@ function UpdateStudentGuardianDialog({
 // Component: GuardianDetailSheet
 // -----------------------------------------------------------------------------
 
+function LinkStudentDialog({
+  guardianId,
+  open,
+  onClose,
+  onLinked,
+  existingStudentIds,
+}: {
+  guardianId: string;
+  open: boolean;
+  onClose: () => void;
+  onLinked: () => void;
+  existingStudentIds: string[];
+}) {
+  const { school } = useAuth();
+  const queryClient = useQueryClient();
+  const [search, setSearch] = useState("");
+  const [studentId, setStudentId] = useState("");
+  const [relationship, setRelationship] = useState("Parent");
+  const [authorizedAccess, setAuthorizedAccess] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const studentsQuery = useSchoolList<Student>(
+    "/students",
+    {
+      limit: 25,
+      offset: 0,
+      q: search.trim() || undefined,
+      sortBy: "admissionNumber",
+      sortOrder: "asc",
+    },
+    { enabled: open },
+  );
+  const managementAccessQuery = useSchoolData<{ data: { canManage: boolean } }>(
+    `/students/${studentId}/guardian-management-access`,
+    {},
+    { enabled: open && Boolean(studentId) },
+  );
+  const canManageSelectedStudent = managementAccessQuery.data?.data.canManage === true;
+  const availableStudents =
+    studentsQuery.data?.data.filter((student) => !existingStudentIds.includes(student.id)) ?? [];
+
+  const linkMutation = useMutation({
+    mutationFn: async () => {
+      if (!school?.id) throw new Error("No school selected.");
+      return apiRequest(`/schools/${school.id}/students/${studentId}/guardians`, {
+        method: "POST",
+        body: { guardianId, relationship: relationship.trim(), authorizedAccess },
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["school-data", school?.id, `/guardians/${guardianId}/students`],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["school-data", school?.id, `/students/${studentId}/guardians`],
+      });
+      setFormError(null);
+      setSearch("");
+      setStudentId("");
+      setRelationship("Parent");
+      setAuthorizedAccess(false);
+      onLinked();
+    },
+    onError: (error) => {
+      setFormError(error instanceof Error ? error.message : "Could not link the student.");
+    },
+  });
+
+  function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setFormError(null);
+    if (!canManageSelectedStudent) return;
+    if (!studentId) {
+      setFormError("Select a student to link.");
+      return;
+    }
+    if (!relationship.trim()) {
+      setFormError("Enter the relationship type.");
+      return;
+    }
+    linkMutation.mutate();
+  }
+
+  return (
+    <Dialog onOpenChange={(next) => !next && onClose()} open={open}>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={handleSubmit}>
+          <DialogHeader>
+            <DialogTitle>Link student to guardian</DialogTitle>
+            <DialogDescription>
+              Search for an existing student in this school. This adds a relationship only; it does
+              not create or change either record.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            {formError && (
+              <p className="rounded-md bg-destructive/10 p-3 text-sm text-destructive" role="alert">
+                {formError}
+              </p>
+            )}
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-muted-foreground">
+                Search students by name or admission number
+              </span>
+              <input
+                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring"
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setStudentId("");
+                }}
+                type="search"
+                value={search}
+              />
+            </label>
+            {studentsQuery.isPending ? (
+              <RequestLoading />
+            ) : studentsQuery.isError ? (
+              <div className="space-y-3">
+                <RequestError error={studentsQuery.error} />
+                <Button
+                  disabled={studentsQuery.isFetching}
+                  onClick={() => void studentsQuery.refetch()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Retry loading students
+                </Button>
+              </div>
+            ) : studentsQuery.data.data.length === 0 ? (
+              <p className="rounded-lg border p-3 text-xs text-muted-foreground">
+                No students matched this search.
+              </p>
+            ) : availableStudents.length === 0 ? (
+              <p className="rounded-lg border p-3 text-xs text-muted-foreground">
+                Every student in these results is already linked to this guardian.
+              </p>
+            ) : (
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Student <span className="text-destructive">*</span>
+                </span>
+                <select
+                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring"
+                  onChange={(event) => setStudentId(event.target.value)}
+                  required
+                  value={studentId}
+                >
+                  <option value="">Choose a student...</option>
+                  {availableStudents.map((student) => (
+                    <option key={student.id} value={student.id}>
+                      {student.admissionNumber} ·{" "}
+                      {[student.givenName, student.middleName, student.familyName]
+                        .filter(Boolean)
+                        .join(" ")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {studentId && managementAccessQuery.isPending && (
+              <p className="text-xs text-muted-foreground" role="status">
+                Checking permission for this student's current branch...
+              </p>
+            )}
+            {studentId && managementAccessQuery.isError && (
+              <div className="space-y-3">
+                <RequestError error={managementAccessQuery.error} />
+                <Button
+                  disabled={managementAccessQuery.isFetching}
+                  onClick={() => void managementAccessQuery.refetch()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Retry permission check
+                </Button>
+              </div>
+            )}
+            {studentId &&
+              managementAccessQuery.data &&
+              !managementAccessQuery.data.data.canManage && (
+                <p className="rounded-lg border p-3 text-xs text-muted-foreground" role="status">
+                  You do not have guardian-management permission for this student's current branch.
+                </p>
+              )}
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-muted-foreground">
+                Relationship <span className="text-destructive">*</span>
+              </span>
+              <select
+                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring"
+                onChange={(event) => setRelationship(event.target.value)}
+                value={relationship}
+              >
+                <option value="Parent">Parent</option>
+                <option value="Mother">Mother</option>
+                <option value="Father">Father</option>
+                <option value="Guardian">Guardian</option>
+                <option value="Sibling">Sibling</option>
+                <option value="Grandparent">Grandparent</option>
+                <option value="Other">Other</option>
+              </select>
+            </label>
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                checked={authorizedAccess}
+                onChange={(event) => setAuthorizedAccess(event.target.checked)}
+                type="checkbox"
+              />
+              Authorized emergency / release contact
+            </label>
+          </div>
+          <DialogFooter>
+            <Button
+              disabled={linkMutation.isPending}
+              onClick={onClose}
+              type="button"
+              variant="outline"
+            >
+              Cancel
+            </Button>
+            {canManageSelectedStudent && (
+              <Button
+                disabled={
+                  linkMutation.isPending ||
+                  studentsQuery.isPending ||
+                  studentsQuery.isError ||
+                  managementAccessQuery.isPending ||
+                  managementAccessQuery.isError ||
+                  availableStudents.length === 0
+                }
+                type="submit"
+              >
+                {linkMutation.isPending ? "Linking..." : "Link student"}
+              </Button>
+            )}
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function GuardianDetailSheet({
   guardian,
   open,
   onClose,
   canManage,
+  canReadStudents,
 }: {
   guardian: GuardianRecord;
   open: boolean;
   onClose: () => void;
   canManage: boolean;
+  canReadStudents: boolean;
 }) {
   const { school } = useAuth();
   const queryClient = useQueryClient();
@@ -1727,12 +2165,20 @@ function GuardianDetailSheet({
   const [email, setEmail] = useState(guardian.email ?? "");
   const [phone, setPhone] = useState(guardian.phone ?? "");
   const [formError, setFormError] = useState<string | null>(null);
+  const [editingLink, setEditingLink] = useState<GuardianStudentRecord | null>(null);
+  const [studentToRemove, setStudentToRemove] = useState<GuardianStudentRecord | null>(null);
+  const [isLinkStudentOpen, setIsLinkStudentOpen] = useState(false);
+  const [relationshipMessage, setRelationshipMessage] = useState<string | null>(null);
 
-  // History query
   const historyQuery = useSchoolData<{ data: ProfileRevisionRecord[] }>(
     `/guardians/${guardian.id}/profile-history`,
     { limit: 10 },
     { enabled: open },
+  );
+  const linkedStudentsQuery = useSchoolData<{ data: GuardianStudentRecord[] }>(
+    `/guardians/${guardian.id}/students`,
+    {},
+    { enabled: open && canReadStudents },
   );
 
   const updateMutation = useMutation({
@@ -1763,6 +2209,28 @@ function GuardianDetailSheet({
     },
     onError: (err) => {
       setFormError(err instanceof Error ? err.message : "Failed to update guardian.");
+    },
+  });
+
+  const removeRelationshipMutation = useMutation({
+    mutationFn: async () => {
+      if (!school?.id || !studentToRemove) throw new Error("No relationship selected.");
+      return apiRequest(
+        `/schools/${school.id}/students/${studentToRemove.studentId}/guardians/${guardian.id}`,
+        { method: "DELETE" },
+      );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["school-data", school?.id, `/guardians/${guardian.id}/students`],
+      });
+      if (studentToRemove) {
+        queryClient.invalidateQueries({
+          queryKey: ["school-data", school?.id, `/students/${studentToRemove.studentId}/guardians`],
+        });
+      }
+      setStudentToRemove(null);
+      setRelationshipMessage("Guardian-student relationship removed.");
     },
   });
 
@@ -1898,6 +2366,102 @@ function GuardianDetailSheet({
               />
             </div>
 
+            <section aria-labelledby="guardian-linked-students-heading" className="space-y-3 pt-3">
+              <div className="flex items-center justify-between gap-3">
+                <h5
+                  className="text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+                  id="guardian-linked-students-heading"
+                >
+                  Linked students
+                </h5>
+                {canReadStudents && (
+                  <Button
+                    onClick={() => setIsLinkStudentOpen(true)}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    Link student
+                  </Button>
+                )}
+              </div>
+              {relationshipMessage && (
+                <p className="text-xs text-emerald-700" role="status">
+                  {relationshipMessage}
+                </p>
+              )}
+              {!canReadStudents ? (
+                <p className="rounded-lg border p-3 text-xs text-muted-foreground">
+                  Linked student details require student-profile read permission.
+                </p>
+              ) : linkedStudentsQuery.isPending ? (
+                <RequestLoading />
+              ) : linkedStudentsQuery.isError ? (
+                <div className="space-y-3">
+                  <RequestError error={linkedStudentsQuery.error} />
+                  <Button
+                    disabled={linkedStudentsQuery.isFetching}
+                    onClick={() => void linkedStudentsQuery.refetch()}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    Retry loading linked students
+                  </Button>
+                </div>
+              ) : linkedStudentsQuery.data.data.length === 0 ? (
+                <p className="rounded-lg border p-3 text-xs text-muted-foreground">
+                  No students are linked to this guardian yet.
+                </p>
+              ) : (
+                <ul className="divide-y rounded-lg border">
+                  {linkedStudentsQuery.data.data.map((link) => {
+                    const studentName = [
+                      link.student.givenName,
+                      link.student.middleName,
+                      link.student.familyName,
+                    ]
+                      .filter(Boolean)
+                      .join(" ");
+                    return (
+                      <li
+                        className="flex flex-wrap items-center justify-between gap-3 p-3"
+                        key={link.id}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">{studentName}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {link.student.admissionNumber} · {link.relationship}
+                            {link.authorizedAccess ? " · Authorized contact" : ""}
+                          </p>
+                        </div>
+                        {link.canManage && (
+                          <div className="flex shrink-0 gap-2">
+                            <Button
+                              onClick={() => setEditingLink(link)}
+                              size="sm"
+                              type="button"
+                              variant="outline"
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              onClick={() => setStudentToRemove(link)}
+                              size="sm"
+                              type="button"
+                              variant="outline"
+                            >
+                              Remove
+                            </Button>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
             <div className="space-y-2 pt-4">
               <h5 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                 <History className="size-3.5" />
@@ -1960,6 +2524,87 @@ function GuardianDetailSheet({
           </SheetFooter>
         </form>
       </SheetContent>
+      {canReadStudents && (
+        <LinkStudentDialog
+          existingStudentIds={linkedStudentsQuery.data?.data.map((link) => link.studentId) ?? []}
+          guardianId={guardian.id}
+          onClose={() => setIsLinkStudentOpen(false)}
+          onLinked={() => {
+            setIsLinkStudentOpen(false);
+            setRelationshipMessage("Student linked to this guardian.");
+            void linkedStudentsQuery.refetch();
+          }}
+          open={isLinkStudentOpen}
+        />
+      )}
+      {editingLink && (
+        <UpdateStudentGuardianDialog
+          canManage={editingLink.canManage}
+          link={{
+            id: editingLink.id,
+            studentId: editingLink.studentId,
+            guardianId: editingLink.guardianId,
+            relationship: editingLink.relationship,
+            authorizedAccess: editingLink.authorizedAccess,
+            guardian,
+          }}
+          onClose={() => setEditingLink(null)}
+          onUpdated={() => {
+            setEditingLink(null);
+            setRelationshipMessage("Guardian-student relationship updated.");
+            void linkedStudentsQuery.refetch();
+          }}
+          open
+          studentId={editingLink.studentId}
+        />
+      )}
+      <Dialog
+        onOpenChange={(next) => !next && setStudentToRemove(null)}
+        open={Boolean(studentToRemove)}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Remove guardian relationship?</DialogTitle>
+            <DialogDescription>
+              This removes only the link between this guardian and{" "}
+              <strong>
+                {studentToRemove
+                  ? [
+                      studentToRemove.student.givenName,
+                      studentToRemove.student.middleName,
+                      studentToRemove.student.familyName,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")
+                  : ""}
+              </strong>
+              . Neither record will be deleted.
+            </DialogDescription>
+          </DialogHeader>
+          {removeRelationshipMutation.isError && (
+            <RequestError error={removeRelationshipMutation.error} />
+          )}
+          <DialogFooter>
+            <Button
+              disabled={removeRelationshipMutation.isPending}
+              onClick={() => setStudentToRemove(null)}
+              type="button"
+              variant="outline"
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={!studentToRemove?.canManage || removeRelationshipMutation.isPending}
+              className="border-destructive text-destructive hover:bg-destructive/10"
+              onClick={() => removeRelationshipMutation.mutate()}
+              type="button"
+              variant="outline"
+            >
+              {removeRelationshipMutation.isPending ? "Removing..." : "Remove relationship"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Sheet>
   );
 }
@@ -1986,6 +2631,34 @@ function CreateGuardianSheet({
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [confirmDuplicateCreation, setConfirmDuplicateCreation] = useState(false);
+
+  const duplicateSearch = email.trim() || phone.trim() || givenName.trim();
+  const canCheckDuplicates = school?.permissions.includes("guardians.profile.read") ?? false;
+  const duplicateCheckEnabled =
+    open &&
+    canCheckDuplicates &&
+    Boolean(givenName.trim() && familyName.trim() && (email.trim() || phone.trim()));
+  const duplicateQuery = useSchoolList<GuardianRecord>(
+    "/guardians",
+    { limit: 100, offset: 0, q: duplicateSearch || undefined },
+    { enabled: duplicateCheckEnabled },
+  );
+  const normalizedName = `${givenName.trim()} ${familyName.trim()}`.toLocaleLowerCase();
+  const duplicateMatches =
+    duplicateQuery.data?.data.filter((candidate) => {
+      const candidateName = [candidate.givenName, candidate.middleName, candidate.familyName]
+        .filter(Boolean)
+        .join(" ")
+        .trim()
+        .toLocaleLowerCase();
+      return (
+        (email.trim() &&
+          candidate.email?.trim().toLocaleLowerCase() === email.trim().toLocaleLowerCase()) ||
+        (phone.trim() && candidate.phone?.trim() === phone.trim()) ||
+        candidateName === normalizedName
+      );
+    }) ?? [];
 
   const resetForm = () => {
     setGivenName("");
@@ -1994,6 +2667,7 @@ function CreateGuardianSheet({
     setEmail("");
     setPhone("");
     setFormError(null);
+    setConfirmDuplicateCreation(false);
   };
 
   const createMutation = useMutation({
@@ -2036,6 +2710,14 @@ function CreateGuardianSheet({
     }
     if (!email.trim() && !phone.trim()) {
       setFormError("At least one contact method (email or phone) is required.");
+      return;
+    }
+    if (duplicateCheckEnabled && (duplicateQuery.isPending || duplicateQuery.isError)) {
+      setFormError("Check existing guardian records before creating this profile.");
+      return;
+    }
+    if (duplicateMatches.length > 0 && !confirmDuplicateCreation) {
+      setFormError("Review possible duplicate guardian records before continuing.");
       return;
     }
 
@@ -2081,7 +2763,11 @@ function CreateGuardianSheet({
               <input
                 className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring"
                 id="new-guardian-given-name"
-                onChange={(e) => setGivenName(e.target.value)}
+                onChange={(e) => {
+                  setGivenName(e.target.value);
+                  setConfirmDuplicateCreation(false);
+                  setFormError(null);
+                }}
                 placeholder="e.g. Grace"
                 required
                 value={givenName}
@@ -2098,7 +2784,10 @@ function CreateGuardianSheet({
               <input
                 className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring"
                 id="new-guardian-middle-name"
-                onChange={(e) => setMiddleName(e.target.value)}
+                onChange={(e) => {
+                  setMiddleName(e.target.value);
+                  setConfirmDuplicateCreation(false);
+                }}
                 placeholder="Optional"
                 value={middleName}
               />
@@ -2114,7 +2803,11 @@ function CreateGuardianSheet({
               <input
                 className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring"
                 id="new-guardian-family-name"
-                onChange={(e) => setFamilyName(e.target.value)}
+                onChange={(e) => {
+                  setFamilyName(e.target.value);
+                  setConfirmDuplicateCreation(false);
+                  setFormError(null);
+                }}
                 placeholder="e.g. Otieno"
                 required
                 value={familyName}
@@ -2131,7 +2824,11 @@ function CreateGuardianSheet({
               <input
                 className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring"
                 id="new-guardian-phone"
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  setConfirmDuplicateCreation(false);
+                  setFormError(null);
+                }}
                 placeholder="e.g. +254700000000"
                 value={phone}
               />
@@ -2147,7 +2844,11 @@ function CreateGuardianSheet({
               <input
                 className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:ring-2 focus-visible:ring-ring"
                 id="new-guardian-email"
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setConfirmDuplicateCreation(false);
+                  setFormError(null);
+                }}
                 placeholder="e.g. grace@example.com"
                 type="email"
                 value={email}
@@ -2156,6 +2857,71 @@ function CreateGuardianSheet({
             <p className="text-[11px] text-muted-foreground">
               At least one contact method (phone or email) is required.
             </p>
+            {duplicateCheckEnabled && duplicateQuery.isPending && (
+              <p className="text-xs text-muted-foreground" role="status">
+                Checking for an existing guardian...
+              </p>
+            )}
+            {duplicateCheckEnabled && duplicateQuery.isError && (
+              <div className="space-y-2">
+                <RequestError error={duplicateQuery.error} />
+                <Button
+                  disabled={duplicateQuery.isFetching}
+                  onClick={() => void duplicateQuery.refetch()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Retry duplicate check
+                </Button>
+              </div>
+            )}
+            {duplicateMatches.length > 0 && (
+              <div className="space-y-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                <p>
+                  Possible existing guardian records match this name or contact. Open an existing
+                  record to link it instead of creating a duplicate.
+                </p>
+                <ul className="space-y-2">
+                  {duplicateMatches.map((match) => (
+                    <li
+                      className="flex flex-wrap items-center justify-between gap-2"
+                      key={match.id}
+                    >
+                      <span>
+                        {[match.givenName, match.middleName, match.familyName]
+                          .filter(Boolean)
+                          .join(" ")}
+                        {match.phone ? ` · ${match.phone}` : ""}
+                        {match.email ? ` · ${match.email}` : ""}
+                      </span>
+                      <Button
+                        onClick={() => {
+                          resetForm();
+                          onCreated(match.id);
+                        }}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        Open existing
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                <label className="flex items-start gap-2">
+                  <input
+                    checked={confirmDuplicateCreation}
+                    onChange={(event) => {
+                      setConfirmDuplicateCreation(event.target.checked);
+                      setFormError(null);
+                    }}
+                    type="checkbox"
+                  />
+                  <span>I checked the matches and confirm this is a different guardian.</span>
+                </label>
+              </div>
+            )}
           </div>
 
           <SheetFooter className="border-t pt-4">
@@ -2167,7 +2933,16 @@ function CreateGuardianSheet({
             >
               Cancel
             </Button>
-            <Button disabled={createMutation.isPending} type="submit">
+            <Button
+              disabled={
+                createMutation.isPending ||
+                (duplicateCheckEnabled &&
+                  (duplicateQuery.isPending ||
+                    duplicateQuery.isError ||
+                    (duplicateMatches.length > 0 && !confirmDuplicateCreation)))
+              }
+              type="submit"
+            >
               {createMutation.isPending ? "Creating..." : "Create Guardian"}
             </Button>
           </SheetFooter>

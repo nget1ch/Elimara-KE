@@ -1,6 +1,6 @@
 import { Plus } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { RequestError } from "@/components/api/request-state";
+import { PlatformMutationError } from "@/components/superadmin/platform-query-error";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -136,7 +136,7 @@ export function PlatformSchoolCreateSheet({
               {validationError}
             </p>
           )}
-          <RequestError error={error} />
+          <PlatformMutationError error={error} />
           <Button className="w-full" disabled={isPending} type="submit">
             {isPending ? "Creating school..." : "Create suspended school"}
           </Button>

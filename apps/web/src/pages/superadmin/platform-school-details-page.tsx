@@ -3,10 +3,12 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { PageHeader } from "@/components/layout/page-header";
 import { PlatformSchoolDetailsSheet } from "@/components/superadmin/platform-school-details-sheet";
+import { usePlatformAccess } from "@/components/superadmin/superadmin-access-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/data-states";
+import { PlatformQueryError } from "@/components/superadmin/platform-query-error";
+import { EmptyState, LoadingState } from "@/components/ui/data-states";
 import { apiRequest } from "@/lib/api/client";
 import type { PlatformSchool, PlatformSchoolStatus } from "@/lib/api/platform-types";
 
@@ -39,6 +41,8 @@ function Detail({ label, value }: { label: string; value: string }) {
 }
 
 export function PlatformSchoolDetailsPage() {
+  const { role } = usePlatformAccess();
+  const canManageSchool = role === "PLATFORM_ADMINISTRATOR";
   const { schoolId } = useParams();
   const queryClient = useQueryClient();
   const [editorOpen, setEditorOpen] = useState(false);
@@ -68,10 +72,10 @@ export function PlatformSchoolDetailsPage() {
     },
   });
   const changeStatus = useMutation({
-    mutationFn: (status: PlatformSchoolStatus) =>
+    mutationFn: (input: { status: Exclude<PlatformSchoolStatus, "CLOSED">; reason: string }) =>
       apiRequest<{ data: PlatformSchool }>(
         `/platform/schools/${encodeURIComponent(schoolId ?? "")}/status`,
-        { method: "PATCH", body: { status } },
+        { method: "PATCH", body: { status: input.status, reason: input.reason } },
       ),
     onSuccess: async (response) => {
       queryClient.setQueryData(detailsQueryKey, response);
@@ -80,7 +84,6 @@ export function PlatformSchoolDetailsPage() {
       await queryClient.invalidateQueries({ queryKey: ["platform-summary"] });
     },
   });
-
   const school = schoolQuery.data?.data;
 
   return (
@@ -91,16 +94,18 @@ export function PlatformSchoolDetailsPage() {
             <Button asChild size="sm" variant="outline">
               <Link to="/superadmin/schools">Back to schools</Link>
             </Button>
-            <Button
-              disabled={!school}
-              onClick={() => {
-                setActionNotice("");
-                setEditorOpen(true);
-              }}
-              size="sm"
-            >
-              Edit school configuration
-            </Button>
+            {canManageSchool && (
+              <Button
+                disabled={!school}
+                onClick={() => {
+                  setActionNotice("");
+                  setEditorOpen(true);
+                }}
+                size="sm"
+              >
+                Edit school details
+              </Button>
+            )}
           </>
         }
         description="Review the approved platform metadata for this school. Tenant records and school-level configuration are not exposed in the platform console."
@@ -144,9 +149,12 @@ export function PlatformSchoolDetailsPage() {
       {schoolQuery.isPending ? (
         <LoadingState className="min-h-48" message="Loading school details..." />
       ) : schoolQuery.isError ? (
-        <ErrorState
+        <PlatformQueryError
           className="min-h-48 justify-center"
+          error={schoolQuery.error}
+          notFoundMessage="This school does not exist or is no longer available."
           onRetry={() => void schoolQuery.refetch()}
+          resource="this school's details"
         />
       ) : !school ? (
         <EmptyState
@@ -184,9 +192,11 @@ export function PlatformSchoolDetailsPage() {
               <CardTitle aria-level={3} className="text-base" role="heading">
                 Contact details
               </CardTitle>
-              <Button onClick={() => setEditorOpen(true)} size="sm" variant="outline">
-                Edit contact details
-              </Button>
+              {canManageSchool && (
+                <Button onClick={() => setEditorOpen(true)} size="sm" variant="outline">
+                  Edit contact details
+                </Button>
+              )}
             </CardHeader>
             <CardContent>
               <dl className="divide-y rounded-lg border">
@@ -205,12 +215,15 @@ export function PlatformSchoolDetailsPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
-                Lifecycle transitions are audited. Suspending or closing a school blocks new
-                school-scoped requests; it does not delete school records or memberships.
+                ACTIVE and SUSPENDED transitions are audited with a reason. CLOSED remains visible
+                for historical records; transitions to or from CLOSED are unavailable in Milestone
+                1.
               </p>
-              <Button onClick={() => setEditorOpen(true)} size="sm" variant="outline">
-                Manage lifecycle status
-              </Button>
+              {canManageSchool && school.status !== "CLOSED" && (
+                <Button onClick={() => setEditorOpen(true)} size="sm" variant="outline">
+                  Manage lifecycle status
+                </Button>
+              )}
             </CardContent>
           </Card>
         </>
@@ -219,6 +232,7 @@ export function PlatformSchoolDetailsPage() {
       <PlatformSchoolDetailsSheet
         open={editorOpen}
         school={school ?? null}
+        canManage={canManageSchool}
         isLoading={schoolQuery.isPending}
         detailsError={schoolQuery.isError ? schoolQuery.error : null}
         onRetryDetails={() => void schoolQuery.refetch()}
@@ -228,7 +242,7 @@ export function PlatformSchoolDetailsPage() {
         statusError={changeStatus.error}
         onOpenChange={setEditorOpen}
         onUpdate={(input) => updateSchool.mutateAsync(input).then(() => undefined)}
-        onChangeStatus={(status) => changeStatus.mutateAsync(status).then(() => undefined)}
+        onChangeStatus={(input) => changeStatus.mutateAsync(input).then(() => undefined)}
       />
     </div>
   );

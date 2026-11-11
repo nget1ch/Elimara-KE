@@ -399,10 +399,12 @@ designated disposable database before the migration is applied.
 School onboarding creates a school record in `SUSPENDED` status and no
 membership, account invitation, or school-role grant. This avoids granting
 unreviewed school permissions. Platform status transitions are
-`ACTIVE -> SUSPENDED/CLOSED`, `SUSPENDED -> ACTIVE/CLOSED`, and
-`CLOSED -> ACTIVE`; data and memberships are preserved. Existing school access
-checks reject non-active schools. Notification queue claiming pauses while a
-school is suspended/closed, with in-flight delivery calls allowed to finish.
+`ACTIVE -> SUSPENDED/CLOSED` and `SUSPENDED -> ACTIVE/CLOSED`; reopening a
+`CLOSED` school requires a separate authorized, explicitly confirmed, reasoned,
+and audited process. All status changes preserve data and memberships; closure
+does not delete historical records. Existing school access checks reject
+non-active schools. Notification queue claiming pauses while a school is
+suspended/closed, with in-flight delivery calls allowed to finish.
 
 PostgreSQL-backed uniqueness, locking, migration, and concurrency checks for
 these models remain outstanding pending an approved disposable database.

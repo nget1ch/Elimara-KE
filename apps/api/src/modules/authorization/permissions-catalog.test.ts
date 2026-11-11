@@ -7,7 +7,7 @@ describe("Permissions Catalog", () => {
     const uniqueKeys = new Set(keys);
 
     expect(keys.length).toBe(uniqueKeys.size);
-    expect(keys.length).toBe(61);
+    expect(keys.length).toBe(69);
   });
 
   it("ensures every permission definition has valid key, description, and category", () => {
@@ -38,6 +38,14 @@ describe("Permissions Catalog", () => {
       "students.profile.status",
       "students.guardian.manage",
       "students.placement.manage",
+      "students.transfer.read",
+      "students.transfer.internal.initiate",
+      "students.transfer.internal.review",
+      "students.transfer.outgoing.initiate",
+      "students.transfer.outgoing.review",
+      "students.transfer.incoming.review",
+      "students.transfer.complete",
+      "students.transfer.cancel",
       "guardians.profile.read",
       "guardians.profile.manage",
       // Staff
@@ -95,7 +103,7 @@ describe("Permissions Catalog", () => {
       "communication.notifications.read",
     ];
 
-    expect(domainPermissions.length).toBe(61);
+    expect(domainPermissions.length).toBe(69);
     for (const perm of domainPermissions) {
       expect(registeredKeys.has(perm)).toBe(true);
     }

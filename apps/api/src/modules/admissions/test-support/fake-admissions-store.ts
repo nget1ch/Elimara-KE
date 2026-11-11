@@ -10,16 +10,24 @@ import type {
   CreateAdmissionApplicationInput,
   CreateGuardianInput,
   CreateStudentGuardianInput,
+  CreateStudentTransferInput,
   EntityPage,
+  GuardianStudentRecord,
   GuardianPageQuery,
   GuardianProfileRevisionRecord,
   GuardianRecord,
   ProfileHistoryQuery,
+  RemoveStudentGuardianInput,
   StudentGuardianRecord,
   StudentPageQuery,
   StudentPlacementRecord,
   StudentProfileRevisionRecord,
   StudentRecord,
+  StudentTransferBranchRecord,
+  StudentTransferEventRecord,
+  StudentTransferPageQuery,
+  StudentTransferRecord,
+  TransitionStudentTransferInput,
   UpdateAdmissionApplicationInput,
   UpdateGuardianInput,
   UpdateStudentGuardianInput,
@@ -35,11 +43,17 @@ export class FakeAdmissionsStore implements AdmissionsStore {
   readonly placements: StudentPlacementRecord[] = [];
   readonly studentRevisions: StudentProfileRevisionRecord[] = [];
   readonly guardianRevisions: GuardianProfileRevisionRecord[] = [];
+  readonly studentTransfers = new Map<string, StudentTransferRecord>();
+  readonly transferBranches = new Map<string, StudentTransferBranchRecord[]>();
   readonly idempotency = new Map<string, { fingerprint: string; applicationId: string }>();
   private readonly applicationSchools = new Map<string, string>();
   private readonly studentSchools = new Map<string, string>();
   private readonly guardianSchools = new Map<string, string>();
   private readonly numberSequences = new Map<string, number>();
+
+  seedTransferBranchesForTest(schoolId: string, branches: StudentTransferBranchRecord[]): void {
+    this.transferBranches.set(schoolId, branches);
+  }
 
   seedStudentForTest(schoolId: string, student: StudentRecord): void {
     this.students.set(student.id, student);
@@ -258,6 +272,7 @@ export class FakeAdmissionsStore implements AdmissionsStore {
       academicYearId: input.academicYearId,
       classId: input.classId,
       streamId: input.streamId ?? null,
+      branchId: null,
       startedAt: now,
       endedAt: null,
     });
@@ -355,6 +370,277 @@ export class FakeAdmissionsStore implements AdmissionsStore {
     return updated;
   }
 
+  async listStudentTransferBranches(schoolId: string) {
+    return this.transferBranches.get(schoolId) ?? [];
+  }
+
+  async listStudentTransfers(schoolId: string, query: StudentTransferPageQuery) {
+    const values = [...this.studentTransfers.values()]
+      .filter(
+        (transfer) =>
+          (transfer.sourceSchoolId === schoolId || transfer.destinationSchoolId === schoolId) &&
+          (!query.branchId ||
+            transfer.sourceBranchId === query.branchId ||
+            transfer.destinationBranchId === query.branchId ||
+            (query.includeUnassignedIncoming === true &&
+              transfer.type === "INTER_SCHOOL" &&
+              transfer.status === "APPROVED" &&
+              transfer.destinationSchoolId === schoolId &&
+              transfer.destinationBranchId === null)) &&
+          (!query.type || transfer.type === query.type) &&
+          (!query.status || transfer.status === query.status) &&
+          (!query.search ||
+            `${transfer.givenName} ${transfer.middleName ?? ""} ${transfer.familyName} ${transfer.sourceSchoolName} ${transfer.reason}`
+              .toLowerCase()
+              .includes(query.search.toLowerCase())),
+      )
+      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+    return { items: values.slice(query.offset, query.offset + query.limit), total: values.length };
+  }
+
+  async getStudentTransfer(schoolId: string, id: string) {
+    const transfer = this.studentTransfers.get(id);
+    return transfer &&
+      (transfer.sourceSchoolId === schoolId || transfer.destinationSchoolId === schoolId)
+      ? transfer
+      : null;
+  }
+
+  async createStudentTransfer(input: CreateStudentTransferInput): Promise<StudentTransferRecord> {
+    const student = await this.getStudent(input.schoolId, input.studentId);
+    if (student?.status !== "ACTIVE") {
+      throw new AdmissionsStoreError("NOT_FOUND", "Student not found.");
+    }
+    const placement = this.placements.find(
+      (item) =>
+        item.studentId === student.id &&
+        this.studentSchools.get(student.id) === input.schoolId &&
+        item.endedAt === null,
+    );
+    if (!placement || placement.branchId !== input.expectedSourceBranchId) {
+      throw new AdmissionsStoreError("CONCURRENT_CHANGE", "Student placement changed.");
+    }
+    const destinationSchoolId =
+      input.type === "INTERNAL" ? input.schoolId : input.destinationSchoolId;
+    if (
+      !destinationSchoolId ||
+      (input.type === "INTER_SCHOOL" && destinationSchoolId === input.schoolId)
+    ) {
+      throw new AdmissionsStoreError("INVALID_TRANSITION", "Invalid destination school.");
+    }
+    const now = new Date();
+    const event: StudentTransferEventRecord = {
+      id: randomUUID(),
+      side: "SOURCE",
+      actorUserId: input.actorUserId,
+      fromStatus: null,
+      toStatus: "PENDING",
+      action: "INITIATED",
+      reason: input.reason,
+      requestId: input.requestId,
+      occurredAt: now,
+    };
+    const record: StudentTransferRecord = {
+      id: randomUUID(),
+      sourceSchoolId: input.schoolId,
+      destinationSchoolId,
+      sourceStudentId: student.id,
+      sourcePlacementId: placement.id,
+      sourceBranchId: placement.branchId,
+      destinationBranchId: input.type === "INTERNAL" ? (input.destinationBranchId ?? null) : null,
+      destinationAcademicYearId:
+        input.type === "INTERNAL" ? (input.destinationAcademicYearId ?? null) : null,
+      destinationClassId: input.type === "INTERNAL" ? (input.destinationClassId ?? null) : null,
+      destinationStreamId: input.type === "INTERNAL" ? (input.destinationStreamId ?? null) : null,
+      type: input.type,
+      status: "PENDING",
+      reason: input.reason,
+      effectiveDate: asDate(input.effectiveDate),
+      sourceSchoolName: "Elimara School",
+      givenName: student.givenName,
+      middleName: student.middleName,
+      familyName: student.familyName,
+      dateOfBirth: student.dateOfBirth,
+      createdByUserId: input.actorUserId,
+      approvedByUserId: null,
+      approvedAt: null,
+      destinationAcceptedById: null,
+      destinationAcceptedAt: null,
+      completedByUserId: null,
+      completedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      events: [event],
+    };
+    this.studentTransfers.set(record.id, record);
+    return record;
+  }
+
+  async transitionStudentTransfer(input: TransitionStudentTransferInput) {
+    const record = await this.getStudentTransfer(input.schoolId, input.id);
+    if (!record) return null;
+    const sourceSide = record.sourceSchoolId === input.schoolId;
+    const destinationSide = record.destinationSchoolId === input.schoolId;
+    if (
+      input.expectedSourceBranchId !== undefined &&
+      record.sourceBranchId !== input.expectedSourceBranchId
+    ) {
+      throw new AdmissionsStoreError("CONCURRENT_CHANGE", "Source branch changed.");
+    }
+    if (
+      input.expectedDestinationBranchId !== undefined &&
+      input.action !== "accept" &&
+      record.destinationBranchId !== input.expectedDestinationBranchId
+    ) {
+      throw new AdmissionsStoreError("CONCURRENT_CHANGE", "Destination branch changed.");
+    }
+    const now = new Date();
+    const addEvent = (fromStatus: StudentTransferRecord["status"], action: string) => {
+      record.events.push({
+        id: randomUUID(),
+        side:
+          input.schoolId === record.destinationSchoolId && input.schoolId !== record.sourceSchoolId
+            ? "DESTINATION"
+            : "SOURCE",
+        actorUserId: input.actorUserId,
+        fromStatus,
+        toStatus: record.status,
+        action,
+        reason: input.decisionReason ?? null,
+        requestId: input.requestId,
+        occurredAt: now,
+      });
+    };
+    const previousStatus = record.status;
+    if (input.action === "approve" || input.action === "reject") {
+      const sourceReview = sourceSide && record.status === "PENDING";
+      const destinationRejection =
+        input.action === "reject" &&
+        record.type === "INTER_SCHOOL" &&
+        destinationSide &&
+        record.status === "APPROVED" &&
+        !record.destinationAcceptedAt;
+      if (
+        (input.action === "approve" && !sourceReview) ||
+        (input.action === "reject" && !sourceReview && !destinationRejection)
+      ) {
+        throw new AdmissionsStoreError("INVALID_TRANSITION", "Transfer cannot be reviewed.");
+      }
+      record.status = input.action === "approve" ? "APPROVED" : "REJECTED";
+      if (input.action === "approve") {
+        record.approvedByUserId = input.actorUserId;
+        record.approvedAt = now;
+      }
+    } else if (input.action === "accept") {
+      if (
+        record.type !== "INTER_SCHOOL" ||
+        !destinationSide ||
+        record.status !== "APPROVED" ||
+        record.destinationAcceptedAt ||
+        !input.destinationAcademicYearId ||
+        !input.destinationClassId
+      ) {
+        throw new AdmissionsStoreError("INVALID_TRANSITION", "Transfer cannot be accepted.");
+      }
+      const destinationBranchId = input.destinationBranchId ?? null;
+      if (
+        input.expectedDestinationBranchId !== undefined &&
+        destinationBranchId !== input.expectedDestinationBranchId
+      ) {
+        throw new AdmissionsStoreError("CONCURRENT_CHANGE", "Destination branch changed.");
+      }
+      record.destinationBranchId = destinationBranchId;
+      record.destinationAcademicYearId = input.destinationAcademicYearId;
+      record.destinationClassId = input.destinationClassId;
+      record.destinationStreamId = input.destinationStreamId ?? null;
+      record.destinationAcceptedById = input.actorUserId;
+      record.destinationAcceptedAt = now;
+    } else if (input.action === "cancel") {
+      if (
+        !sourceSide ||
+        (record.status !== "PENDING" && record.status !== "APPROVED") ||
+        record.destinationAcceptedAt
+      ) {
+        throw new AdmissionsStoreError("INVALID_TRANSITION", "Transfer cannot be cancelled.");
+      }
+      record.status = "CANCELLED";
+    } else {
+      if (
+        !sourceSide ||
+        record.status !== "APPROVED" ||
+        (record.type === "INTER_SCHOOL" && !record.destinationAcceptedAt) ||
+        record.effectiveDate > asDate(new Date().toISOString().slice(0, 10))
+      ) {
+        throw new AdmissionsStoreError("INVALID_TRANSITION", "Transfer cannot be completed.");
+      }
+      const yearId = record.destinationAcademicYearId;
+      const classId = record.destinationClassId;
+      if (!yearId || !classId) {
+        throw new AdmissionsStoreError("INVALID_TRANSITION", "Receiving placement is incomplete.");
+      }
+      const sourcePlacement = this.placements.find((item) => item.id === record.sourcePlacementId);
+      if (!sourcePlacement || sourcePlacement.endedAt) {
+        throw new AdmissionsStoreError("INVALID_TRANSITION", "Source placement is not current.");
+      }
+      sourcePlacement.endedAt = record.effectiveDate;
+      if (record.type === "INTERNAL") {
+        this.placements.push({
+          id: randomUUID(),
+          studentId: record.sourceStudentId,
+          academicYearId: yearId,
+          classId,
+          streamId: record.destinationStreamId,
+          branchId: record.destinationBranchId,
+          startedAt: record.effectiveDate,
+          endedAt: null,
+        });
+      } else {
+        const source = this.students.get(record.sourceStudentId);
+        if (!source) throw new AdmissionsStoreError("NOT_FOUND", "Student not found.");
+        const sequenceKey = `${record.destinationSchoolId}:${yearId}`;
+        const sequence = (this.numberSequences.get(sequenceKey) ?? 0) + 1;
+        this.numberSequences.set(sequenceKey, sequence);
+        const receivingStudent: StudentRecord = {
+          ...source,
+          id: randomUUID(),
+          admissionApplicationId: null,
+          admissionYearId: yearId,
+          admissionNumber: `2026/${String(sequence).padStart(3, "0")}`,
+          status: "ACTIVE",
+          createdAt: now,
+          updatedAt: now,
+        };
+        this.students.set(receivingStudent.id, receivingStudent);
+        this.studentSchools.set(receivingStudent.id, record.destinationSchoolId);
+        this.placements.push({
+          id: randomUUID(),
+          studentId: receivingStudent.id,
+          academicYearId: yearId,
+          classId,
+          streamId: record.destinationStreamId,
+          branchId: record.destinationBranchId,
+          startedAt: record.effectiveDate,
+          endedAt: null,
+        });
+        const transferred = { ...source, status: "TRANSFERRED" as const, updatedAt: now };
+        this.students.set(source.id, transferred);
+      }
+      record.status = "COMPLETED";
+      record.completedByUserId = input.actorUserId;
+      record.completedAt = now;
+    }
+    record.updatedAt = now;
+    const eventAction = {
+      approve: "APPROVED",
+      reject: "REJECTED",
+      accept: "ACCEPTED",
+      cancel: "CANCELLED",
+      complete: "COMPLETED",
+    }[input.action];
+    addEvent(previousStatus, eventAction);
+    return record;
+  }
+
   async listGuardians(schoolId: string, query: GuardianPageQuery) {
     const values = [...this.guardians.values()].filter(
       (guardian) =>
@@ -409,14 +695,55 @@ export class FakeAdmissionsStore implements AdmissionsStore {
     return this.studentGuardians.filter((link) => link.studentId === studentId);
   }
 
+  async listGuardianStudents(
+    schoolId: string,
+    guardianId: string,
+  ): Promise<GuardianStudentRecord[] | null> {
+    if (this.guardianSchools.get(guardianId) !== schoolId) return null;
+    return this.studentGuardians
+      .filter(
+        (link) =>
+          link.guardianId === guardianId && this.studentSchools.get(link.studentId) === schoolId,
+      )
+      .flatMap((link) => {
+        const student = this.students.get(link.studentId);
+        if (!student) return [];
+        return [
+          {
+            id: link.id,
+            studentId: link.studentId,
+            guardianId: link.guardianId,
+            relationship: link.relationship,
+            authorizedAccess: link.authorizedAccess,
+            student: {
+              id: student.id,
+              admissionNumber: student.admissionNumber,
+              givenName: student.givenName,
+              middleName: student.middleName,
+              familyName: student.familyName,
+              status: student.status,
+            },
+          },
+        ];
+      });
+  }
+
   async createStudentGuardian(input: CreateStudentGuardianInput) {
     const guardian = this.guardians.get(input.guardianId);
+    this.assertExpectedStudentBranch(input.schoolId, input.studentId, input.expectedBranchId);
     if (
       !guardian ||
       this.guardianSchools.get(input.guardianId) !== input.schoolId ||
       this.studentSchools.get(input.studentId) !== input.schoolId
     ) {
       throw new AdmissionsStoreError("PARENT_NOT_FOUND", "Related record not found.");
+    }
+    if (
+      this.studentGuardians.some(
+        (link) => link.studentId === input.studentId && link.guardianId === input.guardianId,
+      )
+    ) {
+      throw new AdmissionsStoreError("CONFIGURATION_CONFLICT", "Relationship already exists.");
     }
     const record = {
       id: randomUUID(),
@@ -431,6 +758,7 @@ export class FakeAdmissionsStore implements AdmissionsStore {
   }
 
   async updateStudentGuardian(input: UpdateStudentGuardianInput) {
+    this.assertExpectedStudentBranch(input.schoolId, input.studentId, input.expectedBranchId);
     const current = this.studentGuardians.find(
       (link) =>
         this.studentSchools.get(input.studentId) === input.schoolId &&
@@ -443,6 +771,20 @@ export class FakeAdmissionsStore implements AdmissionsStore {
       ...(input.authorizedAccess !== undefined ? { authorizedAccess: input.authorizedAccess } : {}),
     });
     return current;
+  }
+
+  async removeStudentGuardian(input: RemoveStudentGuardianInput): Promise<boolean> {
+    this.assertExpectedStudentBranch(input.schoolId, input.studentId, input.expectedBranchId);
+    const index = this.studentGuardians.findIndex(
+      (link) =>
+        this.studentSchools.get(input.studentId) === input.schoolId &&
+        this.guardianSchools.get(input.guardianId) === input.schoolId &&
+        link.studentId === input.studentId &&
+        link.guardianId === input.guardianId,
+    );
+    if (index < 0) return false;
+    this.studentGuardians.splice(index, 1);
+    return true;
   }
 
   async listStudentPlacements(schoolId: string, studentId: string) {
@@ -498,6 +840,27 @@ export class FakeAdmissionsStore implements AdmissionsStore {
     this.guardians.set(record.id, record);
     this.guardianSchools.set(record.id, input.schoolId);
     return record;
+  }
+
+  private assertExpectedStudentBranch(
+    schoolId: string,
+    studentId: string,
+    expectedBranchId: string | null,
+  ): void {
+    if (this.studentSchools.get(studentId) !== schoolId) {
+      throw new AdmissionsStoreError("PARENT_NOT_FOUND", "Related record not found.");
+    }
+    const currentBranchId =
+      this.placements
+        .filter((placement) => placement.studentId === studentId && placement.endedAt === null)
+        .sort((left, right) => right.startedAt.getTime() - left.startedAt.getTime())[0]?.branchId ??
+      null;
+    if (currentBranchId !== expectedBranchId) {
+      throw new AdmissionsStoreError(
+        "CONCURRENT_CHANGE",
+        "The student's current branch changed. Retry the request.",
+      );
+    }
   }
 }
 

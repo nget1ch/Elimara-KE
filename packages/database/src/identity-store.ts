@@ -1,13 +1,72 @@
 import { type TransactionTimeoutOptions, resolveTransactionOptions } from "./transaction-options.js";
 import { AccountTokenPurpose, MembershipStatus, SchoolStatus, UserStatus } from "@prisma/client";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import type {
-  IdentityStore,
-  RateLimitResult,
-  SchoolAccessRecord,
-  SessionRecord,
-  UserRecord,
+import {
+  type BranchAccessRecord,
+  type IdentityStore,
+  type RateLimitResult,
+  SCHOOL_LEADERSHIP_ROLE_KEYS,
+  type SchoolAccessContextRecord,
+  type SchoolAccessRecord,
+  type SessionRecord,
+  type UserRecord,
 } from "./contracts.js";
+
+/** The active membership lookup used for school access, permissions, and role context. */
+function activeSchoolMembershipWhere(
+  userId: string,
+  schoolId: string,
+): Prisma.SchoolMembershipWhereInput {
+  return {
+    userId,
+    schoolId,
+    status: MembershipStatus.ACTIVE,
+    user: { status: UserStatus.ACTIVE },
+    school: { status: SchoolStatus.ACTIVE },
+  };
+}
+
+/** The authoritative school-wide grant filter: no branch, and an active role. */
+const activeSchoolWideGrantWhere = {
+  branchId: null,
+  role: { active: true },
+} satisfies Prisma.MembershipRoleGrantWhereInput;
+
+type SchoolMembershipGrantContext = {
+  school: { id: string; name: string };
+  roleGrants: Array<{
+    branchId: string | null;
+    role: { key: string; active: boolean; permissions: Array<{ permissionKey: string }> };
+  }>;
+};
+
+/**
+ * Derive school access and leadership roles from one set of grants.
+ *
+ * Permissions and roles come from exactly the same active school-wide grants. The query already
+ * filters on `activeSchoolWideGrantWhere`; the filter is repeated here so that a branch-limited or
+ * inactive grant can never contribute a permission or a leadership role. Only the reserved
+ * leadership keys are returned, without duplicates, in the approved Owner-first order.
+ */
+export function mapSchoolAccessContext(
+  membership: SchoolMembershipGrantContext,
+): SchoolAccessContextRecord {
+  const grants = membership.roleGrants.filter(
+    (grant) => grant.branchId === null && grant.role.active,
+  );
+  const permissions = new Set(
+    grants.flatMap((grant) => grant.role.permissions.map((permission) => permission.permissionKey)),
+  );
+  const heldKeys = new Set(grants.map((grant) => grant.role.key));
+  return {
+    access: {
+      id: membership.school.id,
+      name: membership.school.name,
+      permissions: [...permissions].sort(),
+    },
+    leadershipRoleKeys: SCHOOL_LEADERSHIP_ROLE_KEYS.filter((key) => heldKeys.has(key)),
+  };
+}
 
 type SchoolMembershipAccess = {
   school: { id: string; name: string };
@@ -49,6 +108,17 @@ export class PrismaIdentityStore implements IdentityStore {
   async findSessionByTokenHash(tokenHash: string): Promise<SessionRecord | null> {
     return this.prisma.userSession.findUnique({
       where: { tokenHash },
+      include: {
+        user: {
+          select: { id: true, email: true, passwordHash: true, status: true },
+        },
+      },
+    });
+  }
+
+  async findSessionById(sessionId: string): Promise<SessionRecord | null> {
+    return this.prisma.userSession.findUnique({
+      where: { id: sessionId },
       include: {
         user: {
           select: { id: true, email: true, passwordHash: true, status: true },
@@ -212,15 +282,36 @@ export class PrismaIdentityStore implements IdentityStore {
     });
   }
 
+  async getSchoolAccessContext(
+    userId: string,
+    schoolId: string,
+  ): Promise<SchoolAccessContextRecord | null> {
+    const membership = await this.prisma.schoolMembership.findFirst({
+      where: activeSchoolMembershipWhere(userId, schoolId),
+      select: {
+        school: { select: { id: true, name: true } },
+        roleGrants: {
+          where: activeSchoolWideGrantWhere,
+          select: {
+            branchId: true,
+            role: {
+              select: {
+                key: true,
+                active: true,
+                permissions: { select: { permissionKey: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    return membership ? mapSchoolAccessContext(membership) : null;
+  }
+
   async getSchoolAccess(userId: string, schoolId: string): Promise<SchoolAccessRecord | null> {
     const membership = await this.prisma.schoolMembership.findFirst({
-      where: {
-        userId,
-        schoolId,
-        status: MembershipStatus.ACTIVE,
-        user: { status: UserStatus.ACTIVE },
-        school: { status: SchoolStatus.ACTIVE },
-      },
+      where: activeSchoolMembershipWhere(userId, schoolId),
       select: {
         school: {
           select: {
@@ -229,7 +320,7 @@ export class PrismaIdentityStore implements IdentityStore {
           },
         },
         roleGrants: {
-          where: { branchId: null, role: { active: true } },
+          where: activeSchoolWideGrantWhere,
           select: {
             role: {
               select: {
@@ -244,6 +335,64 @@ export class PrismaIdentityStore implements IdentityStore {
     });
 
     return membership ? mapSchoolAccess(membership) : null;
+  }
+
+  async getBranchAccess(
+    userId: string,
+    schoolId: string,
+    branchId: string,
+  ): Promise<BranchAccessRecord | null> {
+    const membership = await this.prisma.schoolMembership.findFirst({
+      where: {
+        userId,
+        schoolId,
+        status: MembershipStatus.ACTIVE,
+        user: { status: UserStatus.ACTIVE },
+        school: { status: SchoolStatus.ACTIVE },
+        roleGrants: {
+          some: {
+            branchId,
+            branch: { active: true },
+            role: { active: true },
+          },
+        },
+      },
+      select: {
+        school: { select: { id: true, name: true } },
+        roleGrants: {
+          where: {
+            branchId,
+            branch: { active: true },
+            role: { active: true },
+          },
+          select: {
+            branch: { select: { id: true, name: true } },
+            role: {
+              select: {
+                permissions: { select: { permissionKey: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!membership || membership.roleGrants.length === 0) return null;
+    const branch = membership.roleGrants[0]?.branch;
+    if (!branch) return null;
+
+    const permissions = new Set(
+      membership.roleGrants.flatMap((grant) =>
+        grant.role.permissions.map((permission) => permission.permissionKey),
+      ),
+    );
+    return {
+      schoolId: membership.school.id,
+      schoolName: membership.school.name,
+      branchId: branch.id,
+      branchName: branch.name,
+      permissions: [...permissions].sort(),
+    };
   }
 
   async listSchoolAccess(userId: string): Promise<SchoolAccessRecord[]> {
@@ -286,6 +435,21 @@ export class PrismaIdentityStore implements IdentityStore {
       assignment.revokedAt === null &&
       assignment.user.status === UserStatus.ACTIVE
     );
+  }
+
+  async getPlatformAssignmentRole(userId: string): Promise<string | null> {
+    const assignments = await this.prisma.platformAdminAssignment.findMany({
+      where: {
+        userId,
+        active: true,
+        revokedAt: null,
+        user: { status: UserStatus.ACTIVE },
+      },
+      select: { platformRole: true },
+      take: 2,
+    });
+    if (assignments.length !== 1) return null;
+    return assignments[0]?.platformRole ?? null;
   }
 
   async incrementLoginLimits(

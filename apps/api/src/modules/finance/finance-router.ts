@@ -38,6 +38,9 @@ const pageQuery = z
     offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
   })
   .strict();
+const accountListQuery = pageQuery.extend({
+  search: z.string().max(100).trim().optional(),
+});
 const amount = z.string().regex(/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/);
 const positiveAmount = amount.refine(
   (value) => /[1-9]/.test(value),
@@ -183,10 +186,10 @@ export function createFinanceRouter(
   router.get(
     "/schools/:schoolId/finance/accounts",
     authenticate,
-    validateRequest({ params: schoolParams, query: pageQuery }),
+    validateRequest({ params: schoolParams, query: accountListQuery }),
     requireSchoolPermission(authService, permissions.accountRead),
     route(async (request, response) => {
-      const query = pageQuery.parse(request.query);
+      const query = accountListQuery.parse(request.query);
       const result = await service.listAccounts(schoolId(request), query);
       response.json({ data: result.items, meta: pageMeta(query, result.total) });
     }),

@@ -8,11 +8,15 @@ import type {
   ApplicationTransitionInput,
   CreateGuardianInput,
   CreateStudentGuardianInput,
+  GuardianStudentRecord,
   GuardianPageQuery,
   GuardianRecord,
   ProfileHistoryQuery,
+  RemoveStudentGuardianInput,
   StudentPageQuery,
   StudentRecord,
+  StudentTransferPageQuery,
+  StudentTransferRecord,
   UpdateGuardianInput,
   UpdateStudentGuardianInput,
   UpdateStudentProfileInput,
@@ -121,6 +125,38 @@ export class AdmissionsService {
     });
   }
 
+  async listStudentTransferBranches(schoolId: string) {
+    return this.run(() => this.store.listStudentTransferBranches(schoolId));
+  }
+
+  async listStudentTransfers(schoolId: string, query: StudentTransferPageQuery) {
+    return this.run(() => this.store.listStudentTransfers(schoolId, query));
+  }
+
+  async getStudentTransfer(schoolId: string, id: string): Promise<StudentTransferRecord> {
+    return this.run(async () => {
+      const record = await this.store.getStudentTransfer(schoolId, id);
+      if (!record) throw recordNotFound("student transfer");
+      return record;
+    });
+  }
+
+  async createStudentTransfer(
+    input: Parameters<AdmissionsStore["createStudentTransfer"]>[0],
+  ): Promise<StudentTransferRecord> {
+    return this.run(() => this.store.createStudentTransfer(input));
+  }
+
+  async transitionStudentTransfer(
+    input: Parameters<AdmissionsStore["transitionStudentTransfer"]>[0],
+  ): Promise<StudentTransferRecord> {
+    return this.run(async () => {
+      const record = await this.store.transitionStudentTransfer(input);
+      if (!record) throw recordNotFound("student transfer");
+      return record;
+    });
+  }
+
   async listGuardians(schoolId: string, query: GuardianPageQuery) {
     return this.run(() => this.store.listGuardians(schoolId, query));
   }
@@ -153,6 +189,17 @@ export class AdmissionsService {
     });
   }
 
+  async listGuardianStudents(
+    schoolId: string,
+    guardianId: string,
+  ): Promise<GuardianStudentRecord[]> {
+    return this.run(async () => {
+      const records = await this.store.listGuardianStudents(schoolId, guardianId);
+      if (!records) throw recordNotFound("guardian");
+      return records;
+    });
+  }
+
   async updateStudentGuardian(input: UpdateStudentGuardianInput) {
     return this.run(async () => {
       const record = await this.store.updateStudentGuardian(input);
@@ -163,6 +210,13 @@ export class AdmissionsService {
 
   async createStudentGuardian(input: CreateStudentGuardianInput) {
     return this.run(() => this.store.createStudentGuardian(input));
+  }
+
+  async removeStudentGuardian(input: RemoveStudentGuardianInput): Promise<void> {
+    return this.run(async () => {
+      const removed = await this.store.removeStudentGuardian(input);
+      if (!removed) throw recordNotFound("student guardian relationship");
+    });
   }
 
   async listStudentPlacements(schoolId: string, studentId: string) {

@@ -1,18 +1,54 @@
-import type {
-  IdentityStore,
-  RateLimitResult,
-  SchoolAccessRecord,
-  SessionRecord,
-  UserRecord,
+import {
+  type BranchAccessRecord,
+  type IdentityStore,
+  mapSchoolAccessContext,
+  type RateLimitResult,
+  type SchoolAccessContextRecord,
+  type SchoolAccessRecord,
+  type SessionRecord,
+  type UserRecord,
 } from "@elimara/database";
+
+/** A test role grant. Branch-limited and inactive grants are kept so tests can prove exclusion. */
+export type FakeRoleGrant = {
+  key: string;
+  branchId?: string | null;
+  active?: boolean;
+  permissions?: string[];
+};
+
+type FakeSchoolEntry = { userId: string; access: SchoolAccessRecord; grants?: FakeRoleGrant[] };
+
+/** When grants are supplied, derive access and roles with the same mapper as the Prisma store. */
+function contextFor(entry: FakeSchoolEntry): SchoolAccessContextRecord {
+  if (!entry.grants) return { access: entry.access, leadershipRoleKeys: [] };
+  return mapSchoolAccessContext({
+    school: { id: entry.access.id, name: entry.access.name },
+    roleGrants: entry.grants.map((grant) => ({
+      branchId: grant.branchId ?? null,
+      role: {
+        key: grant.key,
+        active: grant.active ?? true,
+        permissions: (grant.permissions ?? []).map((permissionKey) => ({ permissionKey })),
+      },
+    })),
+  });
+}
 
 export class FakeIdentityStore implements IdentityStore {
   readonly users = new Map<string, UserRecord>();
   readonly sessions = new Map<string, SessionRecord>();
   readonly accountTokens = new Map<string, { userId: string; expiresAt: Date; used: boolean }>();
   readonly auditEvents: Array<{ eventType: string; userId?: string; outcome: string }> = [];
-  readonly schools = new Map<string, { userId: string; access: SchoolAccessRecord }>();
+  readonly schools = new Map<string, FakeSchoolEntry>();
+  /** Makes `getSchoolAccessContext` fail, to test fail-closed handling. */
+  failSchoolAccessContext = false;
+  readonly branches = new Map<
+    string,
+    { userId: string; schoolId: string; access: BranchAccessRecord }
+  >();
   readonly platformAdmins = new Set<string>();
+  readonly platformRoles = new Map<string, string>();
   readonly rateLimitHits = new Map<string, number>();
   passwordResetCount = 0;
 
@@ -22,6 +58,10 @@ export class FakeIdentityStore implements IdentityStore {
 
   async findSessionByTokenHash(tokenHash: string): Promise<SessionRecord | null> {
     return this.sessions.get(tokenHash) ?? null;
+  }
+
+  async findSessionById(sessionId: string): Promise<SessionRecord | null> {
+    return [...this.sessions.values()].find((session) => session.id === sessionId) ?? null;
   }
 
   async createSession(
@@ -122,18 +162,43 @@ export class FakeIdentityStore implements IdentityStore {
 
   async getSchoolAccess(userId: string, schoolId: string): Promise<SchoolAccessRecord | null> {
     const entry = this.schools.get(schoolId);
+    return entry?.userId === userId ? contextFor(entry).access : null;
+  }
+
+  async getSchoolAccessContext(
+    userId: string,
+    schoolId: string,
+  ): Promise<SchoolAccessContextRecord | null> {
+    if (this.failSchoolAccessContext) throw new Error("Simulated role-context lookup failure.");
+    const entry = this.schools.get(schoolId);
+    return entry?.userId === userId ? contextFor(entry) : null;
+  }
+
+  async getBranchAccess(
+    userId: string,
+    schoolId: string,
+    branchId: string,
+  ): Promise<BranchAccessRecord | null> {
+    const entry = this.branches.get(`${schoolId}:${branchId}`);
     return entry?.userId === userId ? entry.access : null;
   }
 
   async listSchoolAccess(userId: string): Promise<SchoolAccessRecord[]> {
     return [...this.schools.values()]
       .filter((entry) => entry.userId === userId)
-      .map((entry) => entry.access)
-      .sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+      .map((entry) => contextFor(entry).access)
+      .sort(
+        (left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id),
+      );
   }
 
   async isPlatformAdmin(userId: string): Promise<boolean> {
     return this.platformAdmins.has(userId);
+  }
+
+  async getPlatformAssignmentRole(userId: string): Promise<string | null> {
+    if (!this.platformAdmins.has(userId)) return null;
+    return this.platformRoles.get(userId) ?? "PLATFORM_ADMINISTRATOR";
   }
 
   async incrementLoginLimits(

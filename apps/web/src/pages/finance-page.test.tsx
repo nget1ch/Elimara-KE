@@ -617,6 +617,58 @@ describe("FinancePage", () => {
     );
   });
 
+  it("searches student accounts through the API and resets pagination", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname.endsWith("/finance/accounts")) {
+        const search = url.searchParams.get("search");
+        const offset = Number(url.searchParams.get("offset"));
+        return Promise.resolve(
+          jsonResponse(200, {
+            data: [account(search ? 2 : offset === 0 ? 1 : 2)],
+            meta: { limit: 25, offset, total: search ? 1 : 26 },
+          }),
+        );
+      }
+      return Promise.resolve(
+        jsonResponse(200, {
+          data: {
+            from: "2026-09-25",
+            to: "2026-10-24",
+            paymentsReceived: "0.00",
+            paymentCount: 0,
+            chargeCount: 0,
+            outstandingCharges: "0.00",
+            unappliedCredit: "0.00",
+            reconciliationExceptionCount: 0,
+          },
+        }),
+      );
+    });
+    renderFinancePage();
+
+    expect(await screen.findByText("ADM-001")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("ADM-002")).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search student accounts" }), {
+      target: { value: " ADM-002 " },
+    });
+
+    expect(await screen.findByText("Showing 1–1 of 1 student accounts.")).toBeTruthy();
+    const searchRequest = fetchMock.mock.calls.find(([input]) => {
+      const url = new URL(String(input), window.location.origin);
+      return (
+        url.pathname.endsWith("/finance/accounts") &&
+        url.searchParams.get("search") === "ADM-002"
+      );
+    });
+    expect(searchRequest).toBeTruthy();
+    const searchUrl = new URL(String(searchRequest?.[0]), window.location.origin);
+    expect(searchUrl.searchParams.get("offset")).toBe("0");
+    expect(screen.getByText("ADM-002")).toBeTruthy();
+    expect(screen.queryByText("ADM-001")).toBeNull();
+  });
+
   it("shows supported fee item amounts rather than calculating a fee total", async () => {
     fetchMock.mockImplementation((input) => {
       const url = String(input);

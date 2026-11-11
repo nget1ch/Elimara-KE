@@ -2,16 +2,48 @@ openapi: 3.1.0
 info:
   title: Elimara Platform Administration API
   version: 1.0.0
-  description: Proposed Phase 12 platform administration and non-billing SaaS metadata API.
+  description: >-
+    Phase 12 platform administration and non-billing SaaS metadata API.
+    Protected platform data and operation routes require a recent session-bound
+    TOTP step-up. The approved PLATFORM_ANALYST amendment grants only its own
+    self-MFA status, enrollment, and verification permissions. The role-level
+    target policy, including Analyst aggregate Overview access, was approved
+    on 2026-11-05. That policy approval does not authorize runtime permission
+    rollout; only the Analyst self-MFA runtime mapping is currently approved
+    for rollout. Other documented mappings describe implementation behavior.
 servers:
   - url: /api/v1
 security:
   - sessionCookie: []
 paths:
+  /platform/access:
+    get:
+      operationId: getPlatformAccess
+      description: Requires the implemented platform.overview.read check and TOTP verified in the current session within the preceding 12 hours. Analyst aggregate Overview access is part of the target policy approved 2026-11-05, but its runtime permission mapping is not approved for rollout. Only the Analyst self-MFA runtime mapping is approved for rollout.
+      responses:
+        "200":
+          description: Server-verified platform access and fixed role.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: false
+                    required: [access, role]
+                    properties:
+                      access: { type: string, const: platform }
+                      role:
+                        type: string
+                        enum: [PLATFORM_OWNER, PLATFORM_ADMINISTRATOR, PLATFORM_SECURITY_ADMINISTRATOR, PLATFORM_ANALYST]
+        "403": { $ref: "#/components/responses/Error" }
   /platform/mfa/enrollment:
     post:
       operationId: startPlatformMfaEnrollment
-      description: Requires an authenticated platform assignment, CSRF token, and current password. Returns the factor secret once.
+      description: Requires platform.mfa.self.enroll, an active Owner, Administrator, Security Administrator, or Analyst assignment, CSRF token, and current password. No prior TOTP step-up is required. Target identity is always the authenticated user. Returns the factor secret once with no-store.
       requestBody:
         required: true
         content:
@@ -34,6 +66,7 @@ paths:
   /platform/mfa/status:
     get:
       operationId: getPlatformMfaStatus
+      description: Requires platform.mfa.self.read and an active Owner, Administrator, Security Administrator, or Analyst assignment. No prior TOTP step-up is required; reports only the authenticated user's status.
       responses:
         "200":
           description: MFA enrollment and current session step-up state for the active platform administrator.
@@ -52,6 +85,7 @@ paths:
   /platform/mfa/enrollment/confirm:
     post:
       operationId: confirmPlatformMfaEnrollment
+      description: Requires platform.mfa.self.verify, an active Owner, Administrator, Security Administrator, or Analyst assignment, and CSRF. Confirms only the authenticated user's factor and establishes session-bound step-up.
       requestBody:
         $ref: "#/components/requestBodies/TotpCode"
       responses:
@@ -61,6 +95,7 @@ paths:
   /platform/mfa/verify:
     post:
       operationId: verifyPlatformMfa
+      description: Requires platform.mfa.self.verify, an active Owner, Administrator, Security Administrator, or Analyst assignment, and CSRF. Verifies only the authenticated user's factor and establishes session-bound step-up.
       requestBody:
         $ref: "#/components/requestBodies/TotpCode"
       responses:
@@ -70,9 +105,10 @@ paths:
   /platform/summary:
     get:
       operationId: getPlatformSummary
+      description: Requires the implemented platform.overview.read check and TOTP verified in the current session within the preceding 12 hours. Aggregate Overview scope by role is target-policy approved as of 2026-11-05; runtime permission rollout remains unapproved except for the Analyst self-MFA mapping.
       responses:
         "200":
-          description: Aggregate counts only.
+          description: Aggregate counts returned by the current role-scoped implementation.
           content:
             application/json:
               schema:
@@ -80,6 +116,59 @@ paths:
                 properties:
                   data: { $ref: "#/components/schemas/PlatformSummary" }
         "403": { $ref: "#/components/responses/Error" }
+  /platform/admins:
+    get:
+      operationId: listPlatformAdmins
+      description: >-
+        Read-only directory endpoint. Requires an authenticated session, an
+        eligible active platform assignment for an active global account, a
+        configured role-specific permission check (currently disabled for all
+        roles in the production permission map), and TOTP verified in the
+        current session within the preceding 12 hours. Option B directory scope
+        was approved on 2026-11-05: include only accounts with a platform-role
+        assignment and exclude global accounts without one. Inactive and
+        revoked assignment rows remain visible as status history and do not
+        grant access. Role-specific field visibility was approved on
+        2026-11-05, but production permission rollout remains unapproved and
+        disabled: the production permission map currently denies directory
+        access for every role. On any future approved rollout, Owner uses
+        platform.admins.read and receives all rows with base fields, email, and
+        mfaEnrolled; Administrator uses platform.admins.read and receives only
+        Analyst assignment rows with base fields, without email or
+        mfaEnrolled; Security Administrator uses
+        platform.admins.security.read and receives all rows with base fields
+        and mfaEnrolled, without email; Analyst, Support, and unknown roles are
+        denied. Base fields are userId, role, assignmentStatus, accountStatus,
+        grantedAt, and revokedAt. Unknown assignment roles are represented by
+        a null role and UNMAPPED status. Query parameters other than limit and
+        offset are rejected. Ordering is fixed server-side by role priority
+        (Owner, Administrator, Security Administrator, Analyst, Support, then
+        other/unmapped), userId ascending, and grantedAt descending with nulls
+        last. This endpoint does not generate a directory-read audit event and
+        does not manage invitations, provisioning, or platform assignment
+        lifecycle. The total metadata value is counted after the implemented
+        row filter and before pagination; an offset beyond the matching rows
+        returns an empty data array with that total.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200": { $ref: "#/components/responses/PlatformAdminPage" }
+        "400":
+          description: VALIDATION_FAILED for invalid limit/offset values or unsupported query parameters.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "401":
+          description: UNAUTHENTICATED for a missing/invalid session or inactive global account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "403":
+          description: FORBIDDEN for an ineligible assignment, unmapped role, or missing permission; PLATFORM_MFA_REQUIRED when recent session-bound MFA is absent or expired.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
   /platform/schools:
     get:
       operationId: listPlatformSchools
@@ -91,6 +180,7 @@ paths:
           schema: { $ref: "#/components/schemas/SchoolStatus" }
         - name: search
           in: query
+          description: Case-insensitive substring match against school name, contact email, or contact phone when present.
           schema: { type: string, minLength: 1, maxLength: 100 }
       responses:
         "200": { $ref: "#/components/responses/SchoolPage" }
@@ -171,6 +261,12 @@ paths:
       - $ref: "#/components/parameters/SchoolId"
     patch:
       operationId: changePlatformSchoolStatus
+      description: >-
+        ACTIVE and SUSPENDED may transition to each other; repeating either
+        current status is a no-op. Requests to set CLOSED or transition from
+        CLOSED return 409 INVALID_TRANSITION without mutation or success
+        auditing. Closure and transitions to or from CLOSED remain unresolved
+        and excluded from Milestone 1.
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -180,20 +276,46 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [status]
+              required: [status, reason]
               properties:
                 status: { $ref: "#/components/schemas/SchoolStatus" }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+                confirmed:
+                  type: boolean
+                  description: Does not enable closure; requests setting CLOSED return 409.
       responses:
         "200":
-          description: Status changed or idempotently unchanged.
+          description: Status changed or idempotently unchanged; the audit event includes actor, from/to statuses, reason, request ID, and timestamp.
           content:
             application/json:
               schema:
                 type: object
                 properties:
                   data: { $ref: "#/components/schemas/PlatformSchool" }
-        "409": { $ref: "#/components/responses/Error" }
+        "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: The requested transition is unavailable in Milestone 1; school state and success audit history are unchanged.
+          $ref: "#/components/responses/Error"
+  /platform/schools/{schoolId}/reopen:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+    post:
+      operationId: reopenClosedPlatformSchool
+      description: >-
+        Retained for compatibility but disabled in Milestone 1. After normal
+        authentication, CSRF, and permission checks, this endpoint always
+        returns 409 INVALID_TRANSITION without mutation or success auditing.
+        Reopening and transitions to or from CLOSED remain unresolved and
+        excluded from Milestone 1.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          description: Reopening is unavailable in Milestone 1; school state and success audit history are unchanged.
+          $ref: "#/components/responses/Error"
   /platform/plans:
     get:
       operationId: listSaasPlans
@@ -366,15 +488,7 @@ components:
       description: Standard API error.
       content:
         application/json:
-          schema:
-            type: object
-            properties:
-              error:
-                type: object
-                properties:
-                  code: { type: string }
-                  message: { type: string }
-                  requestId: { type: string }
+          schema: { $ref: "#/components/schemas/ApiError" }
     SchoolPage:
       description: Paginated school metadata.
       content:
@@ -395,10 +509,39 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/PageOfAuditEvents" }
+    PlatformAdminPage:
+      description: Paginated Platform Users directory results.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/PageOfPlatformAdmins" }
   schemas:
+    ApiError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            requestId: { type: string }
+            issues:
+              type: array
+              items:
+                type: object
+                required: [path, code, message]
+                properties:
+                  path: { type: string }
+                  code: { type: string }
+                  message: { type: string }
     SchoolStatus:
       type: string
       enum: [ACTIVE, SUSPENDED, CLOSED]
+      description: >-
+        CLOSED remains a readable historical status. Requests to enter or exit
+        CLOSED are rejected in Milestone 1; this enum does not imply a
+        lifecycle transition permission.
     PlatformSchool:
       type: object
       required: [id, name, status, createdAt, updatedAt]
@@ -507,6 +650,56 @@ components:
       type: object
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/SchoolSubscription" } }
+        meta: { $ref: "#/components/schemas/PageMeta" }
+    PlatformAdminDirectoryEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - userId
+        - role
+        - assignmentStatus
+        - accountStatus
+        - grantedAt
+        - revokedAt
+      properties:
+        userId: { type: string }
+        role:
+          type: [string, "null"]
+          enum:
+            - PLATFORM_OWNER
+            - PLATFORM_ADMINISTRATOR
+            - PLATFORM_SECURITY_ADMINISTRATOR
+            - PLATFORM_ANALYST
+            - PLATFORM_SUPPORT
+            - null
+        assignmentStatus:
+          type: string
+          enum: [ACTIVE, INACTIVE, REVOKED, UNMAPPED]
+        accountStatus: { type: string }
+        grantedAt: { type: [string, "null"], format: date-time }
+        revokedAt: { type: [string, "null"], format: date-time }
+        email:
+          type: string
+          description: >-
+            Present only for Platform Owner; omitted for Platform Administrator
+            and Platform Security Administrator. Field visibility approved
+            2026-11-05. Production directory permission rollout remains
+            disabled and unapproved.
+        mfaEnrolled:
+          type: boolean
+          description: >-
+            Present for Platform Owner and Platform Security Administrator;
+            omitted for Platform Administrator. Field visibility approved
+            2026-11-05. Production directory permission rollout remains
+            disabled and unapproved.
+    PageOfPlatformAdmins:
+      type: object
+      additionalProperties: false
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/PlatformAdminDirectoryEntry" }
         meta: { $ref: "#/components/schemas/PageMeta" }
     PlatformAuditEvent:
       type: object

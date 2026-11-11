@@ -1,7 +1,8 @@
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../../app.js";
 import { parseEnvironment } from "../../config/env.js";
+import { ApiError } from "../../http/errors/api-error.js";
 import { AuthService } from "../identity/auth-service.js";
 import type { PasswordHasher } from "../identity/identity-store.js";
 import { FakeIdentityStore } from "../identity/test-support/fake-identity-store.js";
@@ -27,15 +28,46 @@ const fakeHasher: PasswordHasher = {
   verify: async (hash, password) => hash === `hash:${password}`,
 };
 
-async function setup(isAdmin: boolean) {
+function directoryRecord(
+  userId: string,
+  role: string | null,
+  options: { active?: boolean; revokedAt?: Date | null; accountStatus?: string } = {},
+) {
+  return {
+    userId,
+    role,
+    active: options.active ?? true,
+    accountStatus: options.accountStatus ?? "ACTIVE",
+    grantedAt: new Date("2026-10-24T10:00:00.000Z"),
+    revokedAt: options.revokedAt ?? null,
+    email: `${userId}@example.test`,
+    mfaEnrolled: true,
+  };
+}
+
+async function setup(
+  isAdmin: boolean,
+  role:
+    | "PLATFORM_OWNER"
+    | "PLATFORM_ADMINISTRATOR"
+    | "PLATFORM_SECURITY_ADMINISTRATOR"
+    | "PLATFORM_ANALYST"
+    | "PLATFORM_SUPPORT" = "PLATFORM_ADMINISTRATOR",
+) {
   const identityStore = new FakeIdentityStore();
   identityStore.users.set(user.id, { ...user });
-  if (isAdmin) identityStore.platformAdmins.add(user.id);
+  if (isAdmin) {
+    identityStore.platformAdmins.add(user.id);
+    identityStore.platformRoles.set(user.id, role);
+  }
   const authService = new AuthService(identityStore, fakeHasher, config);
-  const platformStore = new FakePlatformAdminStore((userId, now) => {
-    for (const session of identityStore.sessions.values()) {
-      if (session.userId === userId) session.mfaVerifiedAt = now;
-    }
+  const platformStore = new FakePlatformAdminStore((userId, sessionId, now) => {
+    const session = [...identityStore.sessions.values()].find(
+      (candidate) => candidate.id === sessionId && candidate.userId === userId,
+    );
+    if (!session) return false;
+    session.mfaVerifiedAt = now;
+    return true;
   });
   if (isAdmin) {
     platformStore.mfaRecords.set(user.id, {
@@ -67,34 +99,386 @@ async function setup(isAdmin: boolean) {
     "login-request",
   );
   const cookie = `${config.SESSION_COOKIE_NAME}=${session.sessionToken}; ${config.CSRF_COOKIE_NAME}=${session.csrfToken}`;
-  return { app, authService, identityStore, platformStore, session, cookie };
+  return { app, authService, identityStore, platformService, platformStore, session, cookie };
+}
+
+async function setupDirectoryAccess() {
+  const state = await setupWithPermissionOverride("PLATFORM_OWNER");
+  for (const session of state.identityStore.sessions.values()) {
+    session.mfaVerifiedAt = new Date();
+  }
+  return state;
+}
+
+// Isolate handler/data behavior from pending permission rollout.
+// Active assignment and MFA checks remain enforced.
+async function setupWithPermissionOverride(
+  role:
+    | "PLATFORM_OWNER"
+    | "PLATFORM_ADMINISTRATOR"
+    | "PLATFORM_SECURITY_ADMINISTRATOR"
+    | "PLATFORM_ANALYST" = "PLATFORM_ADMINISTRATOR",
+) {
+  const state = await setup(true, role);
+  vi.spyOn(state.authService, "requirePlatformPermission").mockImplementation(
+    async (userId, mfaVerifiedAt, _permission, requireMfa = true) => {
+      const activeRole = await state.authService.getPlatformRole(userId);
+      const age = mfaVerifiedAt ? Date.now() - mfaVerifiedAt.getTime() : Number.POSITIVE_INFINITY;
+      if (requireMfa && (age < 0 || age > 12 * 60 * 60 * 1000)) {
+        throw new ApiError(
+          403,
+          "PLATFORM_MFA_REQUIRED",
+          "Verify your platform multi-factor authentication before continuing.",
+        );
+      }
+      return activeRole;
+    },
+  );
+  vi.spyOn(state.authService, "requirePlatformSessionPermission").mockImplementation(
+    async (authenticatedSession, _permission, requireMfa = true) => {
+      const session = await state.identityStore.findSessionById(authenticatedSession.sessionId);
+      if (
+        !session ||
+        session.userId !== authenticatedSession.user.id ||
+        session.revokedAt ||
+        session.expiresAt <= new Date() ||
+        session.user.status !== "ACTIVE"
+      ) {
+        throw new ApiError(401, "UNAUTHENTICATED", "Authentication is required.");
+      }
+      const activeRole = await state.authService.getPlatformRole(session.userId);
+      const age = session.mfaVerifiedAt
+        ? Date.now() - session.mfaVerifiedAt.getTime()
+        : Number.POSITIVE_INFINITY;
+      if (requireMfa && (age < 0 || age > 12 * 60 * 60 * 1000)) {
+        throw new ApiError(
+          403,
+          "PLATFORM_MFA_REQUIRED",
+          "Verify your platform multi-factor authentication before continuing.",
+        );
+      }
+      return { session: authenticatedSession, role: activeRole };
+    },
+  );
+  return state;
 }
 
 describe("platform administration security and operations", () => {
+  it.each([
+    "PLATFORM_OWNER",
+    "PLATFORM_ADMINISTRATOR",
+    "PLATFORM_SECURITY_ADMINISTRATOR",
+    "PLATFORM_SUPPORT",
+  ] as const)("denies unapproved platform capabilities for %s", async (role) => {
+    const state = await setup(true, role);
+    for (const session of state.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+
+    const protectedServiceMethods = [
+      vi.spyOn(state.platformService, "getSummary"),
+      vi.spyOn(state.platformService, "listPlatformAdmins"),
+      vi.spyOn(state.platformService, "listSchools"),
+      vi.spyOn(state.platformService, "listPlans"),
+      vi.spyOn(state.platformService, "listAuditEvents"),
+      vi.spyOn(state.platformService, "getTotpStatus"),
+      vi.spyOn(state.platformService, "startTotpEnrollment"),
+      vi.spyOn(state.platformService, "completeTotpEnrollment"),
+      vi.spyOn(state.platformService, "verifyTotp"),
+      vi.spyOn(state.platformService, "createSchool"),
+      vi.spyOn(state.platformService, "createPlan"),
+      vi.spyOn(state.platformService, "assignPlan"),
+      vi.spyOn(state.platformService, "endSubscription"),
+    ];
+    const schoolId = "00000000-0000-4000-8000-000000000001";
+    const planId = "00000000-0000-4000-8000-000000000002";
+    const denied = await Promise.all([
+      request(state.app).get("/api/v1/platform/access").set("Cookie", state.cookie),
+      request(state.app).get("/api/v1/platform/summary").set("Cookie", state.cookie),
+      request(state.app).get("/api/v1/platform/admins").set("Cookie", state.cookie),
+      request(state.app).get("/api/v1/platform/schools").set("Cookie", state.cookie),
+      request(state.app).get(`/api/v1/platform/schools/${schoolId}`).set("Cookie", state.cookie),
+      request(state.app)
+        .post("/api/v1/platform/schools")
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ name: "Denied school" }),
+      request(state.app)
+        .patch(`/api/v1/platform/schools/${schoolId}`)
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ name: "Denied update" }),
+      request(state.app)
+        .patch(`/api/v1/platform/schools/${schoolId}/status`)
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ status: "SUSPENDED", reason: "Denied status change" }),
+      request(state.app)
+        .post(`/api/v1/platform/schools/${schoolId}/reopen`)
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ confirmed: true, reason: "Denied reopening" }),
+      request(state.app).get("/api/v1/platform/plans").set("Cookie", state.cookie),
+      request(state.app)
+        .post("/api/v1/platform/plans")
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ code: "BASIC", name: "Basic", entitlements: {} }),
+      request(state.app)
+        .patch(`/api/v1/platform/plans/${planId}`)
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ name: "Denied update" }),
+      request(state.app)
+        .patch(`/api/v1/platform/plans/${planId}`)
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ active: false }),
+      request(state.app)
+        .get(`/api/v1/platform/schools/${schoolId}/subscriptions`)
+        .set("Cookie", state.cookie),
+      request(state.app)
+        .put(`/api/v1/platform/schools/${schoolId}/subscription`)
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ planId }),
+      request(state.app)
+        .post(`/api/v1/platform/schools/${schoolId}/subscription/end`)
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken),
+      request(state.app).get("/api/v1/platform/audit-events").set("Cookie", state.cookie),
+      request(state.app).get("/api/v1/platform/mfa/status").set("Cookie", state.cookie),
+      request(state.app)
+        .post("/api/v1/platform/mfa/enrollment")
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ password: "Correct Horse Battery Staple" }),
+      request(state.app)
+        .post("/api/v1/platform/mfa/enrollment/confirm")
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ code: "123456" }),
+      request(state.app)
+        .post("/api/v1/platform/mfa/verify")
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ code: "123456" }),
+    ]);
+
+    expect(denied.map((response) => response.status)).toEqual(Array(denied.length).fill(403));
+    for (const method of protectedServiceMethods) {
+      expect(method).not.toHaveBeenCalled();
+    }
+  });
+
+  it("searches schools by name, contact email, and contact phone with status and pagination", async () => {
+    const state = await setupWithPermissionOverride();
+    for (const session of state.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+
+    state.platformStore.schools.set("school-a", {
+      id: "school-a",
+      name: "North Academy",
+      contactEmail: "office@north.example.test",
+      contactPhone: "+1-555-0101",
+      status: "ACTIVE",
+      createdAt: new Date("2026-10-20T00:00:00.000Z"),
+      updatedAt: new Date("2026-10-20T00:00:00.000Z"),
+    });
+    state.platformStore.schools.set("school-b", {
+      id: "school-b",
+      name: "South Academy",
+      contactEmail: "ops@school-b.example.test",
+      contactPhone: "+1-555-0202",
+      status: "SUSPENDED",
+      createdAt: new Date("2026-10-21T00:00:00.000Z"),
+      updatedAt: new Date("2026-10-21T00:00:00.000Z"),
+    });
+    state.platformStore.schools.set("school-c", {
+      id: "school-c",
+      name: "West Academy",
+      contactEmail: null,
+      contactPhone: "+1-555-0199",
+      status: "ACTIVE",
+      createdAt: new Date("2026-10-22T00:00:00.000Z"),
+      updatedAt: new Date("2026-10-22T00:00:00.000Z"),
+    });
+
+    const nameMatch = await request(state.app)
+      .get("/api/v1/platform/schools?search=nOrTh")
+      .set("Cookie", state.cookie);
+    const emailMatch = await request(state.app)
+      .get("/api/v1/platform/schools?search=SCHOOL-B.EXAMPLE.TEST")
+      .set("Cookie", state.cookie);
+    const phoneMatch = await request(state.app)
+      .get("/api/v1/platform/schools?search=555-0199")
+      .set("Cookie", state.cookie);
+    const filteredPage = await request(state.app)
+      .get("/api/v1/platform/schools?search=academy&status=ACTIVE&limit=1&offset=1")
+      .set("Cookie", state.cookie);
+
+    expect(nameMatch.body.data.map((school: { id: string }) => school.id)).toEqual(["school-a"]);
+    expect(emailMatch.body.data.map((school: { id: string }) => school.id)).toEqual(["school-b"]);
+    expect(phoneMatch.body.data.map((school: { id: string }) => school.id)).toEqual(["school-c"]);
+    expect(filteredPage.body).toMatchObject({
+      data: [{ id: "school-c" }],
+      meta: { limit: 1, offset: 1, total: 2 },
+    });
+  });
+
+  it("searches plans by name and code but not by description", async () => {
+    const state = await setupWithPermissionOverride();
+    for (const session of state.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+
+    const now = new Date("2026-10-25T00:00:00.000Z");
+    state.platformStore.plans.set("plan-name", {
+      id: "plan-name",
+      code: "NAME-ONLY",
+      name: "Name Needle",
+      description: null,
+      entitlements: {},
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    state.platformStore.plans.set("plan-code", {
+      id: "plan-code",
+      code: "CODE-NEEDLE",
+      name: "Code Candidate",
+      description: null,
+      entitlements: {},
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    state.platformStore.plans.set("plan-description", {
+      id: "plan-description",
+      code: "OTHER",
+      name: "Other Plan",
+      description: "DESCRIPTION-NEEDLE",
+      entitlements: {},
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const nameOrCodeMatch = await request(state.app)
+      .get("/api/v1/platform/plans?search=needle")
+      .set("Cookie", state.cookie);
+    const codeMatch = await request(state.app)
+      .get("/api/v1/platform/plans?search=code-needle")
+      .set("Cookie", state.cookie);
+    const descriptionOnly = await request(state.app)
+      .get("/api/v1/platform/plans?search=description-needle")
+      .set("Cookie", state.cookie);
+
+    expect(nameOrCodeMatch.status).toBe(200);
+    expect(nameOrCodeMatch.body.data.map((plan: { id: string }) => plan.id)).toEqual([
+      "plan-code",
+      "plan-name",
+    ]);
+    expect(nameOrCodeMatch.body.meta).toEqual({ limit: 25, offset: 0, total: 2 });
+    expect(codeMatch.body.data.map((plan: { id: string }) => plan.id)).toEqual(["plan-code"]);
+    expect(descriptionOnly.body.data).toEqual([]);
+    expect(descriptionOnly.body.meta).toEqual({ limit: 25, offset: 0, total: 0 });
+  });
+
+  it("orders subscription history deterministically when assignment timestamps match", async () => {
+    const state = await setupWithPermissionOverride();
+    for (const session of state.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+
+    const schoolId = "00000000-0000-4000-8000-000000000011";
+    const assignedAt = new Date("2026-10-25T00:00:00.000Z");
+    state.platformStore.schools.set(schoolId, {
+      id: schoolId,
+      name: "North Academy",
+      contactEmail: null,
+      contactPhone: null,
+      status: "ACTIVE",
+      createdAt: assignedAt,
+      updatedAt: assignedAt,
+    });
+    state.platformStore.subscriptions.push(
+      {
+        id: "subscription-a",
+        schoolId,
+        schoolName: "North Academy",
+        planId: "plan-a",
+        planCode: "BASIC",
+        planName: "Basic",
+        entitlements: {},
+        assignedByUserId: user.id,
+        assignedAt,
+        endedAt: null,
+      },
+      {
+        id: "subscription-b",
+        schoolId,
+        schoolName: "North Academy",
+        planId: "plan-b",
+        planCode: "PLUS",
+        planName: "Plus",
+        entitlements: {},
+        assignedByUserId: user.id,
+        assignedAt,
+        endedAt: assignedAt,
+      },
+    );
+
+    const firstPage = await request(state.app)
+      .get(`/api/v1/platform/schools/${schoolId}/subscriptions?limit=1&offset=0`)
+      .set("Cookie", state.cookie);
+    const secondPage = await request(state.app)
+      .get(`/api/v1/platform/schools/${schoolId}/subscriptions?limit=1&offset=1`)
+      .set("Cookie", state.cookie);
+
+    expect(firstPage.body).toMatchObject({
+      data: [{ id: "subscription-b" }],
+      meta: { limit: 1, offset: 0, total: 2 },
+    });
+    expect(secondPage.body.data.map((subscription: { id: string }) => subscription.id)).toEqual([
+      "subscription-a",
+    ]);
+  });
+
   it("denies anonymous, school-only, and non-MFA platform requests", async () => {
     const nonAdmin = await setup(false);
     const anonymous = await request(nonAdmin.app).get("/api/v1/platform/summary");
     const schoolOnly = await request(nonAdmin.app)
       .get("/api/v1/platform/summary")
       .set("Cookie", nonAdmin.cookie);
+    const unauthorizedStatusChange = await request(nonAdmin.app)
+      .patch("/api/v1/platform/schools/school-unauthorized/status")
+      .set("Cookie", nonAdmin.cookie)
+      .set("X-CSRF-Token", nonAdmin.session.csrfToken)
+      .send({ status: "CLOSED", confirmed: true, reason: "Unauthorized test" });
     expect(anonymous.status).toBe(401);
     expect(schoolOnly.status).toBe(403);
+    expect(unauthorizedStatusChange.status).toBe(403);
+    expect(nonAdmin.platformStore.auditEvents).toHaveLength(0);
 
-    const admin = await setup(true);
-    const initialMfaStatus = await request(admin.app)
+    const analyst = await setup(true, "PLATFORM_ANALYST");
+    const initialMfaStatus = await request(analyst.app)
       .get("/api/v1/platform/mfa/status")
-      .set("Cookie", admin.cookie);
+      .set("Cookie", analyst.cookie);
     expect(initialMfaStatus.status).toBe(200);
     expect(initialMfaStatus.body.data).toEqual({ enrolled: false, sessionVerified: false });
+
+    const admin = await setup(true);
     const needsMfa = await request(admin.app)
       .get("/api/v1/platform/summary")
       .set("Cookie", admin.cookie);
     expect(needsMfa.status).toBe(403);
-    expect(needsMfa.body.error.code).toBe("PLATFORM_MFA_REQUIRED");
+    expect(needsMfa.body.error.code).toBe("FORBIDDEN");
   });
 
   it("requires CSRF protection and password confirmation for first-factor enrollment", async () => {
-    const setupState = await setup(true);
+    const setupState = await setup(true, "PLATFORM_ANALYST");
     const csrfMissing = await request(setupState.app)
       .post("/api/v1/platform/mfa/enrollment")
       .set("Cookie", setupState.cookie)
@@ -110,8 +494,75 @@ describe("platform administration security and operations", () => {
     expect(JSON.stringify(invalidPassword.body)).not.toContain(user.passwordHash);
   });
 
+  it("rejects unauthenticated requests for every self-MFA operation", async () => {
+    const state = await setup(true, "PLATFORM_ANALYST");
+    const serviceMethods = [
+      vi.spyOn(state.platformService, "getTotpStatus"),
+      vi.spyOn(state.platformService, "startTotpEnrollment"),
+      vi.spyOn(state.platformService, "completeTotpEnrollment"),
+      vi.spyOn(state.platformService, "verifyTotp"),
+    ];
+
+    const responses = await Promise.all([
+      request(state.app).get("/api/v1/platform/mfa/status"),
+      request(state.app)
+        .post("/api/v1/platform/mfa/enrollment")
+        .send({ password: "Correct Horse Battery Staple" }),
+      request(state.app).post("/api/v1/platform/mfa/enrollment/confirm").send({ code: "123456" }),
+      request(state.app).post("/api/v1/platform/mfa/verify").send({ code: "123456" }),
+    ]);
+
+    expect(responses.map((response) => response.status)).toEqual([401, 401, 401, 401]);
+    expect(responses.map((response) => response.body.error.code)).toEqual(
+      Array(4).fill("UNAUTHENTICATED"),
+    );
+    for (const method of serviceMethods) expect(method).not.toHaveBeenCalled();
+  });
+
+  it.each(["userId", "targetUserId", "targetId", "actorUserId", "accountId"])(
+    "rejects enrollment requests containing target identity field %s",
+    async (identityField) => {
+      const state = await setup(true, "PLATFORM_ANALYST");
+      const startTotpEnrollment = vi.spyOn(state.platformService, "startTotpEnrollment");
+
+      const response = await request(state.app)
+        .post("/api/v1/platform/mfa/enrollment")
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ password: "Correct Horse Battery Staple", [identityField]: "other-user" });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe("VALIDATION_FAILED");
+      expect(startTotpEnrollment).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["enrollment confirmation", "/api/v1/platform/mfa/enrollment/confirm", "userId"],
+    ["enrollment confirmation", "/api/v1/platform/mfa/enrollment/confirm", "targetUserId"],
+    ["enrollment confirmation", "/api/v1/platform/mfa/enrollment/confirm", "targetId"],
+    ["step-up verification", "/api/v1/platform/mfa/verify", "userId"],
+    ["step-up verification", "/api/v1/platform/mfa/verify", "targetUserId"],
+    ["step-up verification", "/api/v1/platform/mfa/verify", "targetId"],
+  ] as const)("rejects target identity fields on %s", async (_operation, path, identityField) => {
+    const state = await setup(true, "PLATFORM_ANALYST");
+    const completeTotpEnrollment = vi.spyOn(state.platformService, "completeTotpEnrollment");
+    const verifyTotp = vi.spyOn(state.platformService, "verifyTotp");
+
+    const response = await request(state.app)
+      .post(path)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ code: "123456", [identityField]: "other-user" });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("VALIDATION_FAILED");
+    expect(completeTotpEnrollment).not.toHaveBeenCalled();
+    expect(verifyTotp).not.toHaveBeenCalled();
+  });
+
   it("rejects expired pending TOTP enrollment", async () => {
-    const state = await setup(true);
+    const state = await setup(true, "PLATFORM_ANALYST");
     const enrollment = await request(state.app)
       .post("/api/v1/platform/mfa/enrollment")
       .set("Cookie", state.cookie)
@@ -131,8 +582,361 @@ describe("platform administration security and operations", () => {
     expect(expired.status).toBe(403);
   });
 
+  it("allows Analyst self-MFA without granting platform data access", async () => {
+    const state = await setup(true, "PLATFORM_ANALYST");
+    const accessBeforeMfa = await request(state.app)
+      .get("/api/v1/platform/access")
+      .set("Cookie", state.cookie);
+    expect(accessBeforeMfa.status).toBe(403);
+    expect(accessBeforeMfa.body.error.code).toBe("FORBIDDEN");
+
+    const initialStatus = await request(state.app)
+      .get("/api/v1/platform/mfa/status")
+      .set("Cookie", state.cookie);
+    expect(initialStatus.status).toBe(200);
+    expect(initialStatus.body.data).toEqual({ enrolled: false, sessionVerified: false });
+
+    const firstEnrollment = await request(state.app)
+      .post("/api/v1/platform/mfa/enrollment")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ password: "Correct Horse Battery Staple" });
+    expect(firstEnrollment.status).toBe(201);
+    expect(firstEnrollment.headers["cache-control"]).toBe("no-store");
+
+    const mfa = state.platformStore.mfaRecords.get(user.id);
+    if (!mfa) throw new Error("Expected Analyst platform MFA state.");
+    mfa.pendingTotpSecretExpiresAt = new Date(Date.now() - 1_000);
+    const expiredEnrollment = await request(state.app)
+      .post("/api/v1/platform/mfa/enrollment/confirm")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ code: "123456" });
+    expect(expiredEnrollment.status).toBe(403);
+
+    const renewedEnrollment = await request(state.app)
+      .post("/api/v1/platform/mfa/enrollment")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ password: "Correct Horse Battery Staple" });
+    expect(renewedEnrollment.status).toBe(201);
+    const secret = renewedEnrollment.body.data.secret as string;
+    const enrollmentCode = generateTotpCode(secret, new Date());
+    const confirmed = await request(state.app)
+      .post("/api/v1/platform/mfa/enrollment/confirm")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ code: enrollmentCode });
+    expect(confirmed.status).toBe(204);
+
+    const enrolledStatus = await request(state.app)
+      .get("/api/v1/platform/mfa/status")
+      .set("Cookie", state.cookie);
+    expect(enrolledStatus.body.data).toEqual({ enrolled: true, sessionVerified: true });
+
+    const lastUsedStep = mfa.totpLastUsedStep;
+    if (lastUsedStep === null) throw new Error("Expected the enrollment TOTP step to be stored.");
+    const verificationCode = generateTotpCode(
+      secret,
+      new Date((lastUsedStep + 1) * 30_000 + 1_000),
+    );
+    const verification = await request(state.app)
+      .post("/api/v1/platform/mfa/verify")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ code: verificationCode });
+    expect(verification.status).toBe(204);
+
+    const accessAfterMfa = await request(state.app)
+      .get("/api/v1/platform/access")
+      .set("Cookie", state.cookie);
+    expect(accessAfterMfa.status).toBe(403);
+    expect(accessAfterMfa.body.error.code).toBe("FORBIDDEN");
+    const summary = await request(state.app)
+      .get("/api/v1/platform/summary")
+      .set("Cookie", state.cookie);
+    expect(summary.status).toBe(403);
+    expect(summary.body.error.code).toBe("FORBIDDEN");
+
+    const deniedAdminEndpoints = await Promise.all([
+      request(state.app).get("/api/v1/platform/schools").set("Cookie", state.cookie),
+      request(state.app).get("/api/v1/platform/admins").set("Cookie", state.cookie),
+      request(state.app).get("/api/v1/platform/plans").set("Cookie", state.cookie),
+      request(state.app)
+        .get("/api/v1/platform/schools/00000000-0000-4000-8000-000000000001/subscriptions")
+        .set("Cookie", state.cookie),
+      request(state.app).get("/api/v1/platform/audit-events").set("Cookie", state.cookie),
+      request(state.app)
+        .post("/api/v1/platform/schools")
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ name: "Analyst must not create schools" }),
+      request(state.app)
+        .patch("/api/v1/platform/schools/00000000-0000-4000-8000-000000000001/status")
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ status: "SUSPENDED", reason: "Analyst must not change school status" }),
+      request(state.app)
+        .post("/api/v1/platform/plans")
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ code: "BASIC", name: "Basic", entitlements: {} }),
+      request(state.app)
+        .patch("/api/v1/platform/plans/00000000-0000-4000-8000-000000000002")
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ name: "Analyst must not edit plans" }),
+      request(state.app)
+        .put("/api/v1/platform/schools/00000000-0000-4000-8000-000000000001/subscription")
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ planId: "00000000-0000-4000-8000-000000000002" }),
+      request(state.app)
+        .post("/api/v1/platform/schools/00000000-0000-4000-8000-000000000001/subscription/end")
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken),
+    ]);
+    expect(deniedAdminEndpoints.map((response) => response.status)).toEqual([
+      403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403,
+    ]);
+    expect(state.platformStore.auditEvents.map((event) => event.eventType)).toEqual([
+      "PLATFORM_MFA_ENROLLMENT_STARTED",
+      "PLATFORM_MFA_ENROLLMENT_STARTED",
+      "PLATFORM_MFA_ENROLLMENT_COMPLETED",
+      "PLATFORM_MFA_VERIFIED",
+    ]);
+  });
+
+  it("keeps self-MFA reads, enrollment, and verification scoped to the authenticated user and session", async () => {
+    const state = await setup(true, "PLATFORM_ANALYST");
+    const otherUser = {
+      id: "other-platform-analyst",
+      email: "other-analyst@example.test",
+      status: "ACTIVE" as const,
+      passwordHash: "hash:Correct Horse Battery Staple",
+    };
+    state.identityStore.users.set(otherUser.id, otherUser);
+    state.identityStore.platformAdmins.add(otherUser.id);
+    state.identityStore.platformRoles.set(otherUser.id, "PLATFORM_ANALYST");
+    const otherMfa = {
+      passwordHash: otherUser.passwordHash,
+      active: true,
+      revokedAt: null,
+      pendingTotpSecretEncrypted: null,
+      pendingTotpSecretExpiresAt: null,
+      totpSecretEncrypted: "other-user-encrypted-secret",
+      totpEnabledAt: new Date("2026-10-24T10:00:00.000Z"),
+      totpLastUsedStep: 1,
+    };
+    const otherMfaBefore = { ...otherMfa };
+    state.platformStore.mfaRecords.set(otherUser.id, otherMfa);
+    await state.authService.login(
+      otherUser.email,
+      "Correct Horse Battery Staple",
+      "127.0.0.1",
+      "other-user-login-request",
+    );
+
+    const ownSession = [...state.identityStore.sessions.values()].find(
+      (session) => session.userId === user.id,
+    );
+    const otherSession = [...state.identityStore.sessions.values()].find(
+      (session) => session.userId === otherUser.id,
+    );
+    if (!ownSession || !otherSession) throw new Error("Expected both test sessions to exist.");
+    const initialOwnMfaVerifiedAt = ownSession.mfaVerifiedAt;
+    const getTotpStatus = vi.spyOn(state.platformService, "getTotpStatus");
+    const startTotpEnrollment = vi.spyOn(state.platformService, "startTotpEnrollment");
+    const completeTotpEnrollment = vi.spyOn(state.platformService, "completeTotpEnrollment");
+    const verifyTotp = vi.spyOn(state.platformService, "verifyTotp");
+
+    const status = await request(state.app)
+      .get(`/api/v1/platform/mfa/status?userId=${otherUser.id}&targetUserId=${otherUser.id}`)
+      .set("Cookie", state.cookie);
+    expect(status.status).toBe(200);
+    expect(status.body.data).toEqual({ enrolled: false, sessionVerified: false });
+    expect(getTotpStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authenticatedSession: expect.objectContaining({
+          sessionId: ownSession.id,
+          user: expect.objectContaining({ id: user.id }),
+          mfaVerifiedAt: initialOwnMfaVerifiedAt,
+        }),
+      }),
+    );
+
+    const enrollment = await request(state.app)
+      .post("/api/v1/platform/mfa/enrollment")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ password: "Correct Horse Battery Staple" });
+    expect(enrollment.status).toBe(201);
+    expect(startTotpEnrollment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authenticatedSession: expect.objectContaining({
+          sessionId: ownSession.id,
+          user: expect.objectContaining({ id: user.id, email: user.email }),
+        }),
+      }),
+      "Correct Horse Battery Staple",
+    );
+    const ownSecret = enrollment.body.data.secret as string;
+    const ownMfa = state.platformStore.mfaRecords.get(user.id);
+    if (!ownMfa?.pendingTotpSecretEncrypted) throw new Error("Expected own pending TOTP secret.");
+    expect(otherMfa).toEqual(otherMfaBefore);
+
+    const confirmation = await request(state.app)
+      .post("/api/v1/platform/mfa/enrollment/confirm")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ code: generateTotpCode(ownSecret, new Date()) });
+    expect(confirmation.status).toBe(204);
+    expect(completeTotpEnrollment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authenticatedSession: expect.objectContaining({
+          sessionId: ownSession.id,
+          user: expect.objectContaining({ id: user.id }),
+        }),
+      }),
+      expect.any(String),
+    );
+    expect(ownSession.mfaVerifiedAt).toBeInstanceOf(Date);
+    expect(otherSession.mfaVerifiedAt).toBeNull();
+    expect(otherMfa).toEqual(otherMfaBefore);
+
+    const lastUsedStep = ownMfa.totpLastUsedStep;
+    if (lastUsedStep === null) throw new Error("Expected the own TOTP step to be stored.");
+    const verification = await request(state.app)
+      .post("/api/v1/platform/mfa/verify")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({
+        code: generateTotpCode(ownSecret, new Date((lastUsedStep + 1) * 30_000 + 1_000)),
+      });
+    expect(verification.status).toBe(204);
+    expect(verifyTotp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authenticatedSession: expect.objectContaining({
+          sessionId: ownSession.id,
+          user: expect.objectContaining({ id: user.id }),
+        }),
+      }),
+      expect.any(String),
+    );
+    expect(ownSession.mfaVerifiedAt).toBeInstanceOf(Date);
+    expect(otherSession.mfaVerifiedAt).toBeNull();
+    expect(otherMfa).toEqual(otherMfaBefore);
+  });
+
+  it.each(["PLATFORM_SUPPORT", "UNMAPPED"] as const)(
+    "denies self-MFA and platform access for %s",
+    async (role) => {
+      const state = role === "UNMAPPED" ? await setup(true) : await setup(true, "PLATFORM_SUPPORT");
+      if (role === "UNMAPPED") {
+        state.identityStore.platformRoles.set(user.id, "LEGACY_PLATFORM_ROLE");
+      }
+
+      const status = await request(state.app)
+        .get("/api/v1/platform/mfa/status")
+        .set("Cookie", state.cookie);
+      const enrollment = await request(state.app)
+        .post("/api/v1/platform/mfa/enrollment")
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ password: "Correct Horse Battery Staple" });
+      const access = await request(state.app)
+        .get("/api/v1/platform/access")
+        .set("Cookie", state.cookie);
+
+      expect(status.status).toBe(403);
+      expect(enrollment.status).toBe(403);
+      expect(access.status).toBe(403);
+    },
+  );
+
+  it("rejects every transition to or from CLOSED without mutation or success auditing", async () => {
+    const state = await setupWithPermissionOverride("PLATFORM_ADMINISTRATOR");
+    for (const session of state.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+
+    const now = new Date("2026-10-24T10:00:00.000Z");
+    const schoolIds = {
+      active: "00000000-0000-4000-8000-000000000001",
+      suspended: "00000000-0000-4000-8000-000000000002",
+      closed: "00000000-0000-4000-8000-000000000003",
+    };
+    for (const [id, status] of [
+      [schoolIds.active, "ACTIVE"],
+      [schoolIds.suspended, "SUSPENDED"],
+      [schoolIds.closed, "CLOSED"],
+    ] as const) {
+      state.platformStore.schools.set(id, {
+        id,
+        name: id,
+        contactEmail: null,
+        contactPhone: null,
+        status,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    const closeActive = await request(state.app)
+      .patch(`/api/v1/platform/schools/${schoolIds.active}/status`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ status: "CLOSED", confirmed: true, reason: "Attempt closing active school" });
+    const closeActiveWithoutReason = await request(state.app)
+      .patch(`/api/v1/platform/schools/${schoolIds.active}/status`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ status: "CLOSED" });
+    const closeSuspended = await request(state.app)
+      .patch(`/api/v1/platform/schools/${schoolIds.suspended}/status`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ status: "CLOSED", confirmed: true, reason: "Attempt closing suspended school" });
+    const closedToActive = await request(state.app)
+      .patch(`/api/v1/platform/schools/${schoolIds.closed}/status`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ status: "ACTIVE", reason: "Attempt reactivation" });
+    const closedToSuspended = await request(state.app)
+      .patch(`/api/v1/platform/schools/${schoolIds.closed}/status`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ status: "SUSPENDED", reason: "Attempt suspension" });
+    const reopen = await request(state.app)
+      .post(`/api/v1/platform/schools/${schoolIds.closed}/reopen`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken);
+
+    for (const response of [
+      closeActive,
+      closeActiveWithoutReason,
+      closeSuspended,
+      closedToActive,
+      closedToSuspended,
+      reopen,
+    ]) {
+      expect(response.status).toBe(409);
+      expect(response.body.error.code).toBe("INVALID_TRANSITION");
+    }
+    expect(await state.platformStore.getSchool(schoolIds.active)).toMatchObject({
+      status: "ACTIVE",
+    });
+    expect(await state.platformStore.getSchool(schoolIds.suspended)).toMatchObject({
+      status: "SUSPENDED",
+    });
+    expect(await state.platformStore.getSchool(schoolIds.closed)).toMatchObject({
+      status: "CLOSED",
+    });
+    expect(state.platformStore.auditEvents).toHaveLength(0);
+  });
+
   it("enforces MFA, provisions suspended schools, and audits metadata-only operations", async () => {
-    const state = await setup(true);
+    const state = await setupWithPermissionOverride("PLATFORM_ADMINISTRATOR");
     const enrollment = await request(state.app)
       .post("/api/v1/platform/mfa/enrollment")
       .set("Cookie", state.cookie)
@@ -241,26 +1045,63 @@ describe("platform administration security and operations", () => {
       .patch(`/api/v1/platform/schools/${school.id}/status`)
       .set("Cookie", state.cookie)
       .set("X-CSRF-Token", state.session.csrfToken)
-      .send({ status: "ACTIVE" });
+      .send({ status: "ACTIVE", reason: "Approved school launch" });
     expect(activate.status).toBe(200);
-    const close = await request(state.app)
+    const suspend = await request(state.app)
       .patch(`/api/v1/platform/schools/${school.id}/status`)
       .set("Cookie", state.cookie)
       .set("X-CSRF-Token", state.session.csrfToken)
-      .send({ status: "CLOSED" });
-    expect(close.status).toBe(200);
-    const invalidTransition = await request(state.app)
+      .send({ status: "SUSPENDED", reason: "Temporary compliance review" });
+    expect(suspend.status).toBe(200);
+    const reactivate = await request(state.app)
+      .patch(`/api/v1/platform/schools/${school.id}/status`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ status: "ACTIVE", reason: "Review completed" });
+    expect(reactivate.status).toBe(200);
+    const sameStatus = await request(state.app)
+      .patch(`/api/v1/platform/schools/${school.id}/status`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ status: "ACTIVE", reason: "No status change" });
+    expect(sameStatus.status).toBe(200);
+    expect(
+      state.platformStore.auditEvents.filter(
+        (event) => event.eventType === "PLATFORM_SCHOOL_STATUS_CHANGED",
+      ),
+    ).toHaveLength(3);
+    const missingStatusReason = await request(state.app)
       .patch(`/api/v1/platform/schools/${school.id}/status`)
       .set("Cookie", state.cookie)
       .set("X-CSRF-Token", state.session.csrfToken)
       .send({ status: "SUSPENDED" });
-    expect(invalidTransition.status).toBe(409);
-    expect(invalidTransition.body.error.code).toBe("INVALID_TRANSITION");
-
+    expect(missingStatusReason.status).toBe(400);
     const audit = await request(state.app)
       .get("/api/v1/platform/audit-events")
       .set("Cookie", state.cookie);
     expect(audit.status).toBe(200);
+    const statusEvents = audit.body.data.filter(
+      (event: { eventType: string }) => event.eventType === "PLATFORM_SCHOOL_STATUS_CHANGED",
+    );
+    expect(statusEvents).toHaveLength(3);
+    expect(
+      statusEvents.every(
+        (event: { metadata: { from: string; to: string } }) =>
+          ["ACTIVE", "SUSPENDED"].includes(event.metadata.from) &&
+          ["ACTIVE", "SUSPENDED"].includes(event.metadata.to),
+      ),
+    ).toBe(true);
+    expect(
+      audit.body.data.some(
+        (event: { eventType: string }) => event.eventType === "PLATFORM_SCHOOL_REOPENED",
+      ),
+    ).toBe(false);
+    expect(
+      statusEvents.every(
+        (event: { occurredAt: string; requestId: string }) =>
+          Boolean(event.occurredAt) && Boolean(event.requestId),
+      ),
+    ).toBe(true);
     expect(
       audit.body.data.some(
         (event: { eventType: string }) => event.eventType === "PLATFORM_SCHOOL_CREATED",
@@ -274,5 +1115,492 @@ describe("platform administration security and operations", () => {
     expect(JSON.stringify(audit.body)).not.toContain("office@example.test");
     expect(JSON.stringify(audit.body)).not.toContain("student");
     expect(JSON.stringify(audit.body)).not.toContain("financial");
+  });
+
+  it("denies Analyst overview data and school-level access", async () => {
+    const state = await setup(true, "PLATFORM_ANALYST");
+    for (const session of state.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+
+    const access = await request(state.app)
+      .get("/api/v1/platform/access")
+      .set("Cookie", state.cookie);
+    const summary = await request(state.app)
+      .get("/api/v1/platform/summary")
+      .set("Cookie", state.cookie);
+    const schools = await request(state.app)
+      .get("/api/v1/platform/schools")
+      .set("Cookie", state.cookie);
+    const audit = await request(state.app)
+      .get("/api/v1/platform/audit-events")
+      .set("Cookie", state.cookie);
+
+    expect(access.status).toBe(403);
+    expect(summary.status).toBe(403);
+    expect(summary.body.error.code).toBe("FORBIDDEN");
+    expect(schools.status).toBe(403);
+    expect(audit.status).toBe(403);
+  });
+
+  it("filters audit and directory results by role in handler-focused tests", async () => {
+    const owner = await setupWithPermissionOverride("PLATFORM_OWNER");
+    for (const session of owner.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+    owner.platformStore.platformAssignments.push(
+      directoryRecord("owner-row", "PLATFORM_OWNER"),
+      directoryRecord("unmapped-row", "OLD_PLATFORM_ROLE"),
+    );
+    const ownerDirectory = await request(owner.app)
+      .get("/api/v1/platform/admins")
+      .set("Cookie", owner.cookie);
+    expect(ownerDirectory.status).toBe(200);
+    expect(ownerDirectory.body.data).toEqual([
+      {
+        userId: "owner-row",
+        role: "PLATFORM_OWNER",
+        assignmentStatus: "ACTIVE",
+        accountStatus: "ACTIVE",
+        grantedAt: "2026-10-24T10:00:00.000Z",
+        revokedAt: null,
+        email: "owner-row@example.test",
+        mfaEnrolled: true,
+      },
+      {
+        userId: "unmapped-row",
+        role: null,
+        assignmentStatus: "UNMAPPED",
+        accountStatus: "ACTIVE",
+        grantedAt: "2026-10-24T10:00:00.000Z",
+        revokedAt: null,
+        email: "unmapped-row@example.test",
+        mfaEnrolled: true,
+      },
+    ]);
+    expect(Object.keys(ownerDirectory.body.data[0]).sort()).toEqual(
+      [
+        "accountStatus",
+        "assignmentStatus",
+        "email",
+        "grantedAt",
+        "mfaEnrolled",
+        "revokedAt",
+        "role",
+        "userId",
+      ].sort(),
+    );
+    const securityAdmin = await setupWithPermissionOverride("PLATFORM_SECURITY_ADMINISTRATOR");
+    for (const session of securityAdmin.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+    securityAdmin.platformStore.auditEvents.push(
+      {
+        id: "operational-event",
+        actorUserId: user.id,
+        eventType: "PLATFORM_SCHOOL_CREATED",
+        outcome: "SUCCESS",
+        requestId: "request-ops",
+        occurredAt: new Date("2026-10-24T10:00:00.000Z"),
+        metadata: {},
+      },
+      {
+        id: "security-event",
+        actorUserId: user.id,
+        eventType: "PLATFORM_MFA_VERIFIED",
+        outcome: "SUCCESS",
+        requestId: "request-security",
+        occurredAt: new Date("2026-10-24T11:00:00.000Z"),
+        metadata: {},
+      },
+    );
+
+    const audit = await request(securityAdmin.app)
+      .get("/api/v1/platform/audit-events")
+      .set("Cookie", securityAdmin.cookie);
+    expect(audit.status).toBe(200);
+    expect(audit.body.data.map((event: { eventType: string }) => event.eventType)).toEqual([
+      "PLATFORM_MFA_VERIFIED",
+    ]);
+  });
+
+  it.each(["PLATFORM_OWNER", "PLATFORM_ADMINISTRATOR"] as const)(
+    "excludes unverified reopen events from %s audit results",
+    async (role) => {
+      const state = await setupWithPermissionOverride(role);
+      for (const session of state.identityStore.sessions.values()) {
+        session.mfaVerifiedAt = new Date();
+      }
+      state.platformStore.auditEvents.push({
+        id: "unverified-reopen-event",
+        actorUserId: user.id,
+        eventType: "PLATFORM_SCHOOL_REOPENED",
+        outcome: "SUCCESS",
+        requestId: "unverified-reopen-request",
+        occurredAt: new Date("2026-10-24T10:00:00.000Z"),
+        metadata: {},
+      });
+
+      const audit = await request(state.app)
+        .get("/api/v1/platform/audit-events")
+        .set("Cookie", state.cookie);
+
+      expect(audit.status).toBe(200);
+      expect(audit.body.data).toEqual([]);
+      expect(audit.body.meta.total).toBe(0);
+    },
+  );
+
+  it("filters directory rows and fields by viewer role before pagination", async () => {
+    const admin = await setupWithPermissionOverride("PLATFORM_ADMINISTRATOR");
+    for (const session of admin.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+    admin.platformStore.platformAssignments.push(
+      directoryRecord("analyst-a", "PLATFORM_ANALYST"),
+      directoryRecord("analyst-b", "PLATFORM_ANALYST", {
+        accountStatus: "SUSPENDED",
+      }),
+      directoryRecord("owner", "PLATFORM_OWNER"),
+    );
+
+    const page = await request(admin.app)
+      .get("/api/v1/platform/admins?limit=1&offset=1")
+      .set("Cookie", admin.cookie);
+    expect(page.status).toBe(200);
+    expect(page.body.meta).toEqual({ limit: 1, offset: 1, total: 2 });
+    expect(page.body.data).toEqual([
+      {
+        userId: "analyst-b",
+        role: "PLATFORM_ANALYST",
+        assignmentStatus: "ACTIVE",
+        accountStatus: "SUSPENDED",
+        grantedAt: "2026-10-24T10:00:00.000Z",
+        revokedAt: null,
+      },
+    ]);
+    expect(Object.keys(page.body.data[0]).sort()).toEqual(
+      ["accountStatus", "assignmentStatus", "grantedAt", "revokedAt", "role", "userId"].sort(),
+    );
+    expect(page.body.data[0]).not.toHaveProperty("email");
+    expect(page.body.data[0]).not.toHaveProperty("mfaEnrolled");
+
+    const securityAdmin = await setupWithPermissionOverride("PLATFORM_SECURITY_ADMINISTRATOR");
+    for (const session of securityAdmin.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+    securityAdmin.platformStore.platformAssignments.push(
+      directoryRecord("revoked", "PLATFORM_OWNER", {
+        revokedAt: new Date("2026-10-25T10:00:00.000Z"),
+      }),
+      directoryRecord("inactive", "PLATFORM_ADMINISTRATOR", { active: false }),
+      directoryRecord("unmapped", "UNRECOGNIZED_ROLE"),
+    );
+
+    const securityDirectory = await request(securityAdmin.app)
+      .get("/api/v1/platform/admins")
+      .set("Cookie", securityAdmin.cookie);
+    expect(securityDirectory.status).toBe(200);
+    expect(securityDirectory.body.data).toEqual([
+      {
+        userId: "revoked",
+        role: "PLATFORM_OWNER",
+        assignmentStatus: "REVOKED",
+        accountStatus: "ACTIVE",
+        grantedAt: "2026-10-24T10:00:00.000Z",
+        revokedAt: "2026-10-25T10:00:00.000Z",
+        mfaEnrolled: true,
+      },
+      {
+        userId: "inactive",
+        role: "PLATFORM_ADMINISTRATOR",
+        assignmentStatus: "INACTIVE",
+        accountStatus: "ACTIVE",
+        grantedAt: "2026-10-24T10:00:00.000Z",
+        revokedAt: null,
+        mfaEnrolled: true,
+      },
+      {
+        userId: "unmapped",
+        role: null,
+        assignmentStatus: "UNMAPPED",
+        accountStatus: "ACTIVE",
+        grantedAt: "2026-10-24T10:00:00.000Z",
+        revokedAt: null,
+        mfaEnrolled: true,
+      },
+    ]);
+    for (const row of securityDirectory.body.data) {
+      expect(Object.keys(row).sort()).toEqual(
+        [
+          "accountStatus",
+          "assignmentStatus",
+          "grantedAt",
+          "mfaEnrolled",
+          "revokedAt",
+          "role",
+          "userId",
+        ].sort(),
+      );
+      expect(row).not.toHaveProperty("email");
+    }
+  });
+
+  it.each([
+    ["minimum limit and zero offset", "?limit=1&offset=0", 1, 0],
+    ["maximum limit and offset", "?limit=100&offset=1000000", 100, 1_000_000],
+    ["default pagination values", "", 25, 0],
+  ])("accepts valid directory pagination: %s", async (_description, query, limit, offset) => {
+    const state = await setupDirectoryAccess();
+    const listPlatformAdmins = vi.spyOn(state.platformService, "listPlatformAdmins");
+
+    const response = await request(state.app)
+      .get(`/api/v1/platform/admins${query}`)
+      .set("Cookie", state.cookie);
+
+    expect(response.status).toBe(200);
+    expect(listPlatformAdmins).toHaveBeenCalledOnce();
+    expect(listPlatformAdmins).toHaveBeenCalledWith(
+      expect.objectContaining({
+        authenticatedSession: expect.objectContaining({
+          user: expect.objectContaining({ id: user.id }),
+        }),
+      }),
+      { limit, offset },
+    );
+    expect(response.body.meta).toEqual({ limit, offset, total: 0 });
+  });
+
+  it.each([
+    ["limit below minimum", "?limit=0"],
+    ["limit above maximum", "?limit=101"],
+    ["negative offset", "?offset=-1"],
+    ["offset above maximum", "?offset=1000001"],
+    ["non-numeric limit", "?limit=invalid"],
+    ["non-numeric offset", "?offset=invalid"],
+    ["unsupported query parameter", "?sort=userId"],
+  ])("rejects invalid directory pagination: %s", async (_description, query) => {
+    const state = await setupDirectoryAccess();
+    const listPlatformAdmins = vi.spyOn(state.platformService, "listPlatformAdmins");
+
+    const response = await request(state.app)
+      .get(`/api/v1/platform/admins${query}`)
+      .set("Cookie", state.cookie);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("VALIDATION_FAILED");
+    expect(listPlatformAdmins).not.toHaveBeenCalled();
+  });
+
+  it("returns a valid directory page with rows and pagination metadata", async () => {
+    const state = await setupDirectoryAccess();
+    state.platformStore.platformAssignments.push(
+      directoryRecord("owner-a", "PLATFORM_OWNER"),
+      directoryRecord("owner-b", "PLATFORM_OWNER"),
+    );
+
+    const response = await request(state.app)
+      .get("/api/v1/platform/admins?limit=1&offset=1")
+      .set("Cookie", state.cookie);
+
+    expect(response.status).toBe(200);
+    expect(Object.keys(response.body).sort()).toEqual(["data", "meta"]);
+    expect(response.body.data).toEqual([
+      {
+        userId: "owner-b",
+        role: "PLATFORM_OWNER",
+        assignmentStatus: "ACTIVE",
+        accountStatus: "ACTIVE",
+        grantedAt: "2026-10-24T10:00:00.000Z",
+        revokedAt: null,
+        email: "owner-b@example.test",
+        mfaEnrolled: true,
+      },
+    ]);
+    expect(response.body.meta).toEqual({ limit: 1, offset: 1, total: 2 });
+  });
+
+  it.each([
+    ["empty directory", [], 0],
+    ["offset beyond available records", [directoryRecord("owner-a", "PLATFORM_OWNER")], 5],
+  ])("returns an empty page for %s", async (_description, assignments, offset) => {
+    const state = await setupDirectoryAccess();
+    state.platformStore.platformAssignments.push(...assignments);
+
+    const response = await request(state.app)
+      .get(`/api/v1/platform/admins?limit=1&offset=${offset}`)
+      .set("Cookie", state.cookie);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual([]);
+    expect(response.body.meta).toEqual({
+      limit: 1,
+      offset,
+      total: assignments.length,
+    });
+  });
+
+  describe("Platform Users directory authorization", () => {
+    it.each([
+      "PLATFORM_OWNER",
+      "PLATFORM_ADMINISTRATOR",
+      "PLATFORM_SECURITY_ADMINISTRATOR",
+    ] as const)(
+      "keeps directory access disabled for %s under the production permission map",
+      async (role) => {
+        const state = await setup(true, role);
+        for (const session of state.identityStore.sessions.values()) {
+          session.mfaVerifiedAt = new Date();
+        }
+        const listPlatformAdmins = vi.spyOn(state.platformService, "listPlatformAdmins");
+
+        const response = await request(state.app)
+          .get("/api/v1/platform/admins")
+          .set("Cookie", state.cookie);
+
+        expect(response.status).toBe(403);
+        expect(response.body.error.code).toBe("FORBIDDEN");
+        expect(listPlatformAdmins).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["PLATFORM_ANALYST", "PLATFORM_SUPPORT", "UNMAPPED"] as const)(
+      "denies directory access for %s using the production permission map",
+      async (role) => {
+        const state = role === "UNMAPPED" ? await setup(true) : await setup(true, role);
+        if (role === "UNMAPPED") {
+          state.identityStore.platformRoles.set(user.id, "LEGACY_PLATFORM_ROLE");
+        }
+        for (const session of state.identityStore.sessions.values()) {
+          session.mfaVerifiedAt = new Date();
+        }
+        const listPlatformAdmins = vi.spyOn(state.platformService, "listPlatformAdmins");
+
+        const response = await request(state.app)
+          .get("/api/v1/platform/admins")
+          .set("Cookie", state.cookie);
+
+        expect(response.status).toBe(403);
+        expect(response.body.error.code).toBe("FORBIDDEN");
+        expect(listPlatformAdmins).not.toHaveBeenCalled();
+      },
+    );
+
+    it("rejects unauthenticated requests before reaching the directory service", async () => {
+      const state = await setupDirectoryAccess();
+      const listPlatformAdmins = vi.spyOn(state.platformService, "listPlatformAdmins");
+
+      const response = await request(state.app).get("/api/v1/platform/admins");
+
+      expect(response.status).toBe(401);
+      expect(response.body.error.code).toBe("UNAUTHENTICATED");
+      expect(listPlatformAdmins).not.toHaveBeenCalled();
+    });
+
+    it.each(["inactive", "revoked"] as const)(
+      "rejects a %s platform assignment before reaching the directory service",
+      async () => {
+        const state = await setupDirectoryAccess();
+        const getPlatformAssignmentRole = vi
+          .spyOn(state.identityStore, "getPlatformAssignmentRole")
+          .mockResolvedValue(null);
+        const listPlatformAdmins = vi.spyOn(state.platformService, "listPlatformAdmins");
+
+        const response = await request(state.app)
+          .get("/api/v1/platform/admins")
+          .set("Cookie", state.cookie);
+
+        expect(response.status).toBe(403);
+        expect(response.body.error.code).toBe("FORBIDDEN");
+        expect(getPlatformAssignmentRole).toHaveBeenCalledOnce();
+        expect(listPlatformAdmins).not.toHaveBeenCalled();
+      },
+    );
+
+    it("rejects an inactive global account before reaching the directory service", async () => {
+      const state = await setupDirectoryAccess();
+      const globalUser = state.identityStore.users.get(user.id);
+      if (!globalUser) throw new Error("Expected the test user to exist.");
+      globalUser.status = "SUSPENDED";
+      const listPlatformAdmins = vi.spyOn(state.platformService, "listPlatformAdmins");
+
+      const response = await request(state.app)
+        .get("/api/v1/platform/admins")
+        .set("Cookie", state.cookie);
+
+      expect(response.status).toBe(401);
+      expect(response.body.error.code).toBe("UNAUTHENTICATED");
+      expect(listPlatformAdmins).not.toHaveBeenCalled();
+    });
+
+    it("rejects an unknown platform role before reaching the directory service", async () => {
+      const state = await setupDirectoryAccess();
+      state.identityStore.platformRoles.set(user.id, "LEGACY_PLATFORM_ROLE");
+      const listPlatformAdmins = vi.spyOn(state.platformService, "listPlatformAdmins");
+
+      const response = await request(state.app)
+        .get("/api/v1/platform/admins")
+        .set("Cookie", state.cookie);
+
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe("FORBIDDEN");
+      expect(listPlatformAdmins).not.toHaveBeenCalled();
+    });
+
+    it("rejects expired MFA step-up before reaching the directory service", async () => {
+      const state = await setupDirectoryAccess();
+      const session = [...state.identityStore.sessions.values()][0];
+      if (!session) throw new Error("Expected the test session to exist.");
+      session.mfaVerifiedAt = new Date(Date.now() - 12 * 60 * 60 * 1000 - 1);
+      const listPlatformAdmins = vi.spyOn(state.platformService, "listPlatformAdmins");
+
+      const response = await request(state.app)
+        .get("/api/v1/platform/admins")
+        .set("Cookie", state.cookie);
+
+      expect(response.status).toBe(403);
+      expect(response.body.error.code).toBe("PLATFORM_MFA_REQUIRED");
+      expect(listPlatformAdmins).not.toHaveBeenCalled();
+    });
+
+    it("preserves the approved Analyst self-MFA path without granting directory access", async () => {
+      const state = await setup(true, "PLATFORM_ANALYST");
+      const listPlatformAdmins = vi.spyOn(state.platformService, "listPlatformAdmins");
+
+      const mfaStatus = await request(state.app)
+        .get("/api/v1/platform/mfa/status")
+        .set("Cookie", state.cookie);
+      const directory = await request(state.app)
+        .get("/api/v1/platform/admins")
+        .set("Cookie", state.cookie);
+
+      expect(mfaStatus.status).toBe(200);
+      expect(directory.status).toBe(403);
+      expect(directory.body.error.code).toBe("FORBIDDEN");
+      expect(listPlatformAdmins).not.toHaveBeenCalled();
+    });
+
+    it("excludes global accounts that have no platform assignment", async () => {
+      const state = await setupDirectoryAccess();
+      state.identityStore.users.set("global-only-user", {
+        id: "global-only-user",
+        email: "global-only@example.test",
+        status: "ACTIVE",
+        passwordHash: null,
+      });
+      state.platformStore.platformAssignments.push(
+        directoryRecord("assigned-user", "PLATFORM_ANALYST"),
+      );
+
+      const response = await request(state.app)
+        .get("/api/v1/platform/admins")
+        .set("Cookie", state.cookie);
+
+      expect(response.status).toBe(200);
+      expect(response.body.data.map((row: { userId: string }) => row.userId)).toEqual([
+        "assigned-user",
+      ]);
+      expect(response.body.meta.total).toBe(1);
+    });
   });
 });

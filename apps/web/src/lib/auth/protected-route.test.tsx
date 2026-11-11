@@ -164,7 +164,11 @@ describe("ProtectedRoute", () => {
         jsonResponse(200, { data: { user: { id: "u1", email: "u@example.test" } } }),
       )
       .mockResolvedValueOnce(jsonResponse(200, { data: [] }))
-      .mockResolvedValueOnce(jsonResponse(200, { data: { access: "platform" } }));
+      .mockResolvedValueOnce(
+        jsonResponse(200, {
+          data: { access: "platform", role: "PLATFORM_ADMINISTRATOR" },
+        }),
+      );
 
     renderSuperadminGate();
 

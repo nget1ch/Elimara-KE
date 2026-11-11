@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { parseEnvironment } from "../../config/env.js";
 import type { ApiError } from "../../http/errors/api-error.js";
-import { AuthService, digest } from "./auth-service.js";
 import { assertCanGrantPermissions, assertPermission } from "../authorization/permission-policy.js";
+import { AuthService, digest } from "./auth-service.js";
 import type { PasswordHasher } from "./identity-store.js";
 import { FakeIdentityStore } from "./test-support/fake-identity-store.js";
 
@@ -146,17 +146,34 @@ describe("authentication and authorization foundation", () => {
     });
   });
 
-  it("requires recent MFA even for separately assigned platform administrators", async () => {
+  it("does not grant unapproved overview access to Analysts regardless of MFA freshness", async () => {
     const store = new FakeIdentityStore();
     activeUser(store);
     store.platformAdmins.add("user-1");
+    store.platformRoles.set("user-1", "PLATFORM_ANALYST");
     const service = new AuthService(store, fakeHasher, config);
 
     await expect(service.requirePlatformAdmin("user-1", null)).rejects.toMatchObject({
       statusCode: 403,
-      code: "PLATFORM_MFA_REQUIRED",
+      code: "FORBIDDEN",
     });
-    await expect(service.requirePlatformAdmin("user-1", new Date())).resolves.toBeUndefined();
+    await expect(service.requirePlatformAdmin("user-1", new Date())).rejects.toMatchObject({
+      statusCode: 403,
+      code: "FORBIDDEN",
+    });
+  });
+
+  it("fails closed for an unmapped legacy platform assignment", async () => {
+    const store = new FakeIdentityStore();
+    activeUser(store);
+    store.platformAdmins.add("user-1");
+    store.platformRoles.set("user-1", "LEGACY_PLATFORM_ADMIN");
+    const service = new AuthService(store, fakeHasher, config);
+
+    await expect(service.requirePlatformAdmin("user-1", new Date())).rejects.toMatchObject({
+      statusCode: 403,
+      code: "FORBIDDEN",
+    });
   });
 
   it("prevents self-grants and grants beyond the actor's permissions", () => {

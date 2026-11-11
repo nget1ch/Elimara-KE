@@ -322,4 +322,16 @@ describe("staff management API", () => {
     expect(crossSchool.status).toBe(404);
     expect(JSON.stringify(crossSchool.body)).not.toContain(staff.body.data.id);
   });
+
+  it("denies assignment changes without the explicit assignment-management permission", async () => {
+    const { app } = setup(["staff.assignment.read"]);
+    const { agent, csrfToken } = await login(app);
+    const response = await agent
+      .post(`/api/v1/schools/${schoolAId}/staff/${randomUUID()}/class-assignments`)
+      .set("X-CSRF-Token", csrfToken)
+      .send({ classId: randomUUID() });
+
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe("FORBIDDEN");
+  });
 });

@@ -2,27 +2,15 @@ import { useState } from "react";
 import { useAuth } from "@/app/auth-provider";
 import { RequestError } from "@/components/api/request-state";
 import { PageHeader } from "@/components/layout/page-header";
+import { ReportResult, type ReportViewRequest } from "@/components/reports/report-results";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { canExportReport, canViewReport, type ReportType } from "@/config/report-permissions";
 import { downloadReport } from "@/lib/api/client";
 import { useSchoolList } from "@/lib/api/school-data";
 
-type ReportType = "students" | "attendance" | "academics" | "finance" | "staff";
 type AcademicYear = { id: string; name: string; status: "ACTIVE" | "INACTIVE" };
 type Term = { id: string; name: string; academicYearId: string; status: "ACTIVE" | "INACTIVE" };
-
-const reportPermissions: Record<ReportType, readonly string[]> = {
-  students: ["reports.exports.generate", "reports.students.read", "students.profile.read"],
-  attendance: ["reports.exports.generate", "reports.attendance.read", "attendance.register.read"],
-  academics: [
-    "reports.exports.generate",
-    "reports.academics.read",
-    "assessments.read",
-    "academics.configuration.read",
-  ],
-  finance: ["reports.exports.generate", "reports.finance.read", "finance.reports.read"],
-  staff: ["reports.exports.generate", "reports.staff.read", "staff.profile.read"],
-};
 
 const reportOptions: readonly { value: ReportType; label: string }[] = [
   { value: "students", label: "Student directory" },
@@ -61,9 +49,7 @@ function getDateRangeError(from: string, to: string) {
 export function ReportsPage() {
   const { school } = useAuth();
   const permissions = new Set(school?.permissions ?? []);
-  const availableReports = reportOptions.filter(({ value }) =>
-    reportPermissions[value].every((permission) => permissions.has(permission)),
-  );
+  const availableReports = reportOptions.filter(({ value }) => canViewReport(value, permissions));
   const [report, setReport] = useState<ReportType>("students");
   const [from, setFrom] = useState(() => {
     const start = new Date();
@@ -75,23 +61,33 @@ export function ReportsPage() {
   const [termId, setTermId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  // The report currently shown on screen. Report reads are audited, so a report is fetched only
+  // when the user asks to view it, and any change to the report or its filters clears it.
+  const [viewed, setViewed] = useState<ReportViewRequest | null>(null);
   const activeReport = availableReports.some((option) => option.value === report)
     ? report
     : availableReports[0]?.value;
-  const canExportAcademics = availableReports.some((option) => option.value === "academics");
+  const canUseAcademics = availableReports.some((option) => option.value === "academics");
+  const canExportActive = activeReport ? canExportReport(activeReport, permissions) : false;
   const years = useSchoolList<AcademicYear>(
     "/academic-years",
     { limit: 100, offset: 0, status: "ACTIVE" },
-    { enabled: canExportAcademics },
+    { enabled: canUseAcademics },
   );
   const terms = useSchoolList<Term>(
     "/terms",
     { academicYearId, limit: 100, offset: 0, status: "ACTIVE" },
-    { enabled: canExportAcademics && Boolean(academicYearId) },
+    { enabled: canUseAcademics && Boolean(academicYearId) },
   );
 
+  function changeFilters(update: () => void) {
+    update();
+    setViewed(null);
+    setError(null);
+  }
+
   async function exportSelected() {
-    if (!school || !activeReport) return;
+    if (!school || !activeReport || !canExportReport(activeReport, permissions)) return;
     setBusy(true);
     setError(null);
     try {
@@ -116,20 +112,27 @@ export function ReportsPage() {
     }
   }
 
+  function viewSelected() {
+    if (!activeReport) return;
+    setError(null);
+    setViewed({ report: activeReport, from, to, academicYearId, termId, offset: 0 });
+  }
+
   const usesDateRange = activeReport === "attendance" || activeReport === "finance";
   const dateRangeError = usesDateRange ? getDateRangeError(from, to) : null;
   const requiresAcademicContext = activeReport === "academics";
-  const disabled =
-    busy ||
+  const filtersIncomplete =
     !activeReport ||
     Boolean(dateRangeError) ||
     (requiresAcademicContext && (!academicYearId || !termId)) ||
     (requiresAcademicContext && (years.isError || terms.isError));
+  const shownReport = viewed && viewed.report === activeReport ? viewed : null;
+  const shownLabel = reportOptions.find((option) => option.value === shownReport?.report)?.label;
 
   return (
     <div className="space-y-6">
       <PageHeader
-        description="Generate authorized CSV reports from the school’s current source records. Large exports are bounded by the API."
+        description="View authorized reports from the school’s current source records. CSV downloads are offered only where your permissions include report exports."
         eyebrow={<p className="text-sm font-medium text-primary">Reporting</p>}
         title="Reports"
       />
@@ -137,7 +140,7 @@ export function ReportsPage() {
         <CardContent className="space-y-5 p-4 sm:p-6">
           {availableReports.length === 0 ? (
             <p className="text-sm text-muted-foreground" role="status">
-              No report exports are available for the permissions in this school context.
+              No reports are available for the permissions in this school context.
             </p>
           ) : (
             <>
@@ -145,7 +148,9 @@ export function ReportsPage() {
                 <span className="text-xs font-medium text-muted-foreground">Report</span>
                 <select
                   className="h-10 w-full rounded-md border border-input bg-background px-3"
-                  onChange={(event) => setReport(event.target.value as ReportType)}
+                  onChange={(event) =>
+                    changeFilters(() => setReport(event.target.value as ReportType))
+                  }
                   value={activeReport}
                 >
                   {availableReports.map((option) => (
@@ -162,7 +167,7 @@ export function ReportsPage() {
                     <span className="text-xs font-medium text-muted-foreground">From</span>
                     <input
                       className="h-10 w-full rounded-md border border-input bg-background px-3"
-                      onChange={(event) => setFrom(event.target.value)}
+                      onChange={(event) => changeFilters(() => setFrom(event.target.value))}
                       type="date"
                       value={from}
                     />
@@ -171,7 +176,7 @@ export function ReportsPage() {
                     <span className="text-xs font-medium text-muted-foreground">To</span>
                     <input
                       className="h-10 w-full rounded-md border border-input bg-background px-3"
-                      onChange={(event) => setTo(event.target.value)}
+                      onChange={(event) => changeFilters(() => setTo(event.target.value))}
                       type="date"
                       value={to}
                     />
@@ -189,10 +194,12 @@ export function ReportsPage() {
                       <select
                         className="h-10 w-full rounded-md border border-input bg-background px-3"
                         disabled={years.isPending}
-                        onChange={(event) => {
-                          setAcademicYearId(event.target.value);
-                          setTermId("");
-                        }}
+                        onChange={(event) =>
+                          changeFilters(() => {
+                            setAcademicYearId(event.target.value);
+                            setTermId("");
+                          })
+                        }
                         value={academicYearId}
                       >
                         <option value="">Choose a year</option>
@@ -233,7 +240,7 @@ export function ReportsPage() {
                       <select
                         className="h-10 w-full rounded-md border border-input bg-background px-3"
                         disabled={!academicYearId || terms.isPending || years.isError}
-                        onChange={(event) => setTermId(event.target.value)}
+                        onChange={(event) => changeFilters(() => setTermId(event.target.value))}
                         value={termId}
                       >
                         <option value="">Choose a term</option>
@@ -277,9 +284,27 @@ export function ReportsPage() {
                 </p>
               )}
               {error && <RequestError error={error} />}
-              <Button disabled={disabled} onClick={() => void exportSelected()} type="button">
-                {busy ? "Generating report..." : "Download CSV"}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button disabled={filtersIncomplete} onClick={viewSelected} type="button">
+                  View report
+                </Button>
+                {canExportActive && (
+                  <Button
+                    disabled={busy || filtersIncomplete}
+                    onClick={() => void exportSelected()}
+                    type="button"
+                    variant="outline"
+                  >
+                    {busy ? "Generating report..." : "Download CSV"}
+                  </Button>
+                )}
+              </div>
+              {!canExportActive && (
+                <p className="text-xs leading-5 text-muted-foreground">
+                  CSV download is not available: your permissions for this school do not include
+                  report exports.
+                </p>
+              )}
               <p className="text-xs leading-5 text-muted-foreground">
                 Reports are permission-checked and audited by the backend. This feature does not
                 retain generated files.
@@ -288,6 +313,18 @@ export function ReportsPage() {
           )}
         </CardContent>
       </Card>
+
+      {shownReport && (
+        <section aria-labelledby="report-result-heading" className="space-y-4">
+          <h2 className="text-lg font-semibold tracking-tight" id="report-result-heading">
+            {shownLabel}
+          </h2>
+          <ReportResult
+            onOffsetChange={(offset) => setViewed({ ...shownReport, offset })}
+            request={shownReport}
+          />
+        </section>
+      )}
     </div>
   );
 }

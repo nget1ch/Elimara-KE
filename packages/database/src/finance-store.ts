@@ -214,12 +214,26 @@ export class PrismaFinanceStore implements FinanceStore {
     });
   }
 
-  async listAccounts(schoolId: string, query: FinancePageQuery) {
+  async listAccounts(schoolId: string, query: FinancePageQuery & { search?: string }) {
     return this.prisma.$transaction(
       async (tx) => {
+        const where = {
+          schoolId,
+          ...(query.search
+            ? {
+                student: {
+                  OR: [
+                    { admissionNumber: { contains: query.search, mode: "insensitive" as const } },
+                    { givenName: { contains: query.search, mode: "insensitive" as const } },
+                    { familyName: { contains: query.search, mode: "insensitive" as const } },
+                  ],
+                },
+              }
+            : {}),
+        };
         const [accounts, total] = await Promise.all([
           tx.studentFinancialAccount.findMany({
-            where: { schoolId },
+            where,
             select: {
               id: true,
               studentId: true,
@@ -234,7 +248,7 @@ export class PrismaFinanceStore implements FinanceStore {
             skip: query.offset,
             take: query.limit,
           }),
-          tx.studentFinancialAccount.count({ where: { schoolId } }),
+          tx.studentFinancialAccount.count({ where }),
         ]);
         const accountIds = accounts.map(({ id }) => id);
         const [charges, payments, adjustments] =

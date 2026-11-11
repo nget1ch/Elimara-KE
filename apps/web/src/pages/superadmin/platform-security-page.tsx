@@ -4,7 +4,8 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ErrorState, LoadingState } from "@/components/ui/data-states";
+import { PlatformQueryError } from "@/components/superadmin/platform-query-error";
+import { LoadingState } from "@/components/ui/data-states";
 import { apiRequest } from "@/lib/api/client";
 import type { PlatformMfaStatus } from "@/lib/api/platform-types";
 
@@ -64,7 +65,11 @@ export function PlatformSecurityPage() {
           {status.isPending ? (
             <LoadingState className="min-h-32" message="Checking platform MFA status..." />
           ) : status.isError ? (
-            <ErrorState onRetry={() => void status.refetch()} />
+            <PlatformQueryError
+              error={status.error}
+              onRetry={() => void status.refetch()}
+              resource="your platform MFA status"
+            />
           ) : (
             <dl className="grid gap-4 sm:grid-cols-2">
               <div className="rounded-lg border p-4">

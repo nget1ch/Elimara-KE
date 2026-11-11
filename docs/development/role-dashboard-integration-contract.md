@@ -12,13 +12,26 @@ or client-side permission filtering.
   `{ id, name, permissions }`. It does not return school role identities,
   active-role selection, branch scope, or dashboard context. The frontend's
   `SchoolAccess` matches that shape.
+- `GET /api/v1/schools/{schoolId}/access` returns the School Leadership Role
+  Context: the reserved `school_owner_director` and `principal_headteacher`
+  roles, held school-wide, plus a presentation-only `primaryRoleKey`. The
+  contract is in
+  [`school-leadership-roles-proposal.md`](../architecture/school-leadership-roles-proposal.md)
+  §4.2. It was approved under temporary delegation TD-1 on 2026-11-06, which
+  is not joint approval. The frontend uses it only to route the Owner/Director
+  and Principal/Headteacher dashboards
+  (`/leadership/owner-director`, `/leadership/principal-headteacher`). No
+  other role dashboard is routed.
 - `GET /api/v1/platform/access` verifies the separate Platform Super Admin
   control-plane assignment. Platform access does not imply school access.
 - Existing school feature routes require their own server-side permission and
   membership checks. Permission visibility in the UI is not authorization.
-- The eight school-role page components are internal integration points only.
-  The current router continues to expose the shared school workspace; it does
-  not route to a role page. The Platform Super Admin routes remain separate.
+- The school-role page components are internal integration points, except
+  that the Owner/Director and Principal/Headteacher dashboards are routed
+  behind verified server role context (see the `/schools/{schoolId}/access`
+  bullet above). The router
+  otherwise exposes the shared school workspace. The Platform Super Admin
+  routes remain separate.
 
 Role names below are requested dashboard labels, not an approved role
 catalogue. The authorization model calls its listed roles blueprint roles,
@@ -54,7 +67,8 @@ backend-defined operations only; none imply a role grant.
 - Authentication documents the current memberships response and says no
   default school roles or permissions are seeded. It documents no role
   administration endpoint.
-- No documented or implemented endpoint returns school role identity, active
+- Apart from the two leadership roles above, no documented or implemented
+  endpoint returns school role identity, active
   role, teacher dashboard scope, student-self context, or guardian-linked
   child dashboard context. Do not invent paths or response fields for these.
 - No permission names are proposed here. Consult each domain API document for

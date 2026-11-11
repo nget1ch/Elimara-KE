@@ -1,16 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router";
 import { DashboardDataTable } from "@/components/dashboard/dashboard-primitives";
 import { PageHeader } from "@/components/layout/page-header";
 import {
   PlatformPlanFormSheet,
   type PlatformPlanInput,
 } from "@/components/superadmin/platform-plan-form-sheet";
+import { usePlatformAccess } from "@/components/superadmin/superadmin-access-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/data-states";
+import {
+  PlatformMutationError,
+  PlatformQueryError,
+} from "@/components/superadmin/platform-query-error";
+import { EmptyState, LoadingState } from "@/components/ui/data-states";
 import {
   Dialog,
   DialogContent,
@@ -28,6 +34,7 @@ import type {
 } from "@/lib/api/platform-types";
 
 const pageSize = 25;
+const assignablePlanPageSize = 100;
 type PlanStatusFilter = "all" | "active" | "inactive";
 
 function formatEntitlements(entitlements: Record<string, boolean | number | string>) {
@@ -42,10 +49,13 @@ function formatPlanDate(value: string) {
 }
 
 export function PlatformPlansPage() {
+  const { role } = usePlatformAccess();
+  const canManagePlans = role === "PLATFORM_ADMINISTRATOR";
   const queryClient = useQueryClient();
   const [planOffset, setPlanOffset] = useState(0);
   const [planSearch, setPlanSearch] = useState("");
   const [planStatusFilter, setPlanStatusFilter] = useState<PlanStatusFilter>("all");
+  const [activePlanOffset, setActivePlanOffset] = useState(0);
   const [selectedPlan, setSelectedPlan] = useState<PlatformPlan | null>(null);
   const [comparisonPlanIds, setComparisonPlanIds] = useState<string[]>([]);
   const [schoolSearch, setSchoolSearch] = useState("");
@@ -75,11 +85,13 @@ export function PlatformPlansPage() {
     retry: false,
   });
   const activePlansQuery = useQuery({
-    queryKey: ["platform-active-plans"],
+    queryKey: ["platform-active-plans", activePlanOffset],
     queryFn: ({ signal }) =>
-      apiRequest<PlatformPage<PlatformPlan>>("/platform/plans?limit=100&offset=0&active=true", {
-        signal,
-      }),
+      apiRequest<PlatformPage<PlatformPlan>>(
+        `/platform/plans?limit=${assignablePlanPageSize}&offset=${activePlanOffset}&active=true`,
+        { signal },
+      ),
+    enabled: canManagePlans,
     retry: false,
   });
 
@@ -118,6 +130,8 @@ export function PlatformPlansPage() {
       ),
     onSuccess: async (response, variables) => {
       setActionNotice(variables.planId ? "Plan metadata saved." : "Plan created.");
+      setActivePlanOffset(0);
+      setPlanToAssign("");
       if (variables.planId && selectedPlan?.id === variables.planId) {
         setSelectedPlan(response.data);
       }
@@ -160,6 +174,7 @@ export function PlatformPlansPage() {
   const planTotal = plans.data?.meta.total ?? 0;
   const subscriptionTotal = subscriptions.data?.meta.total ?? 0;
   const activePlans = activePlansQuery.data?.data ?? [];
+  const selectedSchool = schools.data?.data.find((school) => school.id === selectedSchoolId);
   const plansForComparison =
     plans.data?.data.filter((plan) => comparisonPlanIds.includes(plan.id)) ?? [];
   const comparisonEntitlementKeys = [
@@ -179,11 +194,13 @@ export function PlatformPlansPage() {
             >
               {plans.isFetching ? "Refreshing plans..." : "Refresh plans"}
             </Button>
-            <PlatformPlanFormSheet
-              error={savePlan.error}
-              isPending={savePlan.isPending}
-              onSave={(input) => savePlan.mutateAsync({ input }).then(() => undefined)}
-            />
+            {canManagePlans && (
+              <PlatformPlanFormSheet
+                error={savePlan.error}
+                isPending={savePlan.isPending}
+                onSave={(input) => savePlan.mutateAsync({ input }).then(() => undefined)}
+              />
+            )}
           </>
         }
         description={
@@ -229,7 +246,7 @@ export function PlatformPlansPage() {
                   setPlanOffset(0);
                   setComparisonPlanIds([]);
                 }}
-                placeholder="Search plan name, code, or description"
+                placeholder="Search plan name or code"
                 type="search"
                 value={planSearch}
               />
@@ -255,7 +272,11 @@ export function PlatformPlansPage() {
           {plans.isPending ? (
             <LoadingState className="min-h-40" message="Loading plans..." />
           ) : plans.isError ? (
-            <ErrorState onRetry={() => void plans.refetch()} />
+            <PlatformQueryError
+              error={plans.error}
+              onRetry={() => void plans.refetch()}
+              resource="the plan catalog"
+            />
           ) : plans.data.data.length === 0 ? (
             <EmptyState
               className="min-h-40 justify-center"
@@ -316,14 +337,16 @@ export function PlatformPlansPage() {
                       <Button onClick={() => setSelectedPlan(plan)} size="sm" variant="outline">
                         Details
                       </Button>
-                      <PlatformPlanFormSheet
-                        error={savePlan.error}
-                        isPending={savePlan.isPending}
-                        onSave={(input) =>
-                          savePlan.mutateAsync({ planId: plan.id, input }).then(() => undefined)
-                        }
-                        plan={plan}
-                      />
+                      {canManagePlans && (
+                        <PlatformPlanFormSheet
+                          error={savePlan.error}
+                          isPending={savePlan.isPending}
+                          onSave={(input) =>
+                            savePlan.mutateAsync({ planId: plan.id, input }).then(() => undefined)
+                          }
+                          plan={plan}
+                        />
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -480,14 +503,16 @@ export function PlatformPlansPage() {
                 represented by the available plan contract.
               </p>
               <DialogFooter>
-                <PlatformPlanFormSheet
-                  error={savePlan.error}
-                  isPending={savePlan.isPending}
-                  onSave={(input) =>
-                    savePlan.mutateAsync({ planId: selectedPlan.id, input }).then(() => undefined)
-                  }
-                  plan={selectedPlan}
-                />
+                {canManagePlans && (
+                  <PlatformPlanFormSheet
+                    error={savePlan.error}
+                    isPending={savePlan.isPending}
+                    onSave={(input) =>
+                      savePlan.mutateAsync({ planId: selectedPlan.id, input }).then(() => undefined)
+                    }
+                    plan={selectedPlan}
+                  />
+                )}
                 <Button onClick={() => setSelectedPlan(null)} variant="outline">
                   Close details
                 </Button>
@@ -551,6 +576,19 @@ export function PlatformPlansPage() {
               </select>
             </label>
           </div>
+          {selectedSchool && (
+            <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold">{selectedSchool.name}</span>
+                <Badge variant="outline">{selectedSchool.status}</Badge>
+              </div>
+              <Button asChild size="sm" variant="outline">
+                <Link to={`/superadmin/schools/${encodeURIComponent(selectedSchool.id)}`}>
+                  View school details
+                </Link>
+              </Button>
+            </div>
+          )}
           {!schools.isError && schools.data && (
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs text-muted-foreground">
@@ -592,7 +630,7 @@ export function PlatformPlansPage() {
               </div>
             </div>
           )}
-          {selectedSchoolId && (
+          {selectedSchoolId && canManagePlans && (
             <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
               <h3 className="text-sm font-semibold">Assign a plan</h3>
               <p className="text-xs leading-5 text-muted-foreground">
@@ -602,7 +640,11 @@ export function PlatformPlansPage() {
               {activePlansQuery.isPending ? (
                 <LoadingState className="min-h-20" message="Loading active plans..." />
               ) : activePlansQuery.isError ? (
-                <ErrorState onRetry={() => void activePlansQuery.refetch()} />
+                <PlatformQueryError
+                  error={activePlansQuery.error}
+                  onRetry={() => void activePlansQuery.refetch()}
+                  resource="active plans"
+                />
               ) : activePlans.length === 0 ? (
                 <EmptyState
                   description="Create or activate a plan in the catalog before assigning one."
@@ -639,12 +681,56 @@ export function PlatformPlansPage() {
                   </Button>
                 </div>
               )}
+              {activePlansQuery.data &&
+                activePlansQuery.data.meta.total > assignablePlanPageSize && (
+                  <div className="flex flex-col gap-3 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p aria-live="polite" className="text-xs text-muted-foreground">
+                      {`Showing ${activePlanOffset + 1}–${Math.min(
+                        activePlanOffset + assignablePlanPageSize,
+                        activePlansQuery.data.meta.total,
+                      )} of ${activePlansQuery.data.meta.total} active plans`}
+                    </p>
+                    <div className="flex gap-2">
+                      <Button
+                        disabled={activePlanOffset === 0 || activePlansQuery.isFetching}
+                        onClick={() => {
+                          setActivePlanOffset((current) =>
+                            Math.max(0, current - assignablePlanPageSize),
+                          );
+                          setPlanToAssign("");
+                        }}
+                        size="sm"
+                        variant="outline"
+                      >
+                        Previous plans
+                      </Button>
+                      <Button
+                        disabled={
+                          activePlanOffset + assignablePlanPageSize >=
+                            activePlansQuery.data.meta.total || activePlansQuery.isFetching
+                        }
+                        onClick={() => {
+                          setActivePlanOffset((current) => current + assignablePlanPageSize);
+                          setPlanToAssign("");
+                        }}
+                        size="sm"
+                        variant="outline"
+                      >
+                        More plans
+                      </Button>
+                    </div>
+                  </div>
+                )}
             </div>
           )}
           {schools.isPending ? (
             <LoadingState className="min-h-24" message="Loading school choices..." />
           ) : schools.isError ? (
-            <ErrorState onRetry={() => void schools.refetch()} />
+            <PlatformQueryError
+              error={schools.error}
+              onRetry={() => void schools.refetch()}
+              resource="the school list"
+            />
           ) : schools.data.data.length === 0 ? (
             <EmptyState
               className="min-h-24 justify-center"
@@ -660,7 +746,11 @@ export function PlatformPlansPage() {
           ) : subscriptions.isPending ? (
             <LoadingState className="min-h-24" message="Loading subscription history..." />
           ) : subscriptions.isError ? (
-            <ErrorState onRetry={() => void subscriptions.refetch()} />
+            <PlatformQueryError
+              error={subscriptions.error}
+              onRetry={() => void subscriptions.refetch()}
+              resource="subscription history"
+            />
           ) : subscriptions.data.data.length === 0 ? (
             <EmptyState
               className="min-h-24 justify-center"
@@ -676,7 +766,7 @@ export function PlatformPlansPage() {
                   "Assigned",
                   "Assignment status",
                   "Entitlements at assignment",
-                  "Actions",
+                  ...(canManagePlans ? ["Actions"] : []),
                 ]}
               >
                 {subscriptions.data.data.map((subscription) => (
@@ -688,7 +778,9 @@ export function PlatformPlansPage() {
                       </span>
                     </th>
                     <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">
-                      {new Date(subscription.assignedAt).toLocaleString()}
+                      <time dateTime={subscription.assignedAt}>
+                        {formatPlanDate(subscription.assignedAt)}
+                      </time>
                     </td>
                     <td className="px-4 py-3">
                       <Badge variant={subscription.endedAt ? "outline" : "secondary"}>
@@ -696,24 +788,29 @@ export function PlatformPlansPage() {
                       </Badge>
                       {subscription.endedAt && (
                         <span className="mt-1 block text-xs text-muted-foreground">
-                          Ended {new Date(subscription.endedAt).toLocaleString()}
+                          Ended{" "}
+                          <time dateTime={subscription.endedAt}>
+                            {formatPlanDate(subscription.endedAt)}
+                          </time>
                         </span>
                       )}
                     </td>
                     <td className="max-w-md px-4 py-3 text-xs leading-5 text-muted-foreground">
                       {formatEntitlements(subscription.entitlements)}
                     </td>
-                    <td className="px-4 py-3">
-                      {subscription.endedAt === null && (
-                        <Button
-                          onClick={() => setAssignmentToEnd(subscription)}
-                          size="sm"
-                          variant="outline"
-                        >
-                          End assignment
-                        </Button>
-                      )}
-                    </td>
+                    {canManagePlans && (
+                      <td className="px-4 py-3">
+                        {subscription.endedAt === null && (
+                          <Button
+                            onClick={() => setAssignmentToEnd(subscription)}
+                            size="sm"
+                            variant="outline"
+                          >
+                            End assignment
+                          </Button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </DashboardDataTable>
@@ -754,10 +851,10 @@ export function PlatformPlansPage() {
           <DialogHeader>
             <DialogTitle>Confirm plan assignment</DialogTitle>
             <DialogDescription>
-              {`Assign ${activePlans.find((plan) => plan.id === planToAssign)?.name ?? "the selected plan"} to ${schools.data?.data.find((school) => school.id === selectedSchoolId)?.name ?? "the selected school"}? This updates metadata history only; it does not change billing, payment status, school access, or entitlement enforcement.`}
+              {`Assign ${activePlans.find((plan) => plan.id === planToAssign)?.name ?? "the selected plan"} to ${selectedSchool?.name ?? "the selected school"}? This updates metadata history only; it does not change billing, payment status, school access, or entitlement enforcement.`}
             </DialogDescription>
           </DialogHeader>
-          {assignPlan.error && <ErrorState message={assignPlan.error.message} />}
+          <PlatformMutationError error={assignPlan.error} />
           <DialogFooter>
             <Button
               onClick={() => setAssignmentConfirmationOpen(false)}
@@ -800,7 +897,7 @@ export function PlatformPlansPage() {
                 : ""}
             </DialogDescription>
           </DialogHeader>
-          {endAssignment.error && <ErrorState message={endAssignment.error.message} />}
+          <PlatformMutationError error={endAssignment.error} />
           <DialogFooter>
             <Button onClick={() => setAssignmentToEnd(null)} type="button" variant="outline">
               Cancel

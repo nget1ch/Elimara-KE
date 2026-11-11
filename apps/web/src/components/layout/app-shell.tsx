@@ -1,11 +1,21 @@
-import { CheckCircle2, GraduationCap, LogOut, User } from "lucide-react";
+import { Building2, CheckCircle2, GraduationCap, LogOut, User } from "lucide-react";
 import { useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { useAuth } from "@/app/auth-provider";
+import {
+  getLeadershipDashboardLinks,
+  leadershipDashboardRoutes,
+  schoolLeadershipRoleLabels,
+  useSchoolRoleContext,
+} from "@/components/leadership/school-leadership-route";
 import { DashboardWorkspaceLayout } from "@/components/layout/dashboard-workspace-layout";
-import { WorkspaceNavigationLinks } from "@/components/layout/workspace-navigation";
+import {
+  type WorkspaceNavigationItem,
+  WorkspaceNavigationLinks,
+} from "@/components/layout/workspace-navigation";
 import { Button } from "@/components/ui/button";
 import { getVisibleSchoolNavigationItems } from "@/config/navigation";
+import { useSchoolData } from "@/lib/api/school-data";
 
 function Brand() {
   return (
@@ -27,13 +37,21 @@ function Brand() {
 
 type SidebarContentProps = {
   onNavigate?: () => void;
+  transferAccessError: boolean;
+  transferAccessPending: boolean;
+  onRetryTransferAccess: () => void;
 };
 
 function SidebarContent({
   onNavigate,
   items,
+  leadershipItems,
+  transferAccessError,
+  transferAccessPending,
+  onRetryTransferAccess,
 }: SidebarContentProps & {
   items: ReturnType<typeof getVisibleSchoolNavigationItems>;
+  leadershipItems: WorkspaceNavigationItem[];
 }) {
   const { school, user, logout, schools, selectSchool } = useAuth();
   const [logoutError, setLogoutError] = useState<string | null>(null);
@@ -86,6 +104,35 @@ function SidebarContent({
           </label>
         )}
       </div>
+      {leadershipItems.length > 0 && (
+        <>
+          <p className="mb-2 px-6 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+            Leadership
+          </p>
+          <WorkspaceNavigationLinks
+            ariaLabel="Leadership navigation"
+            items={leadershipItems}
+            onNavigate={onNavigate}
+          />
+          <div className="mb-4" />
+        </>
+      )}
+      {transferAccessError && (
+        <div className="mx-4 mb-3 space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+          <p className="text-xs text-destructive" role="alert">
+            Transfer navigation access could not be checked.
+          </p>
+          <Button
+            disabled={transferAccessPending}
+            onClick={onRetryTransferAccess}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {transferAccessPending ? "Retrying…" : "Retry"}
+          </Button>
+        </div>
+      )}
       <p className="mb-2 px-6 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
         Menu
       </p>
@@ -126,20 +173,42 @@ function SidebarContent({
 
 export function AppShell() {
   const { school } = useAuth();
-  const navigation = getVisibleSchoolNavigationItems(school);
+  const needsBranchTransferRead =
+    Boolean(school) && !school?.permissions.includes("students.transfer.read");
+  const branchAccessQuery = useSchoolData<{
+    data: Array<{ permissions: string[] }>;
+  }>("/student-transfers/branches", {}, { enabled: needsBranchTransferRead });
+  const branchPermissions =
+    branchAccessQuery.data?.data.flatMap((branch) => branch.permissions) ?? [];
+  const navigation = getVisibleSchoolNavigationItems(school, branchPermissions);
+  // Leadership links come only from verified server role context; landing dashboard first.
+  const leadershipItems: WorkspaceNavigationItem[] = getLeadershipDashboardLinks(
+    useSchoolRoleContext(),
+  ).map((link) => ({ label: link.label, href: link.path, icon: Building2 }));
   const location = useLocation();
   const currentPath = location.pathname.replace(/\/+$/, "") || "/";
-  const activeItem =
-    navigation.find(
-      (item) => currentPath === item.href || currentPath.startsWith(`${item.href}/`),
-    ) ?? navigation[0];
+  const leadershipRoute = leadershipDashboardRoutes.find((route) => route.path === currentPath);
+  const activeItem = navigation.find(
+    (item) => currentPath === item.href || currentPath.startsWith(`${item.href}/`),
+  ) ?? {
+    label: leadershipRoute ? schoolLeadershipRoleLabels[leadershipRoute.role] : navigation[0].label,
+  };
 
   return (
     <DashboardWorkspaceLayout
       navigationLabel="navigation"
       pageTitle={activeItem.label}
       workspaceHref="/dashboard"
-      renderSidebar={(onNavigate) => <SidebarContent items={navigation} onNavigate={onNavigate} />}
+      renderSidebar={(onNavigate) => (
+        <SidebarContent
+          items={navigation}
+          leadershipItems={leadershipItems}
+          onNavigate={onNavigate}
+          onRetryTransferAccess={() => void branchAccessQuery.refetch()}
+          transferAccessError={needsBranchTransferRead && branchAccessQuery.isError}
+          transferAccessPending={branchAccessQuery.isFetching}
+        />
+      )}
       status={
         <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
           <CheckCircle2 aria-hidden="true" className="size-3" />

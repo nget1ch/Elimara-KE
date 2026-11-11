@@ -6,10 +6,12 @@ import { DashboardDataTable } from "@/components/dashboard/dashboard-primitives"
 import { PageHeader } from "@/components/layout/page-header";
 import { PlatformSchoolCreateSheet } from "@/components/superadmin/platform-school-create-sheet";
 import { PlatformSchoolDetailsSheet } from "@/components/superadmin/platform-school-details-sheet";
+import { usePlatformAccess } from "@/components/superadmin/superadmin-access-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { EmptyState, ErrorState, LoadingState } from "@/components/ui/data-states";
+import { PlatformQueryError } from "@/components/superadmin/platform-query-error";
+import { EmptyState, LoadingState } from "@/components/ui/data-states";
 import { apiRequest } from "@/lib/api/client";
 import type { PlatformPage, PlatformSchool, PlatformSchoolStatus } from "@/lib/api/platform-types";
 
@@ -21,6 +23,8 @@ function statusVariant(status: PlatformSchoolStatus) {
 }
 
 export function SuperadminSchoolsPage() {
+  const { role } = usePlatformAccess();
+  const canManageSchools = role === "PLATFORM_ADMINISTRATOR";
   const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<PlatformSchoolStatus | "all">("all");
@@ -87,10 +91,18 @@ export function SuperadminSchoolsPage() {
     },
   });
   const changeStatus = useMutation({
-    mutationFn: ({ schoolId, status }: { schoolId: string; status: PlatformSchoolStatus }) =>
+    mutationFn: ({
+      schoolId,
+      status,
+      reason,
+    }: {
+      schoolId: string;
+      status: Exclude<PlatformSchoolStatus, "CLOSED">;
+      reason: string;
+    }) =>
       apiRequest<{ data: PlatformSchool }>(
         `/platform/schools/${encodeURIComponent(schoolId)}/status`,
-        { method: "PATCH", body: { status } },
+        { method: "PATCH", body: { status, reason } },
       ),
     onSuccess: async (response) => {
       setActionNotice(`School status updated to ${response.data.status}.`);
@@ -116,18 +128,19 @@ export function SuperadminSchoolsPage() {
             >
               {schools.isFetching ? "Refreshing..." : "Refresh"}
             </Button>
-            <PlatformSchoolCreateSheet
-              error={createSchool.error}
-              isPending={createSchool.isPending}
-              onCreate={async (input) => createSchool.mutateAsync(input).then(() => undefined)}
-            />
+            {canManageSchools && (
+              <PlatformSchoolCreateSheet
+                error={createSchool.error}
+                isPending={createSchool.isPending}
+                onCreate={async (input) => createSchool.mutateAsync(input).then(() => undefined)}
+              />
+            )}
           </>
         }
         description={
-          <>
-            Manage school tenant names, contact metadata, and documented lifecycle transitions. This
-            control-plane view does not expose tenant student, staff, or financial records.
-          </>
+          canManageSchools
+            ? "Manage school metadata and supported ACTIVE/SUSPENDED transitions. CLOSED records remain visible, but transitions to or from CLOSED are unavailable in Milestone 1."
+            : "Review school metadata. This control-plane view does not expose tenant student, staff, or financial records."
         }
         eyebrow={<Badge variant="secondary">Platform tenant metadata</Badge>}
         title="Schools"
@@ -186,7 +199,11 @@ export function SuperadminSchoolsPage() {
           {schools.isPending ? (
             <LoadingState className="min-h-48" message="Loading school records..." />
           ) : schools.isError ? (
-            <ErrorState onRetry={() => void schools.refetch()} />
+            <PlatformQueryError
+              error={schools.error}
+              onRetry={() => void schools.refetch()}
+              resource="the school list"
+            />
           ) : schools.data.data.length === 0 ? (
             <EmptyState
               className="min-h-48 justify-center"
@@ -244,17 +261,26 @@ export function SuperadminSchoolsPage() {
                     {new Date(school.createdAt).toLocaleDateString()}
                   </td>
                   <td className="px-4 py-3">
-                    <Button
-                      aria-label={`Manage ${school.name}`}
-                      onClick={() => {
-                        setSelectedSchoolId(school.id);
-                        setActionNotice("");
-                      }}
-                      size="sm"
-                      variant="outline"
-                    >
-                      Manage
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                      <Button asChild size="sm" variant="outline">
+                        <Link to={`/superadmin/schools/${encodeURIComponent(school.id)}`}>
+                          View details
+                        </Link>
+                      </Button>
+                      {canManageSchools && (
+                        <Button
+                          aria-label={`Manage ${school.name}`}
+                          onClick={() => {
+                            setSelectedSchoolId(school.id);
+                            setActionNotice("");
+                          }}
+                          size="sm"
+                          variant="ghost"
+                        >
+                          Manage
+                        </Button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -291,6 +317,7 @@ export function SuperadminSchoolsPage() {
       <PlatformSchoolDetailsSheet
         open={selectedSchoolId !== null}
         school={selectedSchool}
+        canManage={canManageSchools}
         isLoading={schoolDetails.isPending}
         detailsError={schoolDetails.error}
         onRetryDetails={() => void schoolDetails.refetch()}
@@ -308,9 +335,9 @@ export function SuperadminSchoolsPage() {
             queryKey: ["platform-school-details", selectedSchoolId],
           });
         }}
-        onChangeStatus={async (status) => {
+        onChangeStatus={async (input) => {
           if (!selectedSchoolId) return;
-          await changeStatus.mutateAsync({ schoolId: selectedSchoolId, status });
+          await changeStatus.mutateAsync({ schoolId: selectedSchoolId, ...input });
           await queryClient.invalidateQueries({
             queryKey: ["platform-school-details", selectedSchoolId],
           });

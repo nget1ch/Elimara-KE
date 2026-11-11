@@ -1,9 +1,10 @@
-import { type TransactionTimeoutOptions, resolveTransactionOptions } from "./transaction-options.js";
 import { Prisma, type PrismaClient, SchoolStatus, UserStatus } from "@prisma/client";
 import type {
   ChangePlatformSchoolStatusInput,
   CreatePlatformSchoolInput,
   CreateSaasPlanInput,
+  PlatformAdminDirectoryQuery,
+  PlatformAdminDirectoryRecord,
   PlatformAdminStore,
   PlatformAuditQuery,
   PlatformAuditRecord,
@@ -12,6 +13,7 @@ import type {
   PlatformSchoolListQuery,
   PlatformSchoolRecord,
   PlatformSummary,
+  ReopenClosedPlatformSchoolInput,
   SaasPlanEntitlements,
   SaasPlanListQuery,
   SaasPlanRecord,
@@ -20,6 +22,10 @@ import type {
   UpdateSaasPlanInput,
 } from "./platform-contracts.js";
 import { PlatformAdminStoreError } from "./platform-contracts.js";
+import {
+  resolveTransactionOptions,
+  type TransactionTimeoutOptions,
+} from "./transaction-options.js";
 
 export class PrismaPlatformAdminStore implements PlatformAdminStore {
   private readonly txOptions: { maxWait: number; timeout: number };
@@ -41,7 +47,15 @@ export class PrismaPlatformAdminStore implements PlatformAdminStore {
   async listSchools(query: PlatformSchoolListQuery): Promise<PlatformPage<PlatformSchoolRecord>> {
     const where: Prisma.SchoolWhereInput = {
       status: query.status,
-      ...(query.search ? { name: { contains: query.search, mode: "insensitive" } } : {}),
+      ...(query.search
+        ? {
+            OR: [
+              { name: { contains: query.search, mode: "insensitive" } },
+              { contactEmail: { contains: query.search, mode: "insensitive" } },
+              { contactPhone: { contains: query.search, mode: "insensitive" } },
+            ],
+          }
+        : {}),
     };
     const [items, total] = await Promise.all([
       this.prisma.school.findMany({
@@ -103,6 +117,12 @@ export class PrismaPlatformAdminStore implements PlatformAdminStore {
   async changeSchoolStatus(
     input: ChangePlatformSchoolStatusInput,
   ): Promise<PlatformSchoolRecord | null> {
+    if (input.status === SchoolStatus.CLOSED) {
+      throw new PlatformAdminStoreError(
+        "INVALID_TRANSITION",
+        "School closure and reopening are unavailable in Milestone 1.",
+      );
+    }
     return this.transaction(async (transaction) => {
       const locked = await lockSchool(transaction, input.schoolId);
       if (!locked) return null;
@@ -110,6 +130,12 @@ export class PrismaPlatformAdminStore implements PlatformAdminStore {
         where: { id: input.schoolId },
       });
       if (!current) return null;
+      if (current.status === SchoolStatus.CLOSED) {
+        throw new PlatformAdminStoreError(
+          "INVALID_TRANSITION",
+          "School closure and reopening are unavailable in Milestone 1.",
+        );
+      }
       if (current.status === input.status) return current;
       if (!isAllowedSchoolTransition(current.status, input.status)) {
         throw new PlatformAdminStoreError(
@@ -125,9 +151,19 @@ export class PrismaPlatformAdminStore implements PlatformAdminStore {
         schoolId: school.id,
         from: current.status,
         to: school.status,
+        reason: input.reason,
       });
       return school;
     });
+  }
+
+  async reopenClosedSchool(
+    _input: ReopenClosedPlatformSchoolInput,
+  ): Promise<PlatformSchoolRecord | null> {
+    throw new PlatformAdminStoreError(
+      "INVALID_TRANSITION",
+      "School closure and reopening are unavailable in Milestone 1.",
+    );
   }
 
   async listPlans(query: SaasPlanListQuery): Promise<PlatformPage<SaasPlanRecord>> {
@@ -241,45 +277,49 @@ export class PrismaPlatformAdminStore implements PlatformAdminStore {
     schoolId: string;
     planId: string;
   }): Promise<SchoolSubscriptionRecord> {
-    return serializable(this.prisma, async (transaction) => {
-      const locked = await lockSchool(transaction, input.schoolId);
-      if (!locked) throw new PlatformAdminStoreError("CONFLICT", "School not found.");
-      const plan = await transaction.saasPlan.findFirst({
-        where: { id: input.planId, active: true },
-      });
-      if (!plan) throw new PlatformAdminStoreError("CONFLICT", "Active plan not found.");
-      const current = await transaction.schoolSubscription.findFirst({
-        where: { schoolId: input.schoolId, endedAt: null },
-        include: { school: { select: { name: true } }, plan: true },
-      });
-      if (current?.planId === input.planId) return mapSubscription(current, current.school.name);
-      const now = new Date();
-      if (current) {
-        await transaction.schoolSubscription.update({
-          where: { id: current.id },
-          data: { endedAt: now },
+    return serializable(
+      this.prisma,
+      async (transaction) => {
+        const locked = await lockSchool(transaction, input.schoolId);
+        if (!locked) throw new PlatformAdminStoreError("CONFLICT", "School not found.");
+        const plan = await transaction.saasPlan.findFirst({
+          where: { id: input.planId, active: true },
         });
-      }
-      const subscription = await transaction.schoolSubscription.create({
-        data: {
+        if (!plan) throw new PlatformAdminStoreError("CONFLICT", "Active plan not found.");
+        const current = await transaction.schoolSubscription.findFirst({
+          where: { schoolId: input.schoolId, endedAt: null },
+          include: { school: { select: { name: true } }, plan: true },
+        });
+        if (current?.planId === input.planId) return mapSubscription(current, current.school.name);
+        const now = new Date();
+        if (current) {
+          await transaction.schoolSubscription.update({
+            where: { id: current.id },
+            data: { endedAt: now },
+          });
+        }
+        const subscription = await transaction.schoolSubscription.create({
+          data: {
+            schoolId: input.schoolId,
+            planId: input.planId,
+            planCode: plan.code,
+            planName: plan.name,
+            entitlements: toPrismaJsonObject(asEntitlements(plan.entitlements)),
+            assignedByUserId: input.actorUserId,
+            assignedAt: now,
+          },
+          include: { school: { select: { name: true } }, plan: true },
+        });
+        await writeAudit(transaction, input, "PLATFORM_SUBSCRIPTION_ASSIGNED", {
           schoolId: input.schoolId,
+          subscriptionId: subscription.id,
           planId: input.planId,
-          planCode: plan.code,
-          planName: plan.name,
-          entitlements: toPrismaJsonObject(asEntitlements(plan.entitlements)),
-          assignedByUserId: input.actorUserId,
-          assignedAt: now,
-        },
-        include: { school: { select: { name: true } }, plan: true },
-      });
-      await writeAudit(transaction, input, "PLATFORM_SUBSCRIPTION_ASSIGNED", {
-        schoolId: input.schoolId,
-        subscriptionId: subscription.id,
-        planId: input.planId,
-        replacedSubscriptionId: current?.id ?? null,
-      });
-      return mapSubscription(subscription, locked.name);
-    }, this.txOptions);
+          replacedSubscriptionId: current?.id ?? null,
+        });
+        return mapSubscription(subscription, locked.name);
+      },
+      this.txOptions,
+    );
   }
 
   async endSubscription(input: {
@@ -324,10 +364,63 @@ export class PrismaPlatformAdminStore implements PlatformAdminStore {
     };
   }
 
-  async listAuditEvents(query: PlatformAuditQuery): Promise<PlatformPage<PlatformAuditRecord>> {
+  async listPlatformAdmins(
+    query: PlatformAdminDirectoryQuery,
+  ): Promise<PlatformPage<PlatformAdminDirectoryRecord>> {
+    const filterAnalysts = query.analystAssignmentsOnly;
+    const where = filterAnalysts
+      ? Prisma.sql`paa."platform_role" = ${"PLATFORM_ANALYST"}`
+      : Prisma.sql`TRUE`;
+    const email = query.includeEmail ? Prisma.sql`u."email"` : Prisma.sql`NULL::text`;
+    const mfaEnrolled = query.includeMfaEnrolled
+      ? Prisma.sql`(
+          paa."totp_enabled_at" IS NOT NULL
+          AND paa."totp_secret_encrypted" IS NOT NULL
+        )`
+      : Prisma.sql`NULL::boolean`;
+    const [items, total] = await Promise.all([
+      this.prisma.$queryRaw<PlatformAdminDirectoryRecord[]>(Prisma.sql`
+        SELECT
+          paa."user_id"::text AS "userId",
+          paa."platform_role" AS "role",
+          paa."active" AS "active",
+          u."status"::text AS "accountStatus",
+          paa."granted_at" AS "grantedAt",
+          paa."revoked_at" AS "revokedAt",
+          ${email} AS "email",
+          ${mfaEnrolled} AS "mfaEnrolled"
+        FROM "platform_admin_assignments" paa
+        INNER JOIN "users" u ON u."id" = paa."user_id"
+        WHERE ${where}
+        ORDER BY
+          CASE paa."platform_role"
+            WHEN 'PLATFORM_OWNER' THEN 0
+            WHEN 'PLATFORM_ADMINISTRATOR' THEN 1
+            WHEN 'PLATFORM_SECURITY_ADMINISTRATOR' THEN 2
+            WHEN 'PLATFORM_ANALYST' THEN 3
+            WHEN 'PLATFORM_SUPPORT' THEN 4
+            ELSE 5
+          END ASC,
+          paa."user_id" ASC,
+          paa."granted_at" DESC NULLS LAST,
+          paa."user_id" ASC
+        LIMIT ${query.limit}
+        OFFSET ${query.offset}
+      `),
+      this.prisma.platformAdminAssignment.count({
+        where: filterAnalysts ? { platformRole: "PLATFORM_ANALYST" } : {},
+      }),
+    ]);
+    return { items, total };
+  }
+
+  async listAuditEvents(
+    query: PlatformAuditQuery,
+    allowedEventTypes: readonly string[],
+  ): Promise<PlatformPage<PlatformAuditRecord>> {
     const where: Prisma.SecurityAuditEventWhereInput = {
       schoolId: null,
-      eventType: { startsWith: "PLATFORM_" },
+      eventType: { in: [...allowedEventTypes] },
     };
     const [items, total] = await Promise.all([
       this.prisma.securityAuditEvent.findMany({
@@ -506,13 +599,10 @@ async function lockSchool(
 }
 
 function isAllowedSchoolTransition(from: SchoolStatus, to: SchoolStatus): boolean {
-  if (from === SchoolStatus.ACTIVE) {
-    return to === SchoolStatus.SUSPENDED || to === SchoolStatus.CLOSED;
-  }
-  if (from === SchoolStatus.SUSPENDED) {
-    return to === SchoolStatus.ACTIVE || to === SchoolStatus.CLOSED;
-  }
-  return to === SchoolStatus.ACTIVE;
+  return (
+    (from === SchoolStatus.ACTIVE && to === SchoolStatus.SUSPENDED) ||
+    (from === SchoolStatus.SUSPENDED && to === SchoolStatus.ACTIVE)
+  );
 }
 
 function mapPlan(plan: {

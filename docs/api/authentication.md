@@ -40,7 +40,7 @@ password.
 | `GET /api/v1/auth/schools` | Session cookie | Authenticated user | List only the user's active school memberships and currently granted permissions, for workspace selection. |
 | `POST /api/v1/auth/password-reset/request` | Public | Rate-limited when a recovery adapter is configured | Request recovery without revealing whether an account exists. Returns `503` until delivery is configured. |
 | `POST /api/v1/auth/password-reset/complete` | Public, single-use reset token | Valid, unexpired token | Change password, consume the token, revoke sessions, clear cookies. |
-| `GET /api/v1/schools/{schoolId}/access` | Session cookie | Active membership in the selected school | Return minimal context only for an active school membership. `schoolId` is an untrusted selector. |
+| `GET /api/v1/schools/{schoolId}/access` | Session cookie | Active membership in the selected school | Return minimal context only for an active school membership: school permissions plus the reserved leadership roles held school-wide (see below). `schoolId` is an untrusted selector. |
 | `GET /api/v1/platform/access` | Session cookie | Active Platform Super Admin assignment | Verify the separate platform control-plane boundary. |
 
 No public user enrollment, account activation, account status management, role
@@ -130,18 +130,44 @@ Successful identity payload:
 ```
 
 Logout and successful reset completion return `204 No Content`. Successful
-school context returns:
+school context (`GET /api/v1/schools/{schoolId}/access`) returns:
 
 ```json
 {
   "data": {
     "school": {
       "id": "school-id",
-      "name": "School name"
-    }
+      "name": "School name",
+      "permissions": ["reports.dashboard.read"]
+    },
+    "roles": [{ "key": "school_owner_director", "scope": { "type": "school" } }],
+    "presentation": { "primaryRoleKey": "school_owner_director" }
   }
 }
 ```
+
+`roles` and `presentation` implement the School Leadership Role Context
+contract in
+[`../architecture/school-leadership-roles-proposal.md`](../architecture/school-leadership-roles-proposal.md)
+§4.2. It was approved on 2026-11-06 under temporary delegation TD-1
+([`../workflows/collaboration.md`](../workflows/collaboration.md)). That is not
+joint approval, and Developer A reviews it when available.
+
+- `school` is unchanged: the union of permissions from the user's active
+  school-wide grants.
+- `roles` is always present and may be empty. It lists only
+  `school_owner_director` and `principal_headteacher`, held through active
+  school-wide grants (`branch_id IS NULL`, active role) of the authenticated
+  user's active membership in this school. It is derived from the same grants
+  as `school.permissions`, has no duplicates, and is ordered Owner first.
+  Branch-limited grants and other role keys are never returned.
+- `presentation.primaryRoleKey` is the first entry of `roles`, or `null`. It
+  is presentation only: no authorization check reads it, and the endpoint
+  ignores any role value supplied by the client.
+- Role context grants no permission. Every school API request is still
+  authorized against the permissions above.
+- Errors are unchanged: `401 UNAUTHENTICATED`, `400` for an invalid
+  selector, and the non-disclosing `404 SCHOOL_NOT_FOUND`.
 
 Platform context returns `{ "data": { "access": "platform" } }`; it contains no
 school data.

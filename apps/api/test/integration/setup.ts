@@ -1,66 +1,25 @@
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@elimara/database";
+import { assertSafeIntegrationDatabase } from "./database-safety.js";
 
 /**
- * Validates that the provided DATABASE_URL is strictly a non-production,
- * disposable test database. Throws immediately if pointing to any prohibited host,
- * production environment, or lacking a clear test/ci designation.
+ * Validates the integration-test environment and returns the approved
+ * DATABASE_URL. See `database-safety.ts` for the fail-closed rules: explicit
+ * disposable confirmation, local hosts only (CI service containers only inside
+ * GitHub Actions), an exact `elimara_test`/`elimara_ci` database name, matching
+ * DATABASE_URL and DIRECT_URL targets, and no NODE_ENV=production.
  */
-export function assertSafeTestDatabase(databaseUrl: string | undefined): string {
-  if (!databaseUrl) {
-    throw new Error(
-      "DATABASE_URL environment variable is required to run PostgreSQL integration tests.\n" +
-        "Ensure a disposable PostgreSQL database is running with migrations applied.",
-    );
-  }
-
-  let url: URL;
-  try {
-    url = new URL(databaseUrl);
-  } catch {
-    throw new Error("DATABASE_URL is not a valid PostgreSQL connection URL.");
-  }
-
-  const hostname = url.hostname.toLowerCase();
-  const pathname = url.pathname.toLowerCase();
-
-  // 1. Prohibit any known production, staging, or hosted domain patterns
-  const prohibitedHosts = ["prod", "production", "staging", "elimara.com", "elimara-prod", "live"];
-
-  for (const prohibited of prohibitedHosts) {
-    if (hostname.includes(prohibited)) {
-      throw new Error(
-        `FATAL SAFETY VIOLATION: DATABASE_URL (${hostname}) appears to be a prohibited or production database! Integration tests aborted.`,
-      );
-    }
-  }
-
-  // 2. Allow localhost, 127.0.0.1, or container hostnames, or explicit 'test'/'ci' database names
-  const isLocalOrContainer =
-    hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
-    hostname === "postgres" ||
-    hostname === "db";
-
-  const hasTestDesignation =
-    pathname.includes("test") ||
-    pathname.includes("ci") ||
-    url.searchParams.get("schema")?.includes("test");
-
-  if (!isLocalOrContainer && !hasTestDesignation) {
-    throw new Error(
-      `FATAL SAFETY VIOLATION: DATABASE_URL must target localhost/container or contain 'test'/'ci' in its database name (got '${pathname}'). Integration tests aborted.`,
-    );
-  }
-
-  return databaseUrl;
+export function assertSafeTestDatabase(
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): string {
+  return assertSafeIntegrationDatabase(environment);
 }
 
 let prismaClientInstance: PrismaClient | null = null;
 
 export function getTestPrismaClient(): PrismaClient {
   if (!prismaClientInstance) {
-    const safeUrl = assertSafeTestDatabase(process.env.DATABASE_URL);
+    const safeUrl = assertSafeTestDatabase(process.env);
     prismaClientInstance = new PrismaClient({
       datasources: {
         db: {

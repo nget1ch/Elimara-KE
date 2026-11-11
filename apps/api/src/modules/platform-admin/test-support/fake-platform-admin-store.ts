@@ -2,6 +2,8 @@ import type {
   ChangePlatformSchoolStatusInput,
   CreatePlatformSchoolInput,
   CreateSaasPlanInput,
+  PlatformAdminDirectoryQuery,
+  PlatformAdminDirectoryRecord,
   PlatformAdminStore,
   PlatformAuditQuery,
   PlatformAuditRecord,
@@ -10,6 +12,7 @@ import type {
   PlatformSchoolListQuery,
   PlatformSchoolRecord,
   PlatformSummary,
+  ReopenClosedPlatformSchoolInput,
   SaasPlanListQuery,
   SaasPlanRecord,
   SchoolSubscriptionRecord,
@@ -23,16 +26,28 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
   readonly plans = new Map<string, SaasPlanRecord>();
   readonly subscriptions: SchoolSubscriptionRecord[] = [];
   readonly auditEvents: PlatformAuditRecord[] = [];
+  readonly platformAssignments: PlatformAdminDirectoryRecord[] = [];
   readonly mfaRecords = new Map<string, PlatformMfaRecord>();
   private nextId = 0;
 
-  constructor(private readonly onSessionMfaVerified?: (userId: string, now: Date) => void) {}
+  constructor(
+    private readonly onSessionMfaVerified?: (
+      userId: string,
+      sessionId: string,
+      now: Date,
+    ) => boolean,
+  ) {}
 
   async listSchools(query: PlatformSchoolListQuery): Promise<PlatformPage<PlatformSchoolRecord>> {
+    const search = query.search?.toLowerCase();
     const filtered = [...this.schools.values()]
       .filter((school) => !query.status || school.status === query.status)
       .filter(
-        (school) => !query.search || school.name.toLowerCase().includes(query.search.toLowerCase()),
+        (school) =>
+          !search ||
+          [school.name, school.contactEmail, school.contactPhone].some((value) =>
+            value?.toLowerCase().includes(search),
+          ),
       )
       .sort(
         (left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id),
@@ -86,13 +101,24 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
   async changeSchoolStatus(
     input: ChangePlatformSchoolStatusInput,
   ): Promise<PlatformSchoolRecord | null> {
+    if (input.status === "CLOSED") {
+      throw new PlatformAdminStoreError(
+        "INVALID_TRANSITION",
+        "School closure and reopening are unavailable in Milestone 1.",
+      );
+    }
     const school = this.schools.get(input.schoolId);
     if (!school) return null;
+    if (school.status === "CLOSED") {
+      throw new PlatformAdminStoreError(
+        "INVALID_TRANSITION",
+        "School closure and reopening are unavailable in Milestone 1.",
+      );
+    }
     if (school.status === input.status) return school;
     const allowed =
-      (school.status === "ACTIVE" && ["SUSPENDED", "CLOSED"].includes(input.status)) ||
-      (school.status === "SUSPENDED" && ["ACTIVE", "CLOSED"].includes(input.status)) ||
-      (school.status === "CLOSED" && input.status === "ACTIVE");
+      (school.status === "ACTIVE" && input.status === "SUSPENDED") ||
+      (school.status === "SUSPENDED" && input.status === "ACTIVE");
     if (!allowed) {
       throw new PlatformAdminStoreError(
         "INVALID_TRANSITION",
@@ -105,8 +131,18 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
       schoolId: school.id,
       from: school.status,
       to: input.status,
+      reason: input.reason,
     });
     return updated;
+  }
+
+  async reopenClosedSchool(
+    _input: ReopenClosedPlatformSchoolInput,
+  ): Promise<PlatformSchoolRecord | null> {
+    throw new PlatformAdminStoreError(
+      "INVALID_TRANSITION",
+      "School closure and reopening are unavailable in Milestone 1.",
+    );
   }
 
   async listPlans(query: SaasPlanListQuery): Promise<PlatformPage<SaasPlanRecord>> {
@@ -171,7 +207,10 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
   ): Promise<PlatformPage<SchoolSubscriptionRecord>> {
     const items = this.subscriptions
       .filter((subscription) => subscription.schoolId === schoolId)
-      .sort((left, right) => right.assignedAt.getTime() - left.assignedAt.getTime());
+      .sort(
+        (left, right) =>
+          right.assignedAt.getTime() - left.assignedAt.getTime() || right.id.localeCompare(left.id),
+      );
     return { items: items.slice(query.offset, query.offset + query.limit), total: items.length };
   }
 
@@ -243,10 +282,51 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
     };
   }
 
-  async listAuditEvents(query: PlatformAuditQuery): Promise<PlatformPage<PlatformAuditRecord>> {
-    const items = this.auditEvents
+  async listPlatformAdmins(
+    query: PlatformAdminDirectoryQuery,
+  ): Promise<PlatformPage<PlatformAdminDirectoryRecord>> {
+    const roleOrder = new Map([
+      ["PLATFORM_OWNER", 0],
+      ["PLATFORM_ADMINISTRATOR", 1],
+      ["PLATFORM_SECURITY_ADMINISTRATOR", 2],
+      ["PLATFORM_ANALYST", 3],
+      ["PLATFORM_SUPPORT", 4],
+    ]);
+    const filtered = this.platformAssignments
+      .filter(
+        (assignment) => !query.analystAssignmentsOnly || assignment.role === "PLATFORM_ANALYST",
+      )
       .slice()
-      .sort((left, right) => right.occurredAt.getTime() - left.occurredAt.getTime());
+      .sort((left, right) => {
+        const roleDifference =
+          (roleOrder.get(left.role ?? "") ?? 5) - (roleOrder.get(right.role ?? "") ?? 5);
+        return (
+          roleDifference ||
+          left.userId.localeCompare(right.userId) ||
+          (right.grantedAt?.getTime() ?? Number.NEGATIVE_INFINITY) -
+            (left.grantedAt?.getTime() ?? Number.NEGATIVE_INFINITY) ||
+          left.userId.localeCompare(right.userId)
+        );
+      });
+    const items = filtered.slice(query.offset, query.offset + query.limit).map((assignment) => ({
+      ...assignment,
+      email: query.includeEmail ? assignment.email : null,
+      mfaEnrolled: query.includeMfaEnrolled ? assignment.mfaEnrolled : null,
+    }));
+    return { items, total: filtered.length };
+  }
+
+  async listAuditEvents(
+    query: PlatformAuditQuery,
+    allowedEventTypes: readonly string[],
+  ): Promise<PlatformPage<PlatformAuditRecord>> {
+    const items = this.auditEvents
+      .filter((event) => allowedEventTypes.includes(event.eventType))
+      .slice()
+      .sort(
+        (left, right) =>
+          right.occurredAt.getTime() - left.occurredAt.getTime() || right.id.localeCompare(left.id),
+      );
     return { items: items.slice(query.offset, query.offset + query.limit), total: items.length };
   }
 
@@ -288,12 +368,17 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
     ) {
       return false;
     }
+    if (
+      this.onSessionMfaVerified &&
+      !this.onSessionMfaVerified(input.actorUserId, input.sessionId, input.now)
+    ) {
+      return false;
+    }
     record.pendingTotpSecretEncrypted = null;
     record.pendingTotpSecretExpiresAt = null;
     record.totpSecretEncrypted = input.encryptedSecret;
     record.totpEnabledAt = input.now;
     record.totpLastUsedStep = input.step;
-    this.onSessionMfaVerified?.(input.actorUserId, input.now);
     this.audit(input, "PLATFORM_MFA_ENROLLMENT_COMPLETED", {});
     return true;
   }
@@ -315,8 +400,13 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
     ) {
       return false;
     }
+    if (
+      this.onSessionMfaVerified &&
+      !this.onSessionMfaVerified(input.actorUserId, input.sessionId, input.now)
+    ) {
+      return false;
+    }
     record.totpLastUsedStep = input.step;
-    this.onSessionMfaVerified?.(input.actorUserId, input.now);
     this.audit(input, "PLATFORM_MFA_VERIFIED", {});
     return true;
   }

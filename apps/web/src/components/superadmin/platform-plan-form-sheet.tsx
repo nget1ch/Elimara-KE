@@ -1,6 +1,6 @@
 import { Pencil, Plus } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { RequestError } from "@/components/api/request-state";
+import { PlatformMutationError } from "@/components/superadmin/platform-query-error";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -251,7 +251,7 @@ export function PlatformPlanFormSheet({
                 {validationError}
               </p>
             )}
-            <RequestError error={error} />
+            <PlatformMutationError error={error} />
             <div className="flex flex-col gap-2 sm:flex-row">
               <Button className="w-full" disabled={isPending} type="submit">
                 Review plan changes
@@ -322,7 +322,7 @@ export function PlatformPlanFormSheet({
               )}
             </dl>
           )}
-          {error && <RequestError error={error} />}
+          {error && <PlatformMutationError error={error} />}
           <DialogFooter>
             <Button
               disabled={isPending}

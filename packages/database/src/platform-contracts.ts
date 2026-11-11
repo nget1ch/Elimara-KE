@@ -43,6 +43,12 @@ export type UpdatePlatformSchoolInput = PlatformSchoolWrite & {
 export type ChangePlatformSchoolStatusInput = PlatformSchoolWrite & {
   schoolId: string;
   status: PlatformSchoolStatus;
+  reason: string;
+};
+
+export type ReopenClosedPlatformSchoolInput = PlatformSchoolWrite & {
+  schoolId: string;
+  reason: string;
 };
 
 export type SaasPlanEntitlements = Record<string, boolean | number | string>;
@@ -126,12 +132,32 @@ export type PlatformAuditQuery = {
   offset: number;
 };
 
+export type PlatformAdminDirectoryQuery = {
+  limit: number;
+  offset: number;
+  analystAssignmentsOnly: boolean;
+  includeEmail: boolean;
+  includeMfaEnrolled: boolean;
+};
+
+export type PlatformAdminDirectoryRecord = {
+  userId: string;
+  role: string | null;
+  active: boolean;
+  accountStatus: string;
+  grantedAt: Date | null;
+  revokedAt: Date | null;
+  email: string | null;
+  mfaEnrolled: boolean | null;
+};
+
 export interface PlatformAdminStore {
   listSchools(query: PlatformSchoolListQuery): Promise<PlatformPage<PlatformSchoolRecord>>;
   getSchool(schoolId: string): Promise<PlatformSchoolRecord | null>;
   createSchool(input: CreatePlatformSchoolInput): Promise<PlatformSchoolRecord>;
   updateSchool(input: UpdatePlatformSchoolInput): Promise<PlatformSchoolRecord | null>;
   changeSchoolStatus(input: ChangePlatformSchoolStatusInput): Promise<PlatformSchoolRecord | null>;
+  reopenClosedSchool(input: ReopenClosedPlatformSchoolInput): Promise<PlatformSchoolRecord | null>;
   listPlans(query: SaasPlanListQuery): Promise<PlatformPage<SaasPlanRecord>>;
   getPlan(planId: string): Promise<SaasPlanRecord | null>;
   createPlan(input: CreateSaasPlanInput): Promise<SaasPlanRecord>;
@@ -147,7 +173,13 @@ export interface PlatformAdminStore {
     input: PlatformSchoolWrite & { schoolId: string },
   ): Promise<SchoolSubscriptionRecord | null>;
   getSummary(): Promise<PlatformSummary>;
-  listAuditEvents(query: PlatformAuditQuery): Promise<PlatformPage<PlatformAuditRecord>>;
+  listPlatformAdmins(
+    query: PlatformAdminDirectoryQuery,
+  ): Promise<PlatformPage<PlatformAdminDirectoryRecord>>;
+  listAuditEvents(
+    query: PlatformAuditQuery,
+    allowedEventTypes: readonly string[],
+  ): Promise<PlatformPage<PlatformAuditRecord>>;
   getPlatformMfa(userId: string): Promise<PlatformMfaRecord | null>;
   savePendingTotpSecret(
     input: PlatformSchoolWrite & {

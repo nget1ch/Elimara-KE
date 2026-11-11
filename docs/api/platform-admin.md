@@ -1,16 +1,26 @@
 # Platform administration and SaaS metadata API
 
-**Status:** Backend implementation proposal for Phase 12. The API contract
-requires frontend-owner review before adoption in `packages/shared`. The
-forward migration is authored but unapplied.
+**Status:** Documents the current Phase 12 backend implementation. The API
+contract requires frontend-owner review before adoption in `packages/shared`.
+The forward migration is authored but unapplied.
 
 ## Security boundary
 
-All routes require the opaque session cookie, an active `PlatformAdminAssignment`,
-and a TOTP verification on the current session within the preceding 12 hours.
-Platform authority is not a school role and cannot be granted by an API,
-membership, profile update, or client-supplied role. Assignments and recovery
-are out-of-band operator procedures.
+Protected platform data and operation routes require the opaque session cookie,
+an active `PlatformAdminAssignment`, and a TOTP verification on the current
+session within the preceding 12 hours. The MFA status, enrollment, confirmation,
+and verification endpoints are bootstrap self-service operations: they require
+an active role-specific platform permission but not a prior TOTP step-up.
+The approved `PLATFORM_ANALYST` amendment grants only its own
+`platform.mfa.self.read`, `platform.mfa.self.enroll`, and
+`platform.mfa.self.verify` permissions. The approved target role policy
+includes Analyst aggregate Overview access, but the current runtime permission
+map does not grant Analyst `platform.overview.read`. The only runtime
+permission mapping approved for rollout remains Analyst self-MFA; other
+Superadmin permission mappings remain unapproved for runtime rollout. Platform
+authority is not a school role and cannot be granted by an API, membership,
+profile update, or client-supplied role.
+Assignments and recovery remain out-of-band operator procedures.
 
 Mutations require the CSRF cookie/header pair. The first TOTP enrollment
 requires the current password, returns the authenticator secret once with
@@ -32,15 +42,18 @@ All routes use `/api/v1`.
 
 | Method and path | Required state | Purpose |
 | --- | --- | --- |
-| `GET /platform/mfa/status` | Authenticated session, active platform assignment | Return whether TOTP is enrolled and whether the current session is stepped up. |
-| `POST /platform/mfa/enrollment` | Authenticated session, active platform assignment, CSRF, current password | Begin first TOTP enrollment; secret is returned once. |
-| `POST /platform/mfa/enrollment/confirm` | Authenticated session, active platform assignment, CSRF | Confirm enrollment and step up the current session. |
-| `POST /platform/mfa/verify` | Authenticated session, active platform assignment, CSRF | Step up a session using the enrolled factor. |
-| `GET /platform/summary` | Platform admin + recent MFA | Counts of schools by status, active plans, and current subscription assignments. |
-| `GET, POST /platform/schools` | Platform admin + recent MFA; CSRF for POST | List or create a school tenant record. New schools are created `SUSPENDED`. |
+| `GET /platform/access` | `platform.overview.read` + recent MFA | Return the server-verified platform role after step-up. Analyst aggregate Overview is target policy only; the runtime map denies Analyst this permission, so the endpoint remains forbidden for Analyst. |
+| `GET /platform/mfa/status` | `platform.mfa.self.read`; active Owner, Administrator, Security Administrator, or Analyst assignment | Return only the authenticated user's TOTP enrollment and current-session step-up state; no prior step-up required. |
+| `POST /platform/mfa/enrollment` | `platform.mfa.self.enroll`; active eligible assignment, CSRF, current password | Begin first TOTP enrollment; secret is returned once with `Cache-Control: no-store`. |
+| `POST /platform/mfa/enrollment/confirm` | `platform.mfa.self.verify`; active eligible assignment, CSRF | Confirm the authenticated user's enrollment and step up the current session. |
+| `POST /platform/mfa/verify` | `platform.mfa.self.verify`; active eligible assignment, CSRF | Verify the authenticated user's enrolled factor and step up the current session. |
+| `GET /platform/summary` | `platform.overview.read` + recent MFA | Return aggregate counts according to the current implementation. Analyst aggregate Overview is target policy only; the runtime map does not grant Analyst this permission. |
+| `GET /platform/admins` | Active authenticated session, eligible active platform assignment, role-specific directory permission, and recent session-bound MFA | Read-only Platform Users directory. Account-row scope and role-specific field visibility were approved on 2026-11-05. Production directory permission rollout remains disabled and unapproved. |
+| `GET, POST /platform/schools` | Platform role with school-read access; recent MFA; CSRF for POST | List or create a school tenant record. Create is restricted to `PLATFORM_ADMINISTRATOR`; new schools are created `SUSPENDED`. |
 | `GET /platform/schools/{schoolId}` | Platform admin + recent MFA | Read school metadata. |
-| `PATCH /platform/schools/{schoolId}` | Platform admin + recent MFA; CSRF | Update school name and contact metadata; nullable contact fields may be cleared. |
-| `PATCH /platform/schools/{schoolId}/status` | Platform admin + recent MFA; CSRF | Activate, suspend, or close a school. |
+| `PATCH /platform/schools/{schoolId}` | `PLATFORM_ADMINISTRATOR` + recent MFA; CSRF | Update school name and contact metadata; nullable contact fields may be cleared. |
+| `PATCH /platform/schools/{schoolId}/status` | Current implementation: `PLATFORM_ADMINISTRATOR` + recent MFA; CSRF | Allows ACTIVE/SUSPENDED transitions and same-state no-ops. Requests to set CLOSED or change a CLOSED school return `409 INVALID_TRANSITION` without mutation or success audit. |
+| `POST /platform/schools/{schoolId}/reopen` | Current implementation: `PLATFORM_ADMINISTRATOR` + recent MFA; CSRF | Retained for compatibility but disabled in Milestone 1; returns `409 INVALID_TRANSITION` without mutation or success audit. |
 | `GET, POST /platform/plans` | Platform admin + recent MFA; CSRF for POST | List or create metadata-only plans. |
 | `GET, PATCH /platform/plans/{id}` | Platform admin + recent MFA; CSRF for PATCH | Read or update plan metadata; deactivate with `active: false`. |
 | `GET /platform/schools/{schoolId}/subscriptions` | Platform admin + recent MFA | List assignment history. |
@@ -50,20 +63,108 @@ All routes use `/api/v1`.
 
 All list queries use `limit` (default 25, range 1–100) and `offset` (default
 0, maximum 1,000,000). School lists optionally filter by `status` and `search`;
-plan lists optionally filter by `active` and `search`.
+school search is case-insensitive and matches school name, contact email, or
+contact phone when present. Plan lists optionally filter by `active` and
+`search`.
+
+### Platform Users directory
+
+`GET /api/v1/platform/admins` requires the session cookie, a current active
+platform assignment for an active global account, and a TOTP step-up verified
+in that session within the preceding 12 hours. The request has no CSRF
+requirement because it is a GET. Authentication, assignment, role, permission,
+and MFA checks run on the server before the directory service is called.
+
+The following describes the **current implementation only**. The 2026-11-05
+target policy approves Owner all-assigned-account scope, Administrator
+assigned-Analyst-account scope, Security Administrator all-assigned-account
+minimized scope, and denial for Analyst and Support. Option B, approved
+2026-11-05, includes only accounts with a platform-role assignment; global
+accounts without an assignment are excluded. Inactive and revoked assignment
+rows remain visible with their distinct status and do not grant platform
+access. Existing unrecognized assignment roles remain represented as
+`UNMAPPED` rows without gaining permissions. The field matrix below was also
+approved on 2026-11-05. These policy approvals do not approve production
+permission rollout.
+
+| Role | Required permission check | Approved row scope and fields |
+| --- | --- | --- |
+| `PLATFORM_OWNER` | `platform.admins.read` | All assignment rows; base fields, `email`, and `mfaEnrolled`. |
+| `PLATFORM_ADMINISTRATOR` | `platform.admins.read` | Only `PLATFORM_ANALYST` assignment rows; base fields only, without `email` or `mfaEnrolled`. |
+| `PLATFORM_SECURITY_ADMINISTRATOR` | `platform.admins.security.read` | All assignment rows; base fields and `mfaEnrolled`, without `email`. |
+| `PLATFORM_ANALYST`, `PLATFORM_SUPPORT`, unknown/unmapped role | Denied | No directory rows returned. |
+
+The API applies the row filters and field projections on the server. The
+production permission map grants none of the directory permissions at this
+time, so the endpoint remains denied for all roles until explicit runtime
+rollout approval. The approved Analyst self-MFA runtime permissions do not
+authorize directory access; Analyst aggregate Overview access is separately
+approved as target policy, but its runtime permission mapping is not approved
+for rollout.
+
+`limit` is an integer from 1 through 100 (default 25). `offset` is an integer
+from 0 through 1,000,000 (default 0). Both are parsed from query-string values.
+The query schema is strict: other parameters, including `sort`, are rejected.
+Ordering is fixed server-side: role priority (Owner, Administrator, Security
+Administrator, Analyst, Support, then other/unmapped roles), `userId`
+ascending, then `grantedAt` descending with null values last. No user-selectable
+sorting is available. `total` is the count after the implemented row filter
+and before pagination. A valid offset beyond the available rows returns an
+empty `data` array and the unchanged filtered `total`.
+
+The success response is `{ "data": [...], "meta": { "limit", "offset",
+"total" } }`. Every row includes `userId` (string), `role` (fixed role string
+or `null` for an unmapped role), `assignmentStatus` (`ACTIVE`, `INACTIVE`,
+`REVOKED`, or `UNMAPPED`), `accountStatus` (string), `grantedAt` (date-time or
+`null`), and `revokedAt` (date-time or `null`). Depending on the viewer role,
+the response may additionally include `email` (string) and/or `mfaEnrolled`
+(boolean), as shown above; omitted fields are not returned as `null`.
+
+The endpoint is read-only. It does not create invitations or accounts, change
+or revoke platform assignments, or manage their lifecycle. No directory-read
+audit event is generated by this endpoint.
+
+| HTTP status | Error code | Meaning |
+| --- | --- | --- |
+| `401` | `UNAUTHENTICATED` | Missing/invalid session or an inactive global account. |
+| `400` | `VALIDATION_FAILED` | Invalid pagination value or unsupported query parameter. The standard error may include validation `issues`. |
+| `403` | `FORBIDDEN` | No eligible active assignment, unknown/unmapped role, or no implemented directory permission. |
+| `403` | `PLATFORM_MFA_REQUIRED` | The current session has no valid recent MFA step-up. |
+
+All errors use the standard `{ "error": { "code", "message", "requestId" } }`
+envelope; validation errors may also include `issues`.
 
 ## School lifecycle and suspension
 
-The allowed status transitions are:
+The following describes the current Milestone 1 implementation only. It does
+not establish approved school lifecycle policy or authorize future rollout.
+The approved target policy's `Schools: Manage` capability does not resolve
+detailed lifecycle operations. Closure and every transition to or from
+`CLOSED` remain unresolved and are excluded from Milestone 1 by
+[`superadmin-milestone-1-contract.md`](../architecture/superadmin-milestone-1-contract.md),
+and are not approved for runtime rollout. Historical `CLOSED` status remains
+readable; it cannot be entered or exited through the Milestone 1 API.
 
-- `ACTIVE -> SUSPENDED` or `CLOSED`
-- `SUSPENDED -> ACTIVE` or `CLOSED`
-- `CLOSED -> ACTIVE`
+The current implementation supports these status transitions:
 
-Repeating the current status is a no-op. All other transitions return
-`409 INVALID_TRANSITION`. State updates lock the school row and append an audit
-event transactionally. No school, membership, or tenant-owned record is
-deleted.
+- `ACTIVE -> SUSPENDED`
+- `SUSPENDED -> ACTIVE`
+- `ACTIVE -> ACTIVE` and `SUSPENDED -> SUSPENDED` are no-op requests
+- Any request to set `CLOSED`, any status change from `CLOSED`, and
+  `POST /platform/schools/{schoolId}/reopen` return `409 INVALID_TRANSITION`
+
+The status PATCH body requires `status` and a non-empty `reason` (up to 500
+characters). The optional `confirmed` field does not enable closure; a request
+with `status: "CLOSED"` returns `409 INVALID_TRANSITION`. The reopening
+endpoint requires the normal authenticated, CSRF-protected route but does not
+accept a request body and always returns `409 INVALID_TRANSITION`.
+
+Every actual status change is written transactionally with its state update.
+The audit event records the actor, previous and new statuses, reason, request
+ID, and timestamp. Rejected transitions do not mutate the school or write a
+success audit event. Status changes update only the school lifecycle metadata.
+Existing `CLOSED` records remain unchanged and continue to block new
+school-scoped API requests.
 
 School metadata updates are audited transactionally using changed field names
 only; submitted contact values are not copied into audit metadata. An empty
@@ -74,7 +175,7 @@ not create a user, invite a school owner, activate an account, or grant a
 school role. Those actions remain deferred until the account invitation and
 school permission matrix are jointly approved.
 
-Suspension/closure blocks new school-scoped API requests through existing
+Suspension and historical `CLOSED` status block new school-scoped API requests through existing
 server-side school-status checks. Existing global user sessions remain usable
 for other active schools; no session or membership is deleted. The in-process
 notification worker stops claiming queued/retrying notifications for inactive

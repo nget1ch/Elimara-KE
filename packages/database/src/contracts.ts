@@ -22,6 +22,35 @@ export type SchoolAccessRecord = {
   permissions: string[];
 };
 
+/**
+ * Reserved school leadership role keys approved in the School Leadership Role Context contract
+ * (docs/architecture/school-leadership-roles-proposal.md §4.2, approved under delegation TD-1).
+ * The order is the approved Owner-first precedence.
+ */
+export const SCHOOL_LEADERSHIP_ROLE_KEYS = [
+  "school_owner_director",
+  "principal_headteacher",
+  "deputy_headteacher",
+] as const;
+export type SchoolLeadershipRoleKey = (typeof SCHOOL_LEADERSHIP_ROLE_KEYS)[number];
+
+/**
+ * School access plus the leadership roles derived from the same active school-wide grants.
+ * `leadershipRoleKeys` holds only reserved keys, without duplicates, in Owner-first order.
+ */
+export type SchoolAccessContextRecord = {
+  access: SchoolAccessRecord;
+  leadershipRoleKeys: SchoolLeadershipRoleKey[];
+};
+
+export type BranchAccessRecord = {
+  schoolId: string;
+  schoolName: string;
+  branchId: string;
+  branchName: string;
+  permissions: string[];
+};
+
 export type RateLimitResult = {
   emailHits: number;
   addressHits: number;
@@ -30,6 +59,7 @@ export type RateLimitResult = {
 export interface IdentityStore {
   findUserByEmail(email: string): Promise<UserRecord | null>;
   findSessionByTokenHash(tokenHash: string): Promise<SessionRecord | null>;
+  findSessionById(sessionId: string): Promise<SessionRecord | null>;
   createSession(
     input: {
       userId: string;
@@ -58,7 +88,17 @@ export interface IdentityStore {
   }): Promise<void>;
   listSchoolAccess(userId: string): Promise<SchoolAccessRecord[]>;
   getSchoolAccess(userId: string, schoolId: string): Promise<SchoolAccessRecord | null>;
+  getSchoolAccessContext(
+    userId: string,
+    schoolId: string,
+  ): Promise<SchoolAccessContextRecord | null>;
+  getBranchAccess(
+    userId: string,
+    schoolId: string,
+    branchId: string,
+  ): Promise<BranchAccessRecord | null>;
   isPlatformAdmin(userId: string): Promise<boolean>;
+  getPlatformAssignmentRole(userId: string): Promise<string | null>;
   incrementLoginLimits(emailKey: string, addressKey: string, now: Date): Promise<RateLimitResult>;
 }
 

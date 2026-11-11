@@ -54,6 +54,13 @@ paths:
         - $ref: '#/components/parameters/schoolId'
         - $ref: '#/components/parameters/limit'
         - $ref: '#/components/parameters/offset'
+        - in: query
+          name: search
+          required: false
+          description: Trimmed, case-insensitive partial match against admission number, given name, or family name (maximum 100 characters).
+          schema:
+            type: string
+            maxLength: 100
       responses:
         '200': { $ref: '#/components/responses/Page' }
         '403': { $ref: '#/components/responses/Error' }

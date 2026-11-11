@@ -13,7 +13,17 @@ request clarification rather than inventing an architectural decision.
 - Respect the ownership boundaries in
   [`docs/workflows/collaboration.md`](docs/workflows/collaboration.md).
 - Keep changes scoped to the assigned module; never change unrelated modules.
-- Never modify shared contracts without approval from both developers.
+- Never modify shared contracts, or treat an architecture decision as approved,
+  without approval from both developers. The only exception is an active,
+  temporary delegation recorded by the Elimara system owner in
+  [`docs/workflows/collaboration.md`](docs/workflows/collaboration.md), and
+  only within its recorded scope. Before relying on a delegation, verify its
+  status, who authorized it, its scope and its conditions. A delegation grants
+  no authority outside its scope; in particular it gives no blanket authority
+  over architecture, security, permissions, roles or the database. Work under
+  a delegation is not joint approval and remains subject to the delegation's
+  review condition. Never claim or imply a developer's approval that has not
+  been given.
 - Never expose, commit, or log credentials, tokens, or other secrets.
 - Never access production databases or production services during development.
 - Never bypass authorization checks. Do not implement authentication or

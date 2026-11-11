@@ -40,10 +40,15 @@ import { TeacherTimetableSection } from "@/components/dashboard/teacher-timetabl
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  ownerDirectorDashboardModules,
+  ownerDirectorUnavailableCapabilities,
+} from "@/config/owner-director-dashboard";
 import { useSchoolList } from "@/lib/api/school-data";
 import { DashboardPage } from "@/pages/dashboard-page";
 import { FinancePage } from "@/pages/finance-page";
 import { LibraryPage } from "@/pages/library-page";
+import { RegistrarDashboardPage } from "@/pages/registrar-dashboard";
 import { StaffPage } from "@/pages/staff-page";
 
 const schoolOverviewModules: readonly RoleDashboardModule[] = [
@@ -245,27 +250,13 @@ export function SchoolAdministratorDashboardPage() {
 export function SchoolOwnerDirectorDashboardPage() {
   return (
     <SchoolOverviewRoleDashboard
-      description="A school-wide entry point reusing the authorized overview for enrolment, attendance, staff, assessment-completeness, and financial-summary data."
-      modules={schoolOverviewModules.filter(({ href }) =>
-        [
-          "/admissions",
-          "/students",
-          "/academics",
-          "/attendance",
-          "/examinations",
-          "/finance",
-          "/staff",
-          "/timetable",
-          "/reports",
-        ].includes(href),
-      )}
+      description="A school-wide oversight entry point reusing the authorized overview for attendance, staff, assessment-completeness, and financial-summary data, with links to finance, staff, reports, and school settings."
+      modules={ownerDirectorDashboardModules}
       title="School Owner / Director"
       icon={Building2}
       welcomeMessage="Welcome to your school workspace"
-      moduleSectionTitle="School operations"
-      unavailableCapabilities={[
-        "Academic performance outcomes: the current composite report exposes assessment completeness counts, not school-wide marks, grades, or performance averages.",
-      ]}
+      moduleSectionTitle="School oversight"
+      unavailableCapabilities={ownerDirectorUnavailableCapabilities}
     />
   );
 }
@@ -275,14 +266,42 @@ export function PrincipalHeadteacherDashboardPage() {
     <SchoolOverviewRoleDashboard
       description="An operational entry point reusing school attendance, enrolment, staffing, and assessment-completeness summaries where the current permission context permits them."
       modules={schoolOverviewModules.filter(({ href }) =>
-        ["/dashboard", "/academics", "/attendance", "/examinations", "/staff", "/reports"].includes(
-          href,
-        ),
+        [
+          "/dashboard",
+          "/academics",
+          "/attendance",
+          "/examinations",
+          "/staff",
+          "/timetable",
+          "/reports",
+        ].includes(href),
       )}
       title="Principal / Headteacher"
       icon={GraduationCap}
       unavailableCapabilities={[
         "Academic performance outcomes: the current composite report exposes assessment completeness counts, not school-wide marks, grades, or performance averages.",
+      ]}
+    />
+  );
+}
+
+export function DeputyHeadteacherDashboardPage() {
+  // The backend must issue the reserved `deputy_headteacher` role in the school access response;
+  // without that server-side role context the dashboard stays closed. This frontend reuses only
+  // the existing school overview and permission-gated pages already returned by the API.
+  return (
+    <SchoolOverviewRoleDashboard
+      description="An academic leadership entry point reusing the school overview and permission-scoped academic, attendance, assessment, staff and reporting pages already authorized by the server."
+      modules={schoolOverviewModules.filter(({ href }) =>
+        ["/dashboard", "/academics", "/attendance", "/examinations", "/staff", "/reports"].includes(
+          href,
+        ),
+      )}
+      title="Deputy Headteacher"
+      icon={GraduationCap}
+      unavailableCapabilities={[
+        "Academic performance outcomes: the current composite report exposes assessment completeness counts, not school-wide marks, grades, or performance averages.",
+        "Fine-grained leadership actions such as timetable publication or assessment finalization remain server-authorized only when the backend exposes the matching permission and workflow.",
       ]}
     />
   );
@@ -611,15 +630,15 @@ export function AdmissionsOfficerDashboardPage() {
 export function RegistrarAdministratorDashboardPage() {
   return (
     <RoleDashboardLayout
-      description="Admissions and student-record entry point reusing the existing school overview and admissions pipeline."
+      description="Student-record entry point reusing the existing school overview and student directory."
       modules={schoolOverviewModules.filter(({ href }) =>
-        ["/dashboard", "/admissions", "/students"].includes(href),
+        ["/dashboard", "/students"].includes(href),
       )}
-      title="Registrar / Administrator"
+      title="Registrar / Student Records"
       icon={ClipboardList}
       unavailableCapabilities={[]}
     >
-      <DashboardPage showHeading={false} />
+      <RegistrarDashboardPage />
     </RoleDashboardLayout>
   );
 }
@@ -631,14 +650,15 @@ export function RegistrarAdministratorDashboardPage() {
 export function LibrarianDashboardPage() {
   return (
     <RoleDashboardLayout
-      description="A library entry point reusing the existing school-scoped catalog, circulation, and loan-summary capabilities."
+      description="Library operations for the active school: catalog, categories, physical copies, issuing, renewals, returns, reservations, circulation policy, and the loan summary. Each capability appears only when the server grants the matching Library permission."
       modules={[{ href: "/library", name: "Library" }]}
       title="Librarian"
       icon={LibraryBig}
       unavailableCapabilities={[
-        "The API defines Library permissions but has no approved permission grant mapping for the Librarian role.",
-        "Checkout, renewal, and return endpoints exist, but the current frontend Library overview is read-only and has no circulation actions.",
-        "Overdue loans are summarized by the API, but the current frontend does not provide an overdue-loan list.",
+        "No approved permission grant maps Library permissions to a Librarian role; access depends on the Library permissions the server returns.",
+        "Borrowers are identified by Student or Staff profile ID; there is no borrower name search.",
+        "The API reports an overdue count but provides no overdue-loan list; only loans on the current page are marked overdue.",
+        "Copy records do not show whether a copy is on loan or held for a reservation.",
         "Borrower self-service, fines, and Library-to-Finance integration are not implemented by the Library API.",
       ]}
     >

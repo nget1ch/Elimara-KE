@@ -16,16 +16,26 @@ export type {
   CreateGuardianInput,
   CreateStudentGuardianInput,
   EntityPage,
+  GuardianStudentRecord,
   GuardianPageQuery,
   GuardianProfileRevisionRecord,
   GuardianRecord,
   ProfileHistoryQuery,
+  RemoveStudentGuardianInput,
   StudentGuardianRecord,
   StudentPageQuery,
   StudentPlacementRecord,
   StudentProfileRevisionRecord,
   StudentRecord,
   StudentStatus,
+  StudentTransferBranchRecord,
+  StudentTransferEventRecord,
+  StudentTransferPageQuery,
+  StudentTransferRecord,
+  StudentTransferStatus,
+  StudentTransferType,
+  CreateStudentTransferInput,
+  TransitionStudentTransferInput,
   UpdateAdmissionApplicationInput,
   UpdateGuardianInput,
   UpdateStudentGuardianInput,
@@ -64,6 +74,7 @@ export type {
   AcademicClassRecord,
   AcademicRecordStatus,
   AcademicYearRecord,
+  BranchAccessRecord,
   ClassStreamRecord,
   ClassSubjectRecord,
   ConfigurationListQuery,
@@ -75,8 +86,10 @@ export type {
   DeactivationOutcome,
   IdentityStore,
   RateLimitResult,
+  SchoolAccessContextRecord,
   SchoolAccessRecord,
   SchoolConfigurationStore,
+  SchoolLeadershipRoleKey,
   SchoolProfileRecord,
   SchoolProfileUpdate,
   SessionRecord,
@@ -114,7 +127,8 @@ export {
   formatMinorUnits,
 } from "./finance-rules.js";
 export { FinanceStoreError, PrismaFinanceStore } from "./finance-store.js";
-export { PrismaIdentityStore } from "./identity-store.js";
+export { SCHOOL_LEADERSHIP_ROLE_KEYS } from "./contracts.js";
+export { mapSchoolAccessContext, PrismaIdentityStore } from "./identity-store.js";
 export {
   type LibraryBorrowerInput,
   type LibraryCategoryRecord,
@@ -176,6 +190,8 @@ export type {
   CreatePlatformSchoolInput,
   CreateSaasPlanInput,
   PlatformAdminStore,
+  PlatformAdminDirectoryQuery,
+  PlatformAdminDirectoryRecord,
   PlatformAuditQuery,
   PlatformAuditRecord,
   PlatformMfaRecord,
@@ -184,6 +200,7 @@ export type {
   PlatformSchoolRecord,
   PlatformSchoolStatus,
   PlatformSummary,
+  ReopenClosedPlatformSchoolInput,
   SaasPlanEntitlements,
   SaasPlanListQuery,
   SaasPlanRecord,
@@ -247,4 +264,3 @@ export * from "./backup/crypto.js";
 export * from "./backup/storage.js";
 export * from "./backup/dump-engine.js";
 export * from "./backup/backup-service.js";
-

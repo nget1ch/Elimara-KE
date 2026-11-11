@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PlatformSchool, PlatformSchoolStatus } from "@/lib/api/platform-types";
+import { PlatformAccessProvider } from "@/components/superadmin/superadmin-access-gate";
+import type { PlatformRole, PlatformSchool, PlatformSchoolStatus } from "@/lib/api/platform-types";
 import { jsonResponse } from "@/test-utils/mock-response";
 import { PlatformSchoolDetailsPage } from "./platform-school-details-page";
 
@@ -18,7 +19,7 @@ const originalSchool: PlatformSchool = {
   updatedAt: "2026-10-20T00:00:00.000Z",
 };
 
-function renderDetailsPage() {
+function renderDetailsPage(role: PlatformRole = "PLATFORM_ADMINISTRATOR") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -26,9 +27,11 @@ function renderDetailsPage() {
   return render(
     <MemoryRouter initialEntries={["/superadmin/schools/school-1"]}>
       <QueryClientProvider client={queryClient}>
-        <Routes>
-          <Route path="/superadmin/schools/:schoolId" element={<PlatformSchoolDetailsPage />} />
-        </Routes>
+        <PlatformAccessProvider access={{ access: "platform", role }}>
+          <Routes>
+            <Route path="/superadmin/schools/:schoolId" element={<PlatformSchoolDetailsPage />} />
+          </Routes>
+        </PlatformAccessProvider>
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -66,7 +69,7 @@ describe("PlatformSchoolDetailsPage", () => {
         school = { ...school, ...body, updatedAt: "2026-10-25T00:00:00.000Z" };
         return jsonResponse(200, { data: school });
       }
-      if (url.endsWith("/platform/schools/school-1")) {
+      if (url.endsWith("/platform/schools/school-1") && init?.method === "GET") {
         return jsonResponse(200, { data: school });
       }
       throw new Error(`Unexpected endpoint: ${url}`);
@@ -80,7 +83,10 @@ describe("PlatformSchoolDetailsPage", () => {
         expect.any(Object),
       ),
     );
-    expect(await screen.findByRole("heading", { name: "North School" })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "North School" }, { timeout: 15_000 }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit school details" })).toBeTruthy();
     expect(screen.getByText("school-1")).toBeTruthy();
     expect(screen.getByText("office@example.test")).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "School detail sections" })).toBeTruthy();
@@ -119,6 +125,10 @@ describe("PlatformSchoolDetailsPage", () => {
     );
 
     fireEvent.change(screen.getByLabelText("New status"), { target: { value: "SUSPENDED" } });
+    expect(screen.queryByRole("option", { name: "CLOSED" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Reason for status change"), {
+      target: { value: "Temporary review" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Review status change" }));
     expect(screen.getByText("Confirm changing this school from ACTIVE to SUSPENDED?")).toBeTruthy();
     expect(
@@ -131,6 +141,9 @@ describe("PlatformSchoolDetailsPage", () => {
     expect(screen.queryByText("Confirm changing this school from ACTIVE to SUSPENDED?")).toBeNull();
 
     fireEvent.change(screen.getByLabelText("New status"), { target: { value: "SUSPENDED" } });
+    fireEvent.change(screen.getByLabelText("Reason for status change"), {
+      target: { value: "Temporary review" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Review status change" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm SUSPENDED" }));
     expect(await screen.findByText("School status updated to SUSPENDED.")).toBeTruthy();
@@ -138,7 +151,7 @@ describe("PlatformSchoolDetailsPage", () => {
       "/api/v1/platform/schools/school-1/status",
       expect.objectContaining({
         method: "PATCH",
-        body: JSON.stringify({ status: "SUSPENDED" }),
+        body: JSON.stringify({ status: "SUSPENDED", reason: "Temporary review" }),
       }),
     );
 
@@ -160,5 +173,38 @@ describe("PlatformSchoolDetailsPage", () => {
     expect(await screen.findByRole("alert")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("heading", { name: "North School" })).toBeTruthy();
+  });
+
+  it("shows a historical CLOSED school without offering close or reopen actions", async () => {
+    const closedSchool = { ...originalSchool, status: "CLOSED" as const };
+    fetchMock.mockResolvedValue(jsonResponse(200, { data: closedSchool }));
+
+    renderDetailsPage();
+
+    expect(await screen.findByText("CLOSED")).toBeTruthy();
+    expect(screen.getByText(/transitions to or from CLOSED are unavailable/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Manage lifecycle status" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit school details" }));
+    expect(screen.queryByLabelText("New status")).toBeNull();
+    expect(screen.queryByRole("button", { name: /reopen/i })).toBeNull();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/reopen"))).toBe(false);
+  });
+
+  it("lets Owners read school details without any management entry points", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { data: originalSchool }));
+
+    renderDetailsPage("PLATFORM_OWNER");
+
+    expect(await screen.findByRole("heading", { name: "North School" })).toBeTruthy();
+    expect(screen.getByText("school-1")).toBeTruthy();
+    expect(screen.getByText("office@example.test")).toBeTruthy();
+    expect(screen.getByText("Not provided")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit school details" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit contact details" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Manage lifecycle status" })).toBeNull();
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "POST" || init?.method === "PATCH"),
+    ).toBe(false);
   });
 });

@@ -23,6 +23,10 @@ vi.mock("@/pages/students-page", () => ({
   StudentsPage: () => <p>School administration student records</p>,
 }));
 
+vi.mock("@/pages/registrar-dashboard", () => ({
+  RegistrarDashboardPage: () => <p>Student Records dashboard content</p>,
+}));
+
 const fetchMock = vi.fn<typeof fetch>();
 
 function CurrentPath() {
@@ -57,6 +61,11 @@ function mockIdentity(schools: unknown[]) {
     }
     if (url.endsWith("/auth/schools")) {
       return jsonResponse(200, { data: schools });
+    }
+    if (url.endsWith("/platform/access")) {
+      return jsonResponse(403, {
+        error: { code: "FORBIDDEN", message: "Forbidden" },
+      });
     }
     return jsonResponse(404, { error: { code: "NOT_FOUND", message: "Not found" } });
   });
@@ -179,6 +188,65 @@ describe("AppRouter dashboard entry", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/platform/access", expect.any(Object));
   });
 
+  it("routes a platform-authorized user without school membership to the platform dashboard", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return jsonResponse(200, {
+          data: { user: { id: "operator-1", email: "operator@example.test" } },
+        });
+      }
+      if (url.endsWith("/auth/schools")) return jsonResponse(200, { data: [] });
+      if (url.endsWith("/platform/access")) {
+        return jsonResponse(200, {
+          data: { access: "platform", role: "PLATFORM_ADMINISTRATOR" },
+        });
+      }
+      return jsonResponse(404, { error: { code: "NOT_FOUND", message: "Not found" } });
+    });
+
+    renderAppRouter("/dashboard", true);
+
+    expect(await screen.findByText("Current route: /superadmin")).toBeTruthy();
+    expect(await screen.findByRole("navigation", { name: "Platform navigation" })).toBeTruthy();
+    expect(screen.queryByText("No active school access")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/platform/access", expect.any(Object));
+  });
+
+  it("keeps platform MFA step-up required when routing a school-less platform administrator", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return jsonResponse(200, {
+          data: { user: { id: "operator-1", email: "operator@example.test" } },
+        });
+      }
+      if (url.endsWith("/auth/schools")) return jsonResponse(200, { data: [] });
+      if (url.endsWith("/platform/access")) {
+        return jsonResponse(403, {
+          error: {
+            code: "PLATFORM_MFA_REQUIRED",
+            message: "Verify platform MFA.",
+          },
+        });
+      }
+      if (url.endsWith("/platform/mfa/status")) {
+        return jsonResponse(200, {
+          data: { enrolled: true, sessionVerified: false },
+        });
+      }
+      return jsonResponse(404, { error: { code: "NOT_FOUND", message: "Not found" } });
+    });
+
+    renderAppRouter("/dashboard", true);
+
+    expect(await screen.findByText("Current route: /superadmin")).toBeTruthy();
+    expect(await screen.findByText("Verify your authenticator")).toBeTruthy();
+    expect(screen.queryByText("No active school access")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Platform navigation" })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/platform/mfa/status", expect.any(Object));
+  });
+
   it("opens a school detail route inside the existing platform access gate", async () => {
     fetchMock.mockImplementation(async (input) => {
       const url = String(input);
@@ -189,7 +257,9 @@ describe("AppRouter dashboard entry", () => {
       }
       if (url.endsWith("/auth/schools")) return jsonResponse(200, { data: [] });
       if (url.endsWith("/platform/access")) {
-        return jsonResponse(200, { data: { access: "platform" } });
+        return jsonResponse(200, {
+          data: { access: "platform", role: "PLATFORM_ADMINISTRATOR" },
+        });
       }
       if (url.endsWith("/platform/schools/school-1")) {
         return jsonResponse(200, {
@@ -215,6 +285,38 @@ describe("AppRouter dashboard entry", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/platform/schools/school-1", expect.any(Object));
   });
 
+  it("blocks direct Overview access for a platform role without Overview visibility", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/auth/me")) {
+        return jsonResponse(200, {
+          data: { user: { id: "user-1", email: "user@example.test" } },
+        });
+      }
+      if (url.endsWith("/auth/schools")) return jsonResponse(200, { data: [] });
+      if (url.endsWith("/platform/access")) {
+        return jsonResponse(200, {
+          data: { access: "platform", role: "PLATFORM_SUPPORT" },
+        });
+      }
+      throw new Error(`Unexpected endpoint: ${url}`);
+    });
+
+    renderAppRouter("/superadmin");
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "This platform area is not available for your assigned role.",
+    );
+    expect(screen.queryByRole("heading", { name: "Platform overview" })).toBeNull();
+    expect(
+      fetchMock.mock.calls.every(
+        ([input]) =>
+          !String(input).includes("/platform/summary") &&
+          !String(input).includes("/platform/audit-events"),
+      ),
+    ).toBe(true);
+  });
+
   it("keeps unknown platform paths inside the platform control plane", async () => {
     fetchMock.mockImplementation(async (input) => {
       const url = String(input);
@@ -225,7 +327,9 @@ describe("AppRouter dashboard entry", () => {
       }
       if (url.endsWith("/auth/schools")) return jsonResponse(200, { data: [] });
       if (url.endsWith("/platform/access")) {
-        return jsonResponse(200, { data: { access: "platform" } });
+        return jsonResponse(200, {
+          data: { access: "platform", role: "PLATFORM_ADMINISTRATOR" },
+        });
       }
       return jsonResponse(404, { error: { code: "NOT_FOUND", message: "Not found" } });
     });
@@ -237,7 +341,7 @@ describe("AppRouter dashboard entry", () => {
     expect(screen.queryByRole("navigation", { name: "Main navigation" })).toBeNull();
   });
 
-  it("opens the analytics preview inside the existing platform access gate without requesting analytics data", async () => {
+  it("blocks direct access to unavailable analytics pages", async () => {
     fetchMock.mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith("/auth/me")) {
@@ -247,21 +351,40 @@ describe("AppRouter dashboard entry", () => {
       }
       if (url.endsWith("/auth/schools")) return jsonResponse(200, { data: [] });
       if (url.endsWith("/platform/access")) {
-        return jsonResponse(200, { data: { access: "platform" } });
+        return jsonResponse(200, {
+          data: { access: "platform", role: "PLATFORM_ADMINISTRATOR" },
+        });
+      }
+      if (url.endsWith("/platform/summary")) {
+        return jsonResponse(200, {
+          data: {
+            schools: { ACTIVE: 1, SUSPENDED: 0, CLOSED: 0 },
+            activePlans: 0,
+            activeSubscriptions: 0,
+          },
+        });
+      }
+      if (url.endsWith("/platform/audit-events?limit=5&offset=0")) {
+        return jsonResponse(200, {
+          data: [],
+          meta: { limit: 5, offset: 0, total: 0 },
+        });
       }
       throw new Error(`Unexpected endpoint: ${url}`);
     });
 
     renderAppRouter("/superadmin/analytics");
 
-    expect(await screen.findByRole("heading", { name: "Platform analytics" })).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "This platform area is not available yet. No platform API supports it, so no role can open it.",
+    );
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/platform/access", expect.any(Object));
     expect(
       fetchMock.mock.calls.every(([input]) => !String(input).includes("/platform/analytics")),
     ).toBe(true);
   });
 
-  it("keeps platform settings behind the server-verified platform access gate", async () => {
+  it("does not allow direct access to unavailable platform settings", async () => {
     fetchMock.mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith("/auth/me")) {
@@ -269,7 +392,11 @@ describe("AppRouter dashboard entry", () => {
           data: { user: { id: "user-1", email: "user@example.test" } },
         });
       }
-      if (url.endsWith("/auth/schools")) return jsonResponse(200, { data: [] });
+      if (url.endsWith("/auth/schools")) {
+        return jsonResponse(200, {
+          data: [{ id: "school-1", name: "School One", permissions: [] }],
+        });
+      }
       if (url.endsWith("/platform/access")) {
         return jsonResponse(403, {
           error: { code: "FORBIDDEN", message: "Forbidden" },
@@ -297,27 +424,103 @@ describe("AppRouter dashboard entry", () => {
     },
   );
 
-  it("does not route to the internal Parent Dashboard from an unsupported parent path", async () => {
+  it("does not route to the internal Parent Dashboard from /parent", async () => {
     mockIdentity([{ id: "school-1", name: "Authorized School", permissions: [] }]);
 
     renderAppRouter("/parent");
 
-    expect(await screen.findByText("School dashboard content")).toBeTruthy();
+    expect(await screen.findByText("Parent portal unavailable")).toBeTruthy();
     expect(screen.queryByText("Parent / Guardian")).toBeNull();
     expect(screen.queryByText("Child profiles and academic overview")).toBeNull();
   });
 
-  it.each(["/student", "/students/dashboard"])(
-    "does not route to the internal Student Dashboard from %s",
-    async (path) => {
-      mockIdentity([{ id: "school-1", name: "Authorized School", permissions: [] }]);
+  it("does not route to the internal Student Dashboard from /students/dashboard", async () => {
+    mockIdentity([{ id: "school-1", name: "Authorized School", permissions: [] }]);
 
-      renderAppRouter(path);
+    renderAppRouter("/students/dashboard");
 
-      expect(await screen.findByText("School dashboard content")).toBeTruthy();
-      expect(screen.queryByText("Student dashboard")).toBeNull();
-    },
-  );
+    expect(await screen.findByText("School dashboard content")).toBeTruthy();
+    expect(screen.queryByText("Student dashboard")).toBeNull();
+  });
+
+  it("keeps the student portal closed without portal.self.read", async () => {
+    mockIdentity([{ id: "school-1", name: "Authorized School", permissions: [] }]);
+
+    renderAppRouter("/student");
+
+    expect(await screen.findByText("Student portal unavailable")).toBeTruthy();
+    expect(screen.queryByText("Student dashboard")).toBeNull();
+    const portalRequests = fetchMock.mock.calls.filter(([input]) =>
+      String(input).includes("/me/student"),
+    );
+    expect(portalRequests).toHaveLength(0);
+  });
+
+  it("sends a student-only account from the school dashboard to its own portal", async () => {
+    mockIdentity([
+      { id: "school-1", name: "Authorized School", permissions: ["portal.self.read"] },
+    ]);
+
+    renderAppRouter("/dashboard");
+
+    expect(await screen.findByText("Loading your student record...")).toBeTruthy();
+    expect(screen.queryByText("School dashboard content")).toBeNull();
+  });
+
+  it("keeps the parent portal closed without portal.children.read", async () => {
+    mockIdentity([
+      { id: "school-1", name: "Authorized School", permissions: ["portal.self.read"] },
+    ]);
+
+    renderAppRouter("/parent");
+
+    expect(await screen.findByText("Parent portal unavailable")).toBeTruthy();
+    const portalRequests = fetchMock.mock.calls.filter(([input]) =>
+      String(input).includes("/me/children"),
+    );
+    expect(portalRequests).toHaveLength(0);
+  });
+
+  it("sends a Library-only account from the school dashboard to the Library", async () => {
+    mockIdentity([
+      {
+        id: "school-1",
+        name: "Authorized School",
+        permissions: ["library.catalog.read", "library.loans.read"],
+      },
+    ]);
+
+    renderAppRouter("/dashboard");
+
+    expect(await screen.findByText("Library overview")).toBeTruthy();
+    expect(screen.queryByText("School dashboard content")).toBeNull();
+  });
+
+  it("sends a Finance-only account from the school dashboard to Finance", async () => {
+    mockIdentity([
+      {
+        id: "school-1",
+        name: "Authorized School",
+        permissions: ["finance.fees.read", "finance.reports.read", "reports.finance.read"],
+      },
+    ]);
+
+    renderAppRouter("/dashboard");
+
+    expect(await screen.findByText("Finance route content")).toBeTruthy();
+    expect(screen.queryByText("School dashboard content")).toBeNull();
+  });
+
+  it("sends a parent-only account from the school dashboard to the parent portal", async () => {
+    mockIdentity([
+      { id: "school-1", name: "Authorized School", permissions: ["portal.children.read"] },
+    ]);
+
+    renderAppRouter("/dashboard");
+
+    expect(await screen.findByText("Loading your linked children...")).toBeTruthy();
+    expect(screen.queryByText("School dashboard content")).toBeNull();
+  });
 
   it("opens the Library workspace within the selected authorized school context", async () => {
     mockIdentity([
@@ -379,7 +582,7 @@ describe("AppRouter dashboard entry", () => {
     expect(screen.getAllByRole("link", { name: "Finance" }).length).toBeGreaterThan(0);
   });
 
-  it("routes the Students navigation link to school records, not the internal Student Dashboard", async () => {
+  it("routes the Registrar / Student Records navigation link to school records", async () => {
     mockIdentity([
       {
         id: "school-1",
@@ -390,13 +593,34 @@ describe("AppRouter dashboard entry", () => {
 
     renderAppRouter("/dashboard", true);
 
-    const studentsLink = await screen.findByRole("link", { name: "Students" });
-    expect(studentsLink.getAttribute("href")).toBe("/students");
-    fireEvent.click(studentsLink);
+    const recordsLink = await screen.findByRole("link", { name: "Registrar / Student Records" });
+    expect(recordsLink.getAttribute("href")).toBe("/students");
+    fireEvent.click(recordsLink);
 
     expect(await screen.findByText("School administration student records")).toBeTruthy();
     expect(await screen.findByText("Current route: /students")).toBeTruthy();
     expect(screen.queryByText("Student dashboard")).toBeNull();
+  });
+
+  it("opens the permission-scoped Student Records dashboard from its navigation link", async () => {
+    mockIdentity([
+      {
+        id: "school-1",
+        name: "Authorized School",
+        permissions: ["students.profile.read"],
+      },
+    ]);
+
+    renderAppRouter("/dashboard", true);
+
+    const dashboardLink = await screen.findByRole("link", {
+      name: "Student Records Dashboard",
+    });
+    expect(dashboardLink.getAttribute("href")).toBe("/registrar");
+    fireEvent.click(dashboardLink);
+
+    expect(await screen.findByText("Student Records dashboard content")).toBeTruthy();
+    expect(await screen.findByText("Current route: /registrar")).toBeTruthy();
   });
 
   it("redirects unauthenticated visitors to the login route", async () => {
@@ -419,6 +643,7 @@ describe("AppRouter dashboard entry", () => {
 
     expect(await screen.findByText("No active school access")).toBeTruthy();
     expect(await screen.findByText(/Ask your school administrator to grant access\./)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/platform/access", expect.any(Object));
   });
 
   it.each([
@@ -426,7 +651,6 @@ describe("AppRouter dashboard entry", () => {
     "/principal",
     "/headteacher",
     "/bursar",
-    "/registrar",
     "/librarian",
     "/hr",
     "/staff-manager",
@@ -447,14 +671,20 @@ describe("AppRouter dashboard entry", () => {
       {
         id: "school-1",
         name: "Authorized School",
-        permissions: ["admissions.application.read", "academics.configuration.read"],
+        permissions: [
+          "admissions.application.read",
+          "students.profile.read",
+          "academics.configuration.read",
+        ],
       },
     ]);
 
     renderAppRouter("/dashboard");
 
     expect(await screen.findByRole("link", { name: "Dashboard" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Admissions" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Registrar / Student Records" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Admissions" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Students" })).toBeNull();
     expect(screen.getByRole("link", { name: "Academics" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Finance" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Staff" })).toBeNull();

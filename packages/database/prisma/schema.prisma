@@ -43,6 +43,24 @@ enum StudentStatus {
   WITHDRAWN
 }
 
+enum StudentTransferType {
+  INTERNAL
+  INTER_SCHOOL
+}
+
+enum StudentTransferStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  COMPLETED
+  CANCELLED
+}
+
+enum StudentTransferEventSide {
+  SOURCE
+  DESTINATION
+}
+
 enum StaffStatus {
   ACTIVE
   INACTIVE
@@ -152,6 +170,11 @@ model User {
   assignedStudentPlacements     StudentPlacement[]                @relation("StudentPlacementAssigner")
   admissionApplicationEvents    AdmissionApplicationStatusEvent[]
   studentStatusEvents           StudentStatusEvent[]
+  createdStudentTransfers       StudentTransfer[]                  @relation("StudentTransferCreator")
+  approvedStudentTransfers      StudentTransfer[]                  @relation("StudentTransferApprover")
+  acceptedStudentTransfers      StudentTransfer[]                  @relation("StudentTransferDestinationAcceptor")
+  completedStudentTransfers     StudentTransfer[]                  @relation("StudentTransferCompleter")
+  studentTransferEvents         StudentTransferEvent[]              @relation("StudentTransferEventActor")
   studentProfileRevisions       StudentProfileRevision[]
   guardianProfileRevisions      GuardianProfileRevision[]
   staffStatusEvents             StaffStatusEvent[]
@@ -205,6 +228,8 @@ model School {
   admissionNumberCounters    AdmissionNumberCounter[]
   studentGuardians           StudentGuardian[]
   studentPlacements          StudentPlacement[]
+  initiatedStudentTransfers  StudentTransfer[]            @relation("StudentTransferSourceSchool")
+  receivedStudentTransfers   StudentTransfer[]            @relation("StudentTransferDestinationSchool")
   staffDepartments           StaffDepartment[]
   staff                      Staff[]
   staffEmployments           StaffEmployment[]
@@ -261,6 +286,7 @@ model AcademicYear {
   admittedStudents       Student[]
   admissionNumberCounter AdmissionNumberCounter?
   studentPlacements      StudentPlacement[]
+  destinationTransfers   StudentTransfer[] @relation("TransferDestinationAcademicYear")
   timetables             Timetable[]
   attendanceRegisters    AttendanceRegister[]
   assessments            Assessment[]
@@ -307,6 +333,7 @@ model AcademicClass {
   streams             ClassStream[]
   subjects            ClassSubjectAssignment[]
   studentPlacements   StudentPlacement[]
+  destinationTransfers StudentTransfer[] @relation("TransferDestinationClass")
   staffAssignments    StaffClassAssignment[]
   attendanceRegisters AttendanceRegister[]
   timetableLessons    TimetableLesson[]
@@ -333,6 +360,7 @@ model ClassStream {
   updatedAt           DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
   class               AcademicClass          @relation(fields: [schoolId, classId], references: [schoolId, id], onDelete: Restrict)
   studentPlacements   StudentPlacement[]
+  destinationTransfers StudentTransfer[] @relation("TransferDestinationStream")
   staffAssignments    StaffClassAssignment[]
   attendanceRegisters AttendanceRegister[]
   timetableLessons    TimetableLesson[]
@@ -948,7 +976,8 @@ model Guardian {
 model Student {
   id                     String                   @id @default(uuid()) @db.Uuid
   schoolId               String                   @map("school_id") @db.Uuid
-  admissionApplicationId String                   @unique @map("admission_application_id") @db.Uuid
+  admissionApplicationId String?                  @unique @map("admission_application_id") @db.Uuid
+  receivedFromTransferId String?                  @map("received_from_transfer_id") @db.Uuid
   admissionYearId        String                   @map("admission_year_id") @db.Uuid
   admissionNumber        String                   @map("admission_number") @db.VarChar(32)
   givenName              String                   @map("given_name") @db.VarChar(100)
@@ -959,7 +988,8 @@ model Student {
   createdAt              DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
   school                 School                   @relation(fields: [schoolId], references: [id], onDelete: Restrict)
-  application            AdmissionApplication     @relation(fields: [schoolId, admissionApplicationId], references: [schoolId, id], onDelete: Restrict)
+  application            AdmissionApplication?    @relation(fields: [schoolId, admissionApplicationId], references: [schoolId, id], onDelete: Restrict)
+  receivedFromTransfer   StudentTransfer?         @relation("StudentReceivingTransfer", fields: [schoolId, receivedFromTransferId], references: [destinationSchoolId, id], onDelete: Restrict)
   admissionYear          AcademicYear             @relation(fields: [schoolId, admissionYearId], references: [schoolId, id], onDelete: Restrict)
   guardians              StudentGuardian[]
   placements             StudentPlacement[]
@@ -970,9 +1000,11 @@ model Student {
   financialAccount       StudentFinancialAccount?
   libraryLoans           LibraryLoan[]
   libraryReservations    LibraryReservation[]
+  outgoingTransfers      StudentTransfer[]         @relation("StudentSourceTransfers")
 
   @@unique([schoolId, id])
   @@unique([schoolId, admissionApplicationId])
+  @@unique([schoolId, receivedFromTransferId])
   @@unique([schoolId, admissionYearId, admissionNumber], map: "students_school_year_admission_number_key")
   @@index([schoolId, status, familyName, givenName])
   @@map("students")
@@ -1003,6 +1035,8 @@ model StudentPlacement {
   academicYearId   String        @map("academic_year_id") @db.Uuid
   classId          String        @map("class_id") @db.Uuid
   streamId         String?       @map("stream_id") @db.Uuid
+  branchId         String?       @map("branch_id") @db.Uuid
+  transferId       String?       @map("transfer_id") @db.Uuid
   assignedByUserId String        @map("assigned_by_user_id") @db.Uuid
   startedAt        DateTime      @default(now()) @map("started_at") @db.Timestamptz(6)
   endedAt          DateTime?     @map("ended_at") @db.Timestamptz(6)
@@ -1011,9 +1045,14 @@ model StudentPlacement {
   academicYear     AcademicYear  @relation(fields: [schoolId, academicYearId], references: [schoolId, id], onDelete: Restrict)
   academicClass    AcademicClass @relation(fields: [schoolId, academicYearId, classId], references: [schoolId, academicYearId, id], onDelete: Restrict)
   stream           ClassStream?  @relation(fields: [schoolId, classId, streamId], references: [schoolId, classId, id], onDelete: Restrict)
+  branch           Branch?       @relation(fields: [schoolId, branchId], references: [schoolId, id], onDelete: Restrict)
+  transfer         StudentTransfer? @relation("TransferDestinationPlacement", fields: [schoolId, transferId], references: [destinationSchoolId, id], onDelete: Restrict)
+  sourceOfTransfers StudentTransfer[] @relation("TransferSourcePlacement")
   assignedBy       User          @relation("StudentPlacementAssigner", fields: [assignedByUserId], references: [id], onDelete: Restrict)
 
-  @@unique([schoolId, studentId, academicYearId], map: "student_placements_school_student_year_key")
+  @@unique([schoolId, id])
+  @@unique([schoolId, transferId])
+  @@index([schoolId, studentId, academicYearId, endedAt], map: "student_placements_school_student_year_current_idx")
   @@index([schoolId, classId, startedAt])
   @@map("student_placements")
 }
@@ -1106,11 +1145,84 @@ model Branch {
   createdAt  DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   school     School                @relation(fields: [schoolId], references: [id], onDelete: Restrict)
   roleGrants MembershipRoleGrant[]
+  studentPlacements StudentPlacement[]
+  destinationTransfers StudentTransfer[] @relation("StudentTransferDestinationBranch")
 
   @@unique([schoolId, id])
   @@unique([schoolId, name])
   @@index([schoolId, active])
   @@map("branches")
+}
+
+model StudentTransfer {
+  id                        String                @id @default(uuid()) @db.Uuid
+  sourceSchoolId            String                @map("source_school_id") @db.Uuid
+  destinationSchoolId       String                @map("destination_school_id") @db.Uuid
+  sourceStudentId           String                @map("source_student_id") @db.Uuid
+  sourcePlacementId         String                @map("source_placement_id") @db.Uuid
+  destinationBranchId       String?               @map("destination_branch_id") @db.Uuid
+  destinationAcademicYearId String?               @map("destination_academic_year_id") @db.Uuid
+  destinationClassId        String?               @map("destination_class_id") @db.Uuid
+  destinationStreamId       String?               @map("destination_stream_id") @db.Uuid
+  type                      StudentTransferType
+  status                    StudentTransferStatus @default(PENDING)
+  reason                    String                @db.VarChar(2000)
+  effectiveDate             DateTime              @map("effective_date") @db.Date
+  sourceSchoolName          String                @map("source_school_name") @db.VarChar(200)
+  givenName                 String                @map("given_name") @db.VarChar(100)
+  middleName                String?               @map("middle_name") @db.VarChar(100)
+  familyName                String                @map("family_name") @db.VarChar(100)
+  dateOfBirth               DateTime?             @map("date_of_birth") @db.Date
+  createdByUserId           String                @map("created_by_user_id") @db.Uuid
+  approvedByUserId          String?               @map("approved_by_user_id") @db.Uuid
+  approvedAt                DateTime?             @map("approved_at") @db.Timestamptz(6)
+  destinationAcceptedById   String?               @map("destination_accepted_by_id") @db.Uuid
+  destinationAcceptedAt     DateTime?             @map("destination_accepted_at") @db.Timestamptz(6)
+  completedByUserId         String?               @map("completed_by_user_id") @db.Uuid
+  completedAt               DateTime?             @map("completed_at") @db.Timestamptz(6)
+  createdAt                 DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  sourceSchool              School                @relation("StudentTransferSourceSchool", fields: [sourceSchoolId], references: [id], onDelete: Restrict)
+  destinationSchool         School                @relation("StudentTransferDestinationSchool", fields: [destinationSchoolId], references: [id], onDelete: Restrict)
+  sourceStudent             Student               @relation("StudentSourceTransfers", fields: [sourceSchoolId, sourceStudentId], references: [schoolId, id], onDelete: Restrict)
+  sourcePlacement           StudentPlacement      @relation("TransferSourcePlacement", fields: [sourceSchoolId, sourcePlacementId], references: [schoolId, id], onDelete: Restrict)
+  destinationBranch         Branch?               @relation("StudentTransferDestinationBranch", fields: [destinationSchoolId, destinationBranchId], references: [schoolId, id], onDelete: Restrict)
+  destinationAcademicYear   AcademicYear?         @relation("TransferDestinationAcademicYear", fields: [destinationSchoolId, destinationAcademicYearId], references: [schoolId, id], onDelete: Restrict, map: "student_transfers_destination_year_fkey")
+  destinationClass          AcademicClass?        @relation("TransferDestinationClass", fields: [destinationSchoolId, destinationAcademicYearId, destinationClassId], references: [schoolId, academicYearId, id], onDelete: Restrict, map: "student_transfers_destination_class_fkey")
+  destinationStream         ClassStream?          @relation("TransferDestinationStream", fields: [destinationSchoolId, destinationClassId, destinationStreamId], references: [schoolId, classId, id], onDelete: Restrict)
+  createdBy                 User                  @relation("StudentTransferCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  approvedBy                User?                 @relation("StudentTransferApprover", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  destinationAcceptedBy     User?                 @relation("StudentTransferDestinationAcceptor", fields: [destinationAcceptedById], references: [id], onDelete: Restrict)
+  completedBy               User?                 @relation("StudentTransferCompleter", fields: [completedByUserId], references: [id], onDelete: Restrict)
+  receivingStudent          Student?              @relation("StudentReceivingTransfer")
+  destinationPlacement      StudentPlacement?     @relation("TransferDestinationPlacement")
+  events                    StudentTransferEvent[]
+
+  @@unique([sourceSchoolId, id])
+  @@unique([destinationSchoolId, id])
+  @@index([sourceSchoolId, status, createdAt])
+  @@index([destinationSchoolId, status, createdAt])
+  @@index([sourceSchoolId, sourceStudentId, createdAt])
+  @@map("student_transfers")
+}
+
+// Transfer-side attribution; event visibility follows the source/destination-scoped transfer.
+model StudentTransferEvent {
+  id          String                  @id @default(uuid()) @db.Uuid
+  transferId  String                  @map("transfer_id") @db.Uuid
+  actorUserId String                  @map("actor_user_id") @db.Uuid
+  side        StudentTransferEventSide
+  fromStatus  StudentTransferStatus?  @map("from_status")
+  toStatus    StudentTransferStatus  @map("to_status")
+  action      String                  @db.VarChar(30)
+  reason      String?                 @db.VarChar(2000)
+  requestId   String?                 @map("request_id") @db.VarChar(80)
+  occurredAt  DateTime                @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  transfer    StudentTransfer        @relation(fields: [transferId], references: [id], onDelete: Restrict)
+  actor       User                   @relation("StudentTransferEventActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([transferId, occurredAt])
+  @@map("student_transfer_events")
 }
 
 model SchoolMembership {
@@ -1186,6 +1298,7 @@ model MembershipRoleGrant {
 
 model PlatformAdminAssignment {
   userId                    String    @id @map("user_id") @db.Uuid
+  platformRole              String?   @map("platform_role") @db.VarChar(50)
   active                    Boolean   @default(true)
   grantedByUserId           String?   @map("granted_by_user_id") @db.Uuid
   grantedAt                 DateTime  @default(now()) @map("granted_at") @db.Timestamptz(6)

@@ -53,6 +53,10 @@ them.
 
 ## Approved decisions
 
+- [`2026-11-06-registrar-student-transfers.md`](2026-11-06-registrar-student-transfers.md):
+  Approved internal and inter-school Registrar transfer lifecycle, branch
+  isolation, placement history, transfer-origin student records, and
+  ungranted least-privilege permission keys.
 - [`2026-10-23-database-recovery-and-pitr.md`](2026-10-23-database-recovery-and-pitr.md):
   Continuous Neon point-in-time recovery (PITR) strategy, non-destructive restore
   drills on isolated branches, automated verification via `db:verify:restore`,

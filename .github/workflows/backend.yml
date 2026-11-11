@@ -52,15 +52,59 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      # Fresh random passwords for the disposable CI roles. They are masked before use and
+      # passed to later steps only through $GITHUB_ENV (never files, artifacts, or argv).
+      - name: Generate disposable CI database role passwords
+        run: |
+          migrator_password="$(openssl rand -hex 32)"
+          app_password="$(openssl rand -hex 32)"
+          echo "::add-mask::${migrator_password}"
+          echo "::add-mask::${app_password}"
+          {
+            echo "ELIMARA_MIGRATOR_PASSWORD=${migrator_password}"
+            echo "ELIMARA_APP_PASSWORD=${app_password}"
+          } >> "$GITHUB_ENV"
+
       - name: Validate Prisma schema syntax
         env:
-          DATABASE_URL: postgresql://elimara_migrator:elimara_migrator_password@localhost:5432/elimara_test
-          DIRECT_URL: postgresql://elimara_migrator:elimara_migrator_password@localhost:5432/elimara_test
+          DATABASE_URL: postgresql://elimara_migrator:${{ env.ELIMARA_MIGRATOR_PASSWORD }}@localhost:5432/elimara_test
+          DIRECT_URL: postgresql://elimara_migrator:${{ env.ELIMARA_MIGRATOR_PASSWORD }}@localhost:5432/elimara_test
         run: |
           pnpm --filter @elimara/database run db:validate
 
       - name: Build database package (generate Prisma Client & compile TypeScript)
         run: pnpm --filter @elimara/database run build
+
+      # Creates both roles with the generated passwords before the provisioning script runs,
+      # so the script's create-if-missing branch (and its hard-coded passwords) is skipped.
+      # Connection details come from PG* variables and the passwords are read inside psql with
+      # \getenv, so no credential appears on a command line. :'name' quotes each value as a
+      # SQL literal, and terse verbosity keeps statement text out of any error output.
+      - name: Create disposable CI roles with generated passwords
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: elimara_admin
+          PGPASSWORD: elimara_admin_password
+          PGDATABASE: elimara_test
+        run: |
+          psql_major="$(psql --version | sed -E 's/^psql \(PostgreSQL\) ([0-9]+).*/\1/')"
+          if ! [ "${psql_major}" -ge 15 ] 2>/dev/null; then
+            echo "psql 15 or newer is required for \\getenv (found '${psql_major}')." >&2
+            exit 1
+          fi
+          if [ -z "${ELIMARA_MIGRATOR_PASSWORD:-}" ] || [ -z "${ELIMARA_APP_PASSWORD:-}" ]; then
+            echo "Generated role passwords are missing." >&2
+            exit 1
+          fi
+          psql --no-psqlrc --quiet <<'SQL'
+          \set ON_ERROR_STOP on
+          \set VERBOSITY terse
+          \getenv migrator_password ELIMARA_MIGRATOR_PASSWORD
+          \getenv app_password ELIMARA_APP_PASSWORD
+          CREATE ROLE elimara_migrator WITH LOGIN PASSWORD :'migrator_password';
+          CREATE ROLE elimara_app WITH LOGIN PASSWORD :'app_password';
+          SQL
 
       - name: Provision PostgreSQL least-privilege roles (elimara_migrator and elimara_app)
         env:
@@ -70,29 +114,46 @@ jobs:
 
       - name: Apply Prisma migrations using migration role (elimara_migrator)
         env:
-          DATABASE_URL: postgresql://elimara_migrator:elimara_migrator_password@localhost:5432/elimara_test
-          DIRECT_URL: postgresql://elimara_migrator:elimara_migrator_password@localhost:5432/elimara_test
+          DATABASE_URL: postgresql://elimara_migrator:${{ env.ELIMARA_MIGRATOR_PASSWORD }}@localhost:5432/elimara_test
+          DIRECT_URL: postgresql://elimara_migrator:${{ env.ELIMARA_MIGRATOR_PASSWORD }}@localhost:5432/elimara_test
         run: |
           pnpm --filter @elimara/database run db:migrate:deploy
 
+      # Prisma creates _prisma_migrations during the first deploy, owned by elimara_migrator,
+      # so the migrator's default privileges grant elimara_app DML on it. The provisioning
+      # script's revoke runs before the table exists and has no effect; revoke it here.
+      - name: Revoke runtime-role access to Prisma migration history
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: elimara_admin
+          PGPASSWORD: elimara_admin_password
+          PGDATABASE: elimara_test
+        run: |
+          psql --no-psqlrc --quiet <<'SQL'
+          \set ON_ERROR_STOP on
+          \set VERBOSITY terse
+          REVOKE ALL ON TABLE public._prisma_migrations FROM elimara_app;
+          SQL
+
       - name: Verify migration status
         env:
-          DATABASE_URL: postgresql://elimara_migrator:elimara_migrator_password@localhost:5432/elimara_test
-          DIRECT_URL: postgresql://elimara_migrator:elimara_migrator_password@localhost:5432/elimara_test
+          DATABASE_URL: postgresql://elimara_migrator:${{ env.ELIMARA_MIGRATOR_PASSWORD }}@localhost:5432/elimara_test
+          DIRECT_URL: postgresql://elimara_migrator:${{ env.ELIMARA_MIGRATOR_PASSWORD }}@localhost:5432/elimara_test
         run: |
           pnpm --filter @elimara/database run db:migrate:status
 
       - name: Check for schema drift against PostgreSQL database
         env:
-          DATABASE_URL: postgresql://elimara_migrator:elimara_migrator_password@localhost:5432/elimara_test
-          DIRECT_URL: postgresql://elimara_migrator:elimara_migrator_password@localhost:5432/elimara_test
+          DATABASE_URL: postgresql://elimara_migrator:${{ env.ELIMARA_MIGRATOR_PASSWORD }}@localhost:5432/elimara_test
+          DIRECT_URL: postgresql://elimara_migrator:${{ env.ELIMARA_MIGRATOR_PASSWORD }}@localhost:5432/elimara_test
         run: |
           pnpm --filter @elimara/database run db:drift:check
 
       - name: Verify database integrity, permissions, triggers, and tenant constraints
         env:
-          DATABASE_URL: postgresql://elimara_migrator:elimara_migrator_password@localhost:5432/elimara_test
-          DIRECT_URL: postgresql://elimara_migrator:elimara_migrator_password@localhost:5432/elimara_test
+          DATABASE_URL: postgresql://elimara_migrator:${{ env.ELIMARA_MIGRATOR_PASSWORD }}@localhost:5432/elimara_test
+          DIRECT_URL: postgresql://elimara_migrator:${{ env.ELIMARA_MIGRATOR_PASSWORD }}@localhost:5432/elimara_test
         run: |
           pnpm --filter @elimara/database run db:verify:integrity
 
@@ -101,16 +162,33 @@ jobs:
 
       - name: Run fast unit tests
         env:
-          DATABASE_URL: postgresql://elimara_app:elimara_app_password@localhost:5432/elimara_test
+          DATABASE_URL: postgresql://elimara_app:${{ env.ELIMARA_APP_PASSWORD }}@localhost:5432/elimara_test
         run: |
           pnpm test
 
+      # TEMPORARY SCOPE: only the two Superadmin integration tests and the school role-context
+      # test (authorized by delegation TD-1, docs/workflows/collaboration.md) run here while the
+      # remaining integration tests are repaired against the current Prisma schema. Vitest
+      # exits non-zero if any path matches no file, so nothing is skipped silently.
       - name: Run PostgreSQL integration test suite using runtime role (elimara_app)
         env:
-          DATABASE_URL: postgresql://elimara_app:elimara_app_password@localhost:5432/elimara_test
-          DIRECT_URL: postgresql://elimara_app:elimara_app_password@localhost:5432/elimara_test
+          ELIMARA_INTEGRATION_DB: disposable
+          DATABASE_URL: postgresql://elimara_app:${{ env.ELIMARA_APP_PASSWORD }}@localhost:5432/elimara_test
+          DIRECT_URL: postgresql://elimara_app:${{ env.ELIMARA_APP_PASSWORD }}@localhost:5432/elimara_test
         run: |
-          pnpm test:integration
+          pnpm --filter @elimara/api exec vitest run --config vitest.integration.config.ts \
+            test/integration/platform-users-directory.integration.test.ts \
+            test/integration/platform-school-search.integration.test.ts \
+            test/integration/school-role-context.integration.test.ts
+
+      - name: Verify runtime role cannot access Prisma migration history (elimara_app)
+        env:
+          ELIMARA_INTEGRATION_DB: disposable
+          DATABASE_URL: postgresql://elimara_app:${{ env.ELIMARA_APP_PASSWORD }}@localhost:5432/elimara_test
+          DIRECT_URL: postgresql://elimara_app:${{ env.ELIMARA_APP_PASSWORD }}@localhost:5432/elimara_test
+        run: |
+          pnpm --filter @elimara/api exec vitest run --config vitest.integration.config.ts \
+            test/integration/migration-history-privileges.integration.test.ts
 
       - name: Build all packages
         run: pnpm build

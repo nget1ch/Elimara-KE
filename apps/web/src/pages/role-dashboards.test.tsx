@@ -43,6 +43,9 @@ vi.mock("@/pages/dashboard-page", () => ({
     </>
   ),
 }));
+vi.mock("@/pages/registrar-dashboard", () => ({
+  RegistrarDashboardPage: () => <p>Registrar student records dashboard</p>,
+}));
 vi.mock("@/pages/finance-page", () => ({
   FinancePage: () => <p>Live finance capability</p>,
 }));
@@ -110,9 +113,9 @@ const dashboards = [
     child: "Live admissions pipeline",
   },
   {
-    title: "Registrar / Administrator",
+    title: "Registrar / Student Records",
     render: () => <RegistrarAdministratorDashboardPage />,
-    child: "Shared live school overview",
+    child: "Registrar student records dashboard",
   },
   {
     title: "Librarian",
@@ -328,27 +331,68 @@ describe("school role dashboard integration points", () => {
     expect(screen.getByText("Shared live school overview")).toBeTruthy();
   });
 
-  it("puts the director's school operations after the overview and uses permission-filtered links", () => {
+  it("puts the director's school oversight after the overview and uses permission-filtered links", () => {
     useAuthMock.mockReturnValue({
       school: {
         id: "school-1",
         name: "Authorized School",
-        permissions: ["staff.profile.read", "admissions.application.read"],
+        permissions: ["staff.profile.read"],
       },
     });
     renderDashboard(<SchoolOwnerDirectorDashboardPage />);
 
     const overview = screen.getByText("Shared live school overview");
-    const operationsHeading = screen.getByRole("heading", { name: "School operations" });
+    const oversightHeading = screen.getByRole("heading", { name: "School oversight" });
     expect(
-      overview.compareDocumentPosition(operationsHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
+      overview.compareDocumentPosition(oversightHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open staff" }).getAttribute("href")).toBe("/staff");
-    expect(screen.getByRole("link", { name: "Open admissions" }).getAttribute("href")).toBe(
-      "/admissions",
-    );
     expect(screen.queryByRole("link", { name: "Open school overview" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Open finance" })).toBeNull();
+  });
+
+  it("shows Headteacher oversight modules only when the server grants their permissions", () => {
+    useAuthMock.mockReturnValue({
+      school: {
+        id: "school-1",
+        name: "Authorized School",
+        permissions: [
+          "academics.configuration.read",
+          "attendance.register.read",
+          "assessments.read",
+          "staff.profile.read",
+          "timetable.read",
+        ],
+      },
+    });
+    renderDashboard(<PrincipalHeadteacherDashboardPage />);
+
+    expect(screen.getByRole("heading", { name: "Principal / Headteacher" })).toBeTruthy();
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+      "/dashboard",
+      "/academics",
+      "/attendance",
+      "/examinations",
+      "/staff",
+      "/timetable",
+    ]);
+    expect(screen.queryByRole("link", { name: "Open finance" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open settings" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open reports" })).toBeNull();
+  });
+
+  it("does not expose timetable oversight without the server-granted timetable permission", () => {
+    useAuthMock.mockReturnValue({
+      school: {
+        id: "school-1",
+        name: "Authorized School",
+        permissions: ["academics.configuration.read"],
+      },
+    });
+    renderDashboard(<PrincipalHeadteacherDashboardPage />);
+
+    expect(screen.getByRole("link", { name: "Open academic configuration" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Open school timetable" })).toBeNull();
   });
 
   it("does not expose school-wide records as a substitute for personal portal data", () => {

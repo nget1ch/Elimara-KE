@@ -1,8 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Boxes, Eye, Pencil, Plus, Search } from "lucide-react";
+import { Archive, Boxes, Eye, Pencil, Plus, Search, Tags } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import { useAuth } from "@/app/auth-provider";
 import { DashboardDataTable } from "@/components/dashboard/dashboard-primitives";
+import { LibraryCategoryManagerDialog } from "@/components/library/library-category-manager";
+import { LibraryConfirmDialog } from "@/components/library/library-confirm-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -40,6 +42,32 @@ type LibraryCategory = {
 
 const pageSize = 25;
 
+function archiveError(error: unknown, kind: "book" | "copy") {
+  if (!(error instanceof ApiClientError)) {
+    return error instanceof Error ? error.message : `The ${kind} could not be archived.`;
+  }
+  if (error.status === 403) return `The server denied archiving this ${kind}.`;
+  switch (error.code) {
+    case "ITEM_HAS_ACTIVE_CIRCULATION":
+      return "This book has an active loan or reservation. Return the loan or cancel the reservation before archiving.";
+    case "RECORD_NOT_FOUND":
+      return `This ${kind} is no longer active. Refresh the list to see its current state.`;
+    default:
+      return error.message || `The ${kind} could not be archived.`;
+  }
+}
+
+/** Invalidates every cached query whose path is a catalog item, its copies, or the item list. */
+function invalidateCatalog(queryClient: ReturnType<typeof useQueryClient>, schoolId: string) {
+  return queryClient.invalidateQueries({
+    predicate: (query) =>
+      query.queryKey[0] === "school-data" &&
+      query.queryKey[1] === schoolId &&
+      typeof query.queryKey[2] === "string" &&
+      query.queryKey[2].startsWith("/library/catalog/items"),
+  });
+}
+
 export function LibraryCatalogWorkspace({
   canReadCatalog,
   canManageCatalog,
@@ -55,6 +83,29 @@ export function LibraryCatalogWorkspace({
   const [formItem, setFormItem] = useState<LibraryItem | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [notice, setNotice] = useState("");
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const [archiveItem, setArchiveItem] = useState<LibraryItem | null>(null);
+  const [archiveItemError, setArchiveItemError] = useState("");
+  const { school } = useAuth();
+  const queryClient = useQueryClient();
+
+  const archiveItemMutation = useMutation({
+    mutationFn: async (item: LibraryItem) => {
+      if (!school?.id) throw new Error("Select a school before archiving a book.");
+      await apiRequest<void>(
+        `/schools/${encodeURIComponent(school.id)}/library/catalog/items/${encodeURIComponent(item.id)}/archive`,
+        { method: "POST" },
+      );
+      return item;
+    },
+    onSuccess: async (item) => {
+      setArchiveItem(null);
+      setArchiveItemError("");
+      setNotice(`Archived “${item.title}” and its active copies.`);
+      if (school?.id) await invalidateCatalog(queryClient, school.id);
+    },
+    onError: (error) => setArchiveItemError(archiveError(error, "book")),
+  });
 
   const normalizedSearch = search.trim();
   const categoriesQuery = useSchoolList<LibraryCategory>(
@@ -112,10 +163,24 @@ export function LibraryCatalogWorkspace({
           </p>
         </div>
         {canManageCatalog && (
-          <Button className="w-full shrink-0 sm:w-auto" onClick={openCreateForm} size="sm">
-            <Plus aria-hidden="true" />
-            Register book
-          </Button>
+          <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto sm:flex-row">
+            <Button
+              className="w-full sm:w-auto"
+              onClick={() => {
+                setNotice("");
+                setCategoriesOpen(true);
+              }}
+              size="sm"
+              variant="outline"
+            >
+              <Tags aria-hidden="true" />
+              Manage categories
+            </Button>
+            <Button className="w-full sm:w-auto" onClick={openCreateForm} size="sm">
+              <Plus aria-hidden="true" />
+              Register book
+            </Button>
+          </div>
         )}
       </CardHeader>
       <CardContent className="space-y-4">
@@ -265,6 +330,21 @@ export function LibraryCatalogWorkspace({
                               <Pencil aria-hidden="true" />
                             </Button>
                           )}
+                          {canManageCatalog && !item.archivedAt && (
+                            <Button
+                              aria-label={`Archive ${item.title}`}
+                              onClick={() => {
+                                setNotice("");
+                                setArchiveItemError("");
+                                setArchiveItem(item);
+                              }}
+                              size="icon"
+                              title="Archive book"
+                              variant="ghost"
+                            >
+                              <Archive aria-hidden="true" />
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -369,6 +449,26 @@ export function LibraryCatalogWorkspace({
           }}
         />
       )}
+
+      {categoriesOpen && canManageCatalog && (
+        <LibraryCategoryManagerDialog
+          canReadCatalog={canReadCatalog}
+          onClose={() => setCategoriesOpen(false)}
+        />
+      )}
+
+      {archiveItem && canManageCatalog && (
+        <LibraryConfirmDialog
+          confirmLabel="Archive book"
+          description={`Archive “${archiveItem.title}”? Its active physical copies are archived with it. The server refuses if the book has an active loan or reservation. Archived records keep their history and cannot be restored from the portal.`}
+          error={archiveItemError}
+          onClose={() => setArchiveItem(null)}
+          onConfirm={() => archiveItemMutation.mutate(archiveItem)}
+          pending={archiveItemMutation.isPending}
+          pendingLabel="Archiving..."
+          title="Archive book"
+        />
+      )}
     </Card>
   );
 }
@@ -395,8 +495,11 @@ function LibraryCopyInventoryDialog({
   const [offset, setOffset] = useState(0);
   const [notice, setNotice] = useState("");
   const [mutationError, setMutationError] = useState("");
+  const [archiveCopy, setArchiveCopy] = useState<LibraryCopy | null>(null);
+  const [archiveCopyError, setArchiveCopyError] = useState("");
   const submissionLock = useRef(false);
   const pageSize = 25;
+  const canArchiveCopies = canManageCatalog && !item.archivedAt;
   const copiesPath = `/library/catalog/items/${encodeURIComponent(item.id)}/copies`;
   const copiesQuery = useSchoolList<LibraryCopy>(copiesPath, {
     limit: pageSize,
@@ -435,6 +538,25 @@ function LibraryCopyInventoryDialog({
     },
   });
 
+  const archiveCopyMutation = useMutation({
+    mutationFn: async (copy: LibraryCopy) => {
+      if (!school?.id) throw new Error("Select a school before archiving a copy.");
+      await apiRequest<void>(
+        `/schools/${encodeURIComponent(school.id)}${copiesPath}/${encodeURIComponent(copy.id)}/archive`,
+        { method: "POST" },
+      );
+      return copy;
+    },
+    onSuccess: async (copy) => {
+      setArchiveCopy(null);
+      setArchiveCopyError("");
+      setMutationError("");
+      setNotice(`Archived physical copy ${copy.id}.`);
+      if (school?.id) await invalidateCatalog(queryClient, school.id);
+    },
+    onError: (error) => setArchiveCopyError(archiveError(error, "copy")),
+  });
+
   function registerCopy() {
     setNotice("");
     setMutationError("");
@@ -444,7 +566,12 @@ function LibraryCopyInventoryDialog({
   }
 
   return (
-    <Dialog onOpenChange={(open) => !open && !addCopyMutation.isPending && onClose()} open>
+    <Dialog
+      onOpenChange={(open) =>
+        !open && !addCopyMutation.isPending && !archiveCopyMutation.isPending && onClose()
+      }
+      open
+    >
       <DialogContent className="max-h-[90vh] w-[calc(100%-2rem)] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Physical copies</DialogTitle>
@@ -500,7 +627,11 @@ function LibraryCopyInventoryDialog({
             <>
               <DashboardDataTable
                 caption={`Physical copies of ${item.title}`}
-                headers={["Copy identifier", "Record status", "Registered"]}
+                headers={
+                  canArchiveCopies
+                    ? ["Copy identifier", "Record status", "Registered", "Actions"]
+                    : ["Copy identifier", "Record status", "Registered"]
+                }
               >
                 {copies.map((copy) => (
                   <tr className="border-t" key={copy.id}>
@@ -522,6 +653,25 @@ function LibraryCopyInventoryDialog({
                         year: "numeric",
                       })}
                     </td>
+                    {canArchiveCopies && (
+                      <td className="px-4 py-3">
+                        {!copy.archivedAt && (
+                          <Button
+                            aria-label={`Archive copy ${copy.id}`}
+                            onClick={() => {
+                              setNotice("");
+                              setArchiveCopyError("");
+                              setArchiveCopy(copy);
+                            }}
+                            size="sm"
+                            variant="outline"
+                          >
+                            <Archive aria-hidden="true" />
+                            Archive
+                          </Button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </DashboardDataTable>
@@ -556,6 +706,18 @@ function LibraryCopyInventoryDialog({
             Close
           </Button>
         </DialogFooter>
+        {archiveCopy && (
+          <LibraryConfirmDialog
+            confirmLabel="Archive copy"
+            description={`Archive physical copy ${archiveCopy.id} of “${item.title}”? The server refuses while the title has an active loan or reservation. The archived copy keeps its history and cannot be restored from the portal.`}
+            error={archiveCopyError}
+            onClose={() => setArchiveCopy(null)}
+            onConfirm={() => archiveCopyMutation.mutate(archiveCopy)}
+            pending={archiveCopyMutation.isPending}
+            pendingLabel="Archiving..."
+            title="Archive physical copy"
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

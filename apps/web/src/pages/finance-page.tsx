@@ -7,6 +7,7 @@ import {
   DashboardPageHeading,
 } from "@/components/dashboard/dashboard-primitives";
 import { SummaryCard } from "@/components/dashboard/summary-card";
+import { FeeStructureDeactivateButton } from "@/components/finance/fee-structure-deactivate";
 import { FeeStructureEditor } from "@/components/finance/fee-structure-editor";
 import { PaymentWorkspace } from "@/components/finance/payment-workspace";
 import { Button } from "@/components/ui/button";
@@ -103,6 +104,7 @@ export function FinancePage() {
   const [to, setTo] = useState(() => localDate(new Date()));
   const [structureOffset, setStructureOffset] = useState(0);
   const [accountOffset, setAccountOffset] = useState(0);
+  const [accountSearch, setAccountSearch] = useState("");
   const [feeStructureMessage, setFeeStructureMessage] = useState("");
   const [exportingReport, setExportingReport] = useState(false);
   const [reportExportError, setReportExportError] = useState<Error | null>(null);
@@ -150,6 +152,7 @@ export function FinancePage() {
     {
       limit: pageSize,
       offset: accountOffset,
+      search: accountSearch.trim(),
     },
     { enabled: canReadAccounts && activeSection === "accounts" },
   );
@@ -406,6 +409,23 @@ export function FinancePage() {
                 </div>
               )
             )}
+            {activeSection === "accounts" && (
+              <label className="block space-y-1 text-sm">
+                <span className="font-medium">Search student accounts</span>
+                <input
+                  aria-label="Search student accounts"
+                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-foreground sm:max-w-md"
+                  maxLength={100}
+                  onChange={(event) => {
+                    setAccountSearch(event.target.value);
+                    setAccountOffset(0);
+                  }}
+                  placeholder="Admission number or student name"
+                  type="search"
+                  value={accountSearch}
+                />
+              </label>
+            )}
             {activeSection === "structures" ? (
               !canReadStructures ? (
                 <UnauthorizedState
@@ -430,7 +450,15 @@ export function FinancePage() {
                 <>
                   <DashboardDataTable
                     caption="School fee structures"
-                    headers={["Fee structure", "Academic year", "Term", "Class", "Items", "Status"]}
+                    headers={[
+                      "Fee structure",
+                      "Academic year",
+                      "Term",
+                      "Class",
+                      "Items",
+                      "Status",
+                      ...(canManageStructures ? ["Actions"] : []),
+                    ]}
                   >
                     {structures.data.data.map((item) => (
                       <tr className="border-t" key={item.id}>
@@ -456,6 +484,19 @@ export function FinancePage() {
                           </ul>
                         </td>
                         <td className="px-4 py-3">{item.status.toLowerCase()}</td>
+                        {canManageStructures && (
+                          <td className="px-4 py-3">
+                            {item.status === "ACTIVE" ? (
+                              <FeeStructureDeactivateButton
+                                onDeactivated={(name) => {
+                                  setFeeStructureMessage(`"${name}" was deactivated.`);
+                                  void structures.refetch();
+                                }}
+                                structure={item}
+                              />
+                            ) : null}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </DashboardDataTable>
@@ -527,10 +568,6 @@ export function FinancePage() {
                 <p className="text-xs text-muted-foreground">
                   Showing {pageRange(accountOffset, accounts.data.data.length)} of{" "}
                   {accounts.data.meta.total} student accounts.
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Balance figures are returned by the finance API. This account list supports
-                  pagination only; no student search or additional filters are available.
                 </p>
                 <FinancePagination
                   count={accounts.data.data.length}
