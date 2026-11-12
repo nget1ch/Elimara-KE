@@ -458,6 +458,16 @@ describe("platform dashboards", () => {
   });
 
   it("creates a suspended school through the platform API and reports success", async () => {
+    const activePlan = {
+      id: "plan-1",
+      code: "BASIC",
+      name: "Basic",
+      description: "Primary school starter plan",
+      entitlements: { learners: 100 },
+      active: true,
+      createdAt: "2026-10-20T00:00:00.000Z",
+      updatedAt: "2026-10-20T00:00:00.000Z",
+    };
     let createdSchool: {
       id: string;
       name: string;
@@ -469,6 +479,12 @@ describe("platform dashboards", () => {
     } | null = null;
     fetchMock.mockImplementation(async (input, init) => {
       const url = String(input);
+      if (url.endsWith("/platform/plans?limit=100&offset=0&active=true")) {
+        return jsonResponse(200, {
+          data: [activePlan],
+          meta: { limit: 100, offset: 0, total: 1 },
+        });
+      }
       if (url.includes("/platform/schools?")) {
         return jsonResponse(200, {
           data: createdSchool ? [createdSchool] : [],
@@ -480,6 +496,7 @@ describe("platform dashboards", () => {
           name: string;
           contactEmail?: string;
           contactPhone?: string;
+          planId: string;
         };
         createdSchool = {
           id: "school-2",
@@ -497,16 +514,20 @@ describe("platform dashboards", () => {
 
     renderPage(<SuperadminSchoolsPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Add school" }));
-    fireEvent.change(screen.getByLabelText("School name"), {
+    await screen.findByRole("option", { name: /Basic \(BASIC\)/ });
+    fireEvent.change(screen.getByLabelText(/Official school name/), {
       target: { value: "New School" },
     });
-    fireEvent.change(screen.getByLabelText("Contact email"), {
+    fireEvent.change(screen.getByLabelText("School email (optional)"), {
       target: { value: "not-an-email" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Create suspended school" }));
+    fireEvent.change(screen.getByLabelText(/Active subscription plan/), {
+      target: { value: activePlan.id },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create suspended school draft" }));
     expect(await screen.findByRole("alert")).toHaveProperty(
       "textContent",
-      expect.stringContaining("valid contact email"),
+      expect.stringContaining("valid school email"),
     );
     expect(
       fetchMock.mock.calls.some(
@@ -514,29 +535,54 @@ describe("platform dashboards", () => {
       ),
     ).toBe(false);
 
-    fireEvent.change(screen.getByLabelText("Contact email"), {
+    fireEvent.change(screen.getByLabelText("School email (optional)"), {
       target: { value: "  office@new-school.test " },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Create suspended school" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create suspended school draft" }));
 
     expect(await screen.findByText("New School")).toBeTruthy();
     expect(await screen.findByRole("status")).toHaveProperty(
       "textContent",
-      expect.stringContaining("created in suspended status"),
+      expect.stringContaining("School registration draft created"),
     );
     const createCall = fetchMock.mock.calls.find(
       ([input, init]) => String(input).endsWith("/platform/schools") && init?.method === "POST",
     );
     expect(createCall).toBeTruthy();
-    expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({
+    expect(JSON.parse(String(createCall?.[1]?.body))).toMatchObject({
       name: "New School",
       contactEmail: "office@new-school.test",
+      planId: activePlan.id,
+      registration: {
+        ownership: null,
+        schoolType: null,
+        county: null,
+        primaryContactPhone: null,
+        regulatory: { status: null },
+      },
     });
   });
 
   it("keeps failed school writes visible and allows correcting or retrying them", async () => {
     fetchMock.mockImplementation(async (input, init) => {
       const url = String(input);
+      if (url.endsWith("/platform/plans?limit=100&offset=0&active=true")) {
+        return jsonResponse(200, {
+          data: [
+            {
+              id: "plan-1",
+              code: "BASIC",
+              name: "Basic",
+              description: null,
+              entitlements: {},
+              active: true,
+              createdAt: "2026-10-20T00:00:00.000Z",
+              updatedAt: "2026-10-20T00:00:00.000Z",
+            },
+          ],
+          meta: { limit: 100, offset: 0, total: 1 },
+        });
+      }
       if (url.includes("/platform/schools?")) {
         return jsonResponse(200, { data: [], meta: { limit: 25, offset: 0, total: 0 } });
       }
@@ -550,11 +596,15 @@ describe("platform dashboards", () => {
 
     renderPage(<SuperadminSchoolsPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Add school" }));
-    fireEvent.change(screen.getByLabelText("School name"), { target: { value: "North School" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create suspended school" }));
+    await screen.findByRole("option", { name: /Basic \(BASIC\)/ });
+    fireEvent.change(screen.getByLabelText(/Official school name/), { target: { value: "North School" } });
+    fireEvent.change(screen.getByLabelText(/Active subscription plan/), {
+      target: { value: "plan-1" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create suspended school draft" }));
 
     expect(await screen.findByText("A school with this name already exists.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Create suspended school" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Create suspended school draft" })).toBeTruthy();
   });
 
   it("edits school metadata and offers only permitted lifecycle transitions", async () => {

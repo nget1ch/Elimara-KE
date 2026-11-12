@@ -18,6 +18,14 @@
 > accounts without a platform assignment. This scope decision does not approve
 > runtime permission rollout. Role-specific field visibility is separately
 > approved as recorded in section 4.2.
+>
+> **Limited subsequent runtime authorization under TD-4 (2026-11-12):** the
+> active temporary delegation in `docs/workflows/collaboration.md` authorizes
+> only the existing School permission mapping to match the approved target
+> policy: `PLATFORM_OWNER` may read School metadata, and
+> `PLATFORM_ADMINISTRATOR` may perform the existing supported School management
+> operations. This is not joint approval and does not authorize rollout of any
+> other mapping.
 
 ## 1. Purpose and authority boundary
 
@@ -81,6 +89,11 @@ This is approval of the role-level target policy, not approval to deploy
 runtime mappings. Except for the Analyst self-MFA amendment, the current
 permission implementation remains unapproved for rollout. Details not specified by this table, including school-lifecycle operations,
 are not approved by implication.
+
+The 2026-11-05 target-policy approval did not itself approve runtime rollout.
+The later, limited TD-4 delegation recorded above authorizes only the School
+permission mapping shown by this target policy; it does not authorize other
+platform permission mappings.
 
 ### 3.1 Permission identifiers and prior detailed proposal
 
@@ -465,10 +478,12 @@ timestamp. Same-state requests for `ACTIVE` or `SUSPENDED` are idempotent
 no-ops and do not append a status-change event. Rejected transitions do not
 mutate the school or write a success audit event. Existing row locking and
 transactional audit behavior remain in place. The existing
-`platform.schools.status.change` permission and MFA/CSRF requirements describe
-the current implementation only; they do not approve runtime permission
-rollout. No runtime permission mapping is approved here beyond the Analyst
-self-MFA amendment recorded in section 14.
+`platform.schools.status.change` permission and MFA/CSRF requirements
+describe the current implementation. TD-4 separately authorizes only the
+Administrator mapping for these existing supported transitions; it does not
+authorize lifecycle behavior changes or other permission mappings. Outside
+the TD-4 School subset, no runtime permission mapping is approved here beyond
+the Analyst self-MFA amendment recorded in section 14.
 
 All status changes preserve school, membership, and tenant-owned historical
 data. They update only school lifecycle metadata and do not delete records.

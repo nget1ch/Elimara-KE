@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { PageHeader } from "@/components/layout/page-header";
 import { PlatformSchoolDetailsSheet } from "@/components/superadmin/platform-school-details-sheet";
+import { PlatformSchoolRegistrationPanel } from "@/components/superadmin/platform-school-registration-panel";
 import { usePlatformAccess } from "@/components/superadmin/superadmin-access-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -108,7 +109,7 @@ export function PlatformSchoolDetailsPage() {
             )}
           </>
         }
-        description="Review the approved platform metadata for this school. Tenant records and school-level configuration are not exposed in the platform console."
+        description="Review platform metadata and this school's registration workflow. Tenant operational records and school-level configuration are not exposed in the platform console."
         eyebrow={<Badge variant="outline">Platform tenant metadata</Badge>}
         title={school?.name ?? "School details"}
       />
@@ -143,6 +144,12 @@ export function PlatformSchoolDetailsPage() {
           href="#lifecycle"
         >
           Lifecycle
+        </a>
+        <a
+          className="shrink-0 rounded-md px-3 py-2 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          href="#registration"
+        >
+          Registration
         </a>
       </nav>
 
@@ -226,6 +233,13 @@ export function PlatformSchoolDetailsPage() {
               )}
             </CardContent>
           </Card>
+
+          <section aria-labelledby="registration-heading" className="scroll-mt-20" id="registration">
+            <h2 className="mb-3 text-lg font-semibold" id="registration-heading">
+              School registration
+            </h2>
+            <PlatformSchoolRegistrationPanel canManage={canManageSchool} school={school} />
+          </section>
         </>
       )}
 

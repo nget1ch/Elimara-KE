@@ -33,6 +33,29 @@ const directoryQuerySchema = z
 const schoolListQuerySchema = pageQuerySchema.extend({
   status: z.enum(["ACTIVE", "SUSPENDED", "CLOSED"]).optional(),
 });
+const regulatoryRegistrationSchema = z
+  .object({
+    registrationNumber: z.string().trim().min(1).max(120).nullable().optional(),
+    status: z.enum(["REGISTERED", "PENDING", "NOT_REGISTERED"]).nullable().optional(),
+    issuingAuthority: z.string().trim().min(1).max(160).nullable().optional(),
+    certificateType: z.string().trim().min(1).max(120).nullable().optional(),
+    certificateIssueDate: z.iso.date().nullable().optional(),
+    certificateExpiryDate: z.iso.date().nullable().optional(),
+  })
+  .strict()
+  .superRefine((input, context) => {
+    if (
+      input.certificateIssueDate &&
+      input.certificateExpiryDate &&
+      input.certificateExpiryDate < input.certificateIssueDate
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Certificate expiry date cannot be before its issue date.",
+        path: ["certificateExpiryDate"],
+      });
+    }
+  });
 const planListQuerySchema = pageQuerySchema.extend({
   active: z
     .enum(["true", "false"])
@@ -44,7 +67,66 @@ const createSchoolSchema = z
     name: z.string().trim().min(1).max(200),
     contactEmail: z.email().max(320).optional(),
     contactPhone: z.string().trim().min(7).max(40).optional(),
+    planId: z.uuid(),
+    registration: z
+      .object({
+        ownership: z.enum(["PUBLIC", "PRIVATE"]).nullable().optional(),
+        schoolType: z.enum(["DAY", "BOARDING", "MIXED"]).nullable().optional(),
+        county: z.string().trim().min(1).max(100).nullable().optional(),
+        subCounty: z.string().trim().min(1).max(100).nullable().optional(),
+        physicalLocation: z.string().trim().min(1).max(500).nullable().optional(),
+        ownerOrSponsor: z.string().trim().min(1).max(200).nullable().optional(),
+        headteacherFullName: z.string().trim().min(1).max(200).nullable().optional(),
+        headteacherPhone: z.string().trim().min(7).max(40).nullable().optional(),
+        headteacherEmail: z.email().max(320).nullable().optional(),
+        curriculum: z.string().trim().min(1).max(120).nullable().optional(),
+        approximateLearnerCount: z.number().int().nonnegative().nullable().optional(),
+        approximateTeacherCount: z.number().int().nonnegative().nullable().optional(),
+        approximateNonTeachingCount: z.number().int().nonnegative().nullable().optional(),
+        primaryContactPerson: z.string().trim().min(1).max(200).nullable().optional(),
+        primaryContactPhone: z.string().trim().min(7).max(40).nullable().optional(),
+        regulatory: regulatoryRegistrationSchema.optional(),
+      })
+      .strict()
+      .optional(),
   })
+  .strict();
+const registrationDraftSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200).optional(),
+    contactEmail: z.email().max(320).nullable().optional(),
+    contactPhone: z.string().trim().min(7).max(40).nullable().optional(),
+    registration: createSchoolSchema.shape.registration.unwrap().partial(),
+  })
+  .strict()
+  .refine(
+    (input) =>
+      Object.keys(input).some((key) => key !== "registration") ||
+      Object.keys(input.registration).length > 0,
+    "Provide at least one field to update.",
+  );
+const reviewRegistrationSchema = z
+  .object({
+    action: z.enum(["START_REVIEW", "REQUEST_CHANGES", "APPROVE", "REJECT"]),
+    comments: z.string().trim().max(4000).optional(),
+    reason: z.string().trim().max(4000).optional(),
+  })
+  .strict();
+const checklistResultSchema = z
+  .object({
+    outcome: z.enum(["PENDING", "VERIFIED", "NOT_VERIFIED", "NOT_APPLICABLE"]),
+    comments: z.string().trim().max(4000).optional(),
+    reason: z.string().trim().max(4000).optional(),
+  })
+  .strict();
+const regulatoryVerificationSchema = z
+  .object({
+    outcome: z.enum(["VERIFIED", "DISCREPANCY"]),
+    comments: z.string().trim().max(4000).nullable().optional(),
+  })
+  .strict();
+const checklistParamsSchema = z
+  .object({ schoolId: z.uuid(), itemKey: z.string().min(1).max(80) })
   .strict();
 const updateSchoolSchema = z
   .object({
@@ -222,6 +304,7 @@ export function createPlatformAdminRouter(
   router.post(
     "/platform/schools",
     ...writeRoute("platform.schools.create"),
+    requirePlatformPermission(authService, "platform.subscriptions.assign"),
     validateRequest({ body: createSchoolSchema }),
     endpoint(async (request, response) => {
       const school = await service.createSchool(
@@ -229,6 +312,92 @@ export function createPlatformAdminRouter(
         createSchoolSchema.parse(request.body),
       );
       response.status(201).json({ data: school });
+    }),
+  );
+
+  router.get(
+    "/platform/schools/:schoolId/registration",
+    ...protectedRoute("platform.schools.read"),
+    validateRequest({ params: schoolParamsSchema }),
+    endpoint(async (request, response) => {
+      response.json({
+        data: await service.getSchoolRegistration(
+          platformContext(request, response),
+          schoolId(request),
+        ),
+      });
+    }),
+  );
+
+  router.patch(
+    "/platform/schools/:schoolId/registration",
+    ...writeRoute("platform.schools.update"),
+    validateRequest({ params: schoolParamsSchema, body: registrationDraftSchema }),
+    endpoint(async (request, response) => {
+      response.json({
+        data: await service.updateSchoolRegistrationDraft(platformContext(request, response), {
+          ...registrationDraftSchema.parse(request.body),
+          schoolId: schoolId(request),
+        }),
+      });
+    }),
+  );
+
+  router.post(
+    "/platform/schools/:schoolId/registration/submit",
+    ...writeRoute("platform.schools.update"),
+    validateRequest({ params: schoolParamsSchema }),
+    endpoint(async (request, response) => {
+      response.json({
+        data: await service.submitSchoolRegistration(
+          platformContext(request, response),
+          schoolId(request),
+        ),
+      });
+    }),
+  );
+
+  router.post(
+    "/platform/schools/:schoolId/registration/review",
+    ...writeRoute("platform.schools.update"),
+    validateRequest({ params: schoolParamsSchema, body: reviewRegistrationSchema }),
+    endpoint(async (request, response) => {
+      response.json({
+        data: await service.reviewSchoolRegistration(platformContext(request, response), {
+          ...reviewRegistrationSchema.parse(request.body),
+          schoolId: schoolId(request),
+        }),
+      });
+    }),
+  );
+
+  router.put(
+    "/platform/schools/:schoolId/registration/checklist/:itemKey",
+    ...writeRoute("platform.schools.update"),
+    validateRequest({ params: checklistParamsSchema, body: checklistResultSchema }),
+    endpoint(async (request, response) => {
+      const params = checklistParamsSchema.parse(request.params);
+      response.json({
+        data: await service.updateSchoolRegistrationChecklist(platformContext(request, response), {
+          ...checklistResultSchema.parse(request.body),
+          schoolId: params.schoolId,
+          itemKey: params.itemKey,
+        }),
+      });
+    }),
+  );
+
+  router.put(
+    "/platform/schools/:schoolId/registration/regulatory-verification",
+    ...writeRoute("platform.schools.update"),
+    validateRequest({ params: schoolParamsSchema, body: regulatoryVerificationSchema }),
+    endpoint(async (request, response) => {
+      response.json({
+        data: await service.updateSchoolRegulatoryVerification(platformContext(request, response), {
+          ...regulatoryVerificationSchema.parse(request.body),
+          schoolId: schoolId(request),
+        }),
+      });
     }),
   );
 

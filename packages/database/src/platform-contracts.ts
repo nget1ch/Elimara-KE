@@ -27,10 +27,128 @@ export type PlatformSchoolWrite = {
   requestId: string;
 };
 
+export type SchoolRegistrationWorkflowStatus =
+  | "DRAFT"
+  | "SUBMITTED"
+  | "UNDER_REVIEW"
+  | "CHANGES_REQUESTED"
+  | "APPROVED"
+  | "REJECTED";
+
+export type SchoolRegistrationOwnership = "PUBLIC" | "PRIVATE";
+export type SchoolRegistrationType = "DAY" | "BOARDING" | "MIXED";
+export type SchoolRegulatoryStatus = "REGISTERED" | "PENDING" | "NOT_REGISTERED";
+export type SchoolRegulatoryVerificationOutcome = "NOT_REVIEWED" | "VERIFIED" | "DISCREPANCY";
+export type SchoolRegistrationChecklistOutcome =
+  | "PENDING"
+  | "VERIFIED"
+  | "NOT_VERIFIED"
+  | "NOT_APPLICABLE";
+
+export type SchoolRegistrationDraftFields = {
+  ownership?: SchoolRegistrationOwnership | null;
+  schoolType?: SchoolRegistrationType | null;
+  county?: string | null;
+  subCounty?: string | null;
+  physicalLocation?: string | null;
+  ownerOrSponsor?: string | null;
+  headteacherFullName?: string | null;
+  headteacherPhone?: string | null;
+  headteacherEmail?: string | null;
+  curriculum?: string | null;
+  approximateLearnerCount?: number | null;
+  approximateTeacherCount?: number | null;
+  approximateNonTeachingCount?: number | null;
+  primaryContactPerson?: string | null;
+  primaryContactPhone?: string | null;
+  regulatory?: {
+    registrationNumber?: string | null;
+    status?: SchoolRegulatoryStatus | null;
+    issuingAuthority?: string | null;
+    certificateType?: string | null;
+    certificateIssueDate?: string | null;
+    certificateExpiryDate?: string | null;
+  };
+};
+
+export type SchoolRegistrationDecision = {
+  id: string;
+  fromStatus: SchoolRegistrationWorkflowStatus | null;
+  toStatus: SchoolRegistrationWorkflowStatus;
+  actorUserId: string;
+  occurredAt: Date;
+  comments: string | null;
+  reason: string | null;
+};
+
+export type SchoolRegistrationChecklistEntry = {
+  id: string;
+  key: string;
+  title: string;
+  required: boolean;
+  sourceReference: string | null;
+  ownershipApplies: SchoolRegistrationOwnership | null;
+  outcome: SchoolRegistrationChecklistOutcome;
+  reviewerUserId: string | null;
+  reviewedAt: Date | null;
+  comments: string | null;
+  reason: string | null;
+};
+
+export type SchoolRegistrationRegulatoryRecord = {
+  id: string;
+  registrationNumber: string | null;
+  status: SchoolRegulatoryStatus | null;
+  issuingAuthority: string | null;
+  certificateType: string | null;
+  certificateIssueDate: Date | null;
+  certificateExpiryDate: Date | null;
+  verificationOutcome: SchoolRegulatoryVerificationOutcome;
+  verificationReviewerUserId: string | null;
+  verificationReviewedAt: Date | null;
+  verificationComments: string | null;
+};
+
+export type SchoolRegistrationProfileRecord = {
+  id: string;
+  schoolId: string;
+  cycleNumber: number;
+  workflowStatus: SchoolRegistrationWorkflowStatus;
+  ownership: SchoolRegistrationOwnership | null;
+  schoolType: SchoolRegistrationType | null;
+  county: string | null;
+  subCounty: string | null;
+  physicalLocation: string | null;
+  ownerOrSponsor: string | null;
+  headteacherFullName: string | null;
+  headteacherPhone: string | null;
+  headteacherEmail: string | null;
+  educationLevel: "PRIMARY";
+  curriculum: string | null;
+  approximateLearnerCount: number | null;
+  approximateTeacherCount: number | null;
+  approximateNonTeachingCount: number | null;
+  primaryContactPerson: string | null;
+  primaryContactPhone: string | null;
+  submittedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  regulatoryRecord: SchoolRegistrationRegulatoryRecord | null;
+  checklist: SchoolRegistrationChecklistEntry[];
+  decisions: SchoolRegistrationDecision[];
+};
+
+export type SchoolRegistrationAggregate = {
+  school: PlatformSchoolRecord;
+  registration: SchoolRegistrationProfileRecord;
+};
+
 export type CreatePlatformSchoolInput = PlatformSchoolWrite & {
   name: string;
   contactEmail?: string;
   contactPhone?: string;
+  planId: string;
+  registration?: SchoolRegistrationDraftFields;
 };
 
 export type UpdatePlatformSchoolInput = PlatformSchoolWrite & {
@@ -38,6 +156,37 @@ export type UpdatePlatformSchoolInput = PlatformSchoolWrite & {
   name?: string;
   contactEmail?: string | null;
   contactPhone?: string | null;
+};
+
+export type UpdateSchoolRegistrationDraftInput = PlatformSchoolWrite & {
+  schoolId: string;
+  name?: string;
+  contactEmail?: string | null;
+  contactPhone?: string | null;
+  registration: SchoolRegistrationDraftFields;
+};
+
+export type SchoolRegistrationAction = "START_REVIEW" | "REQUEST_CHANGES" | "APPROVE" | "REJECT";
+
+export type ReviewSchoolRegistrationInput = PlatformSchoolWrite & {
+  schoolId: string;
+  action: SchoolRegistrationAction;
+  comments?: string;
+  reason?: string;
+};
+
+export type UpdateSchoolRegistrationChecklistInput = PlatformSchoolWrite & {
+  schoolId: string;
+  itemKey: string;
+  outcome: SchoolRegistrationChecklistOutcome;
+  comments?: string;
+  reason?: string;
+};
+
+export type UpdateSchoolRegulatoryVerificationInput = PlatformSchoolWrite & {
+  schoolId: string;
+  outcome: Exclude<SchoolRegulatoryVerificationOutcome, "NOT_REVIEWED">;
+  comments?: string | null;
 };
 
 export type ChangePlatformSchoolStatusInput = PlatformSchoolWrite & {
@@ -156,6 +305,22 @@ export interface PlatformAdminStore {
   getSchool(schoolId: string): Promise<PlatformSchoolRecord | null>;
   createSchool(input: CreatePlatformSchoolInput): Promise<PlatformSchoolRecord>;
   updateSchool(input: UpdatePlatformSchoolInput): Promise<PlatformSchoolRecord | null>;
+  getSchoolRegistration(schoolId: string): Promise<SchoolRegistrationAggregate | null>;
+  updateSchoolRegistrationDraft(
+    input: UpdateSchoolRegistrationDraftInput,
+  ): Promise<SchoolRegistrationAggregate | null>;
+  submitSchoolRegistration(
+    input: PlatformSchoolWrite & { schoolId: string },
+  ): Promise<SchoolRegistrationAggregate | null>;
+  reviewSchoolRegistration(
+    input: ReviewSchoolRegistrationInput,
+  ): Promise<SchoolRegistrationAggregate | null>;
+  updateSchoolRegistrationChecklist(
+    input: UpdateSchoolRegistrationChecklistInput,
+  ): Promise<SchoolRegistrationAggregate | null>;
+  updateSchoolRegulatoryVerification(
+    input: UpdateSchoolRegulatoryVerificationInput,
+  ): Promise<SchoolRegistrationAggregate | null>;
   changeSchoolStatus(input: ChangePlatformSchoolStatusInput): Promise<PlatformSchoolRecord | null>;
   reopenClosedSchool(input: ReopenClosedPlatformSchoolInput): Promise<PlatformSchoolRecord | null>;
   listPlans(query: SaasPlanListQuery): Promise<PlatformPage<SaasPlanRecord>>;
@@ -211,7 +376,8 @@ export class PlatformAdminStoreError extends Error {
       | "CONFLICT"
       | "INVALID_TRANSITION"
       | "PLATFORM_ADMIN_REQUIRED"
-      | "CONCURRENT_CHANGE",
+      | "CONCURRENT_CHANGE"
+      | "VALIDATION_FAILED",
     message: string,
   ) {
     super(message);

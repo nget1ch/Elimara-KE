@@ -323,6 +323,89 @@ TD-1 and TD-2 keep their own scopes.
 **Outside TD-3.** All other architecture, contracts, schemas, permissions,
 grants, modules, and production operations remain under normal approval.
 
+### TD-4: Superadmin School Registration foundation
+
+| Field | Record |
+| --- | --- |
+| Status | **Active, temporary.** Recorded 2026-11-12. |
+| Authorized by | The Elimara project owner, acting under project-level governance authority. |
+| Delegated to | Developer B, as the implementer for this milestone. |
+| Basis | Authorized by the project owner alone while Developer A is unavailable. **Not jointly approved.** Developer A has not reviewed or agreed to this delegation or any design or implementation under it. |
+| Reason | The School Registration foundation spans the existing Superadmin frontend, platform authorization, backend/API, database, and documentation ownership boundaries. |
+
+**Scope.** Under TD-4, Developer B may make and record only the minimum
+design and implementation changes required for the Superadmin School
+Registration foundation, within the existing Schools module:
+
+- Reconcile the existing school create, update, and lifecycle permission
+  mappings with the approved Superadmin Milestone 1 target policy. For these
+  school operations only, the target is read-only Schools access for
+  `PLATFORM_OWNER` and managed Schools access for
+  `PLATFORM_ADMINISTRATOR`, including only the existing supported
+  `ACTIVE`/`SUSPENDED` lifecycle transitions. This is explicit, limited
+  authorization to correct those school-operation mappings despite the
+  contract's prior runtime-rollout hold. It does not authorize any other
+  runtime permission rollout or lifecycle operation.
+- Design and implement the School Registration profile and a configurable
+  compliance checklist in the existing Superadmin Schools module. Regulatory
+  requirements must remain configurable by institution category and
+  applicability; use current authoritative Kenyan sources and do not present
+  Elimara decisions as Ministry of Education or County Education Board
+  decisions.
+- Keep Elimara registration workflow status separate from official regulatory
+  registration status and the existing operational school lifecycle status.
+  Implement only `DRAFT`, `SUBMITTED`, `UNDER_REVIEW`,
+  `CHANGES_REQUESTED`, `APPROVED`, and `REJECTED` for the Elimara workflow.
+  Record reviewer attribution, timestamps, comments, reasons, and decision
+  history. Approval must not activate a school or change its operational
+  lifecycle status.
+- Make only the necessary frontend changes within the existing Superadmin
+  Schools pages/components, and the backend/API, validation, audit, and
+  focused tests required for this workflow. Preserve existing authentication,
+  MFA, CSRF, audit, and tenant-isolation controls.
+- Introduce database schema changes only when demonstrably necessary. Before
+  adding a migration, document why it is required and assess its data,
+  integrity, and operational impact. A migration may not be applied to any
+  database without separate explicit approval.
+- Update directly related API documentation and architecture contracts.
+  Identify decisions made under TD-4 as project-owner delegated decisions,
+  not joint approval.
+
+**Explicit exclusions.** TD-4 does not authorize:
+
+- claiming or implying Developer A's agreement or joint approval;
+- activating any runtime permission other than the narrowly scoped school
+  permission correction stated above, or expanding Superadmin access beyond
+  the approved target policy;
+- changing unrelated permissions, roles, portals, or contracts;
+- document uploads, public document access, or document-storage
+  infrastructure;
+- School Owner account provisioning, invitations, or credential bootstrap;
+- changing existing school lifecycle behavior, or making registration
+  approval activate a school;
+- applying a database migration without separate explicit approval;
+- production deployment, production database access, or production data
+  modifications; or
+- commits, pushes, or merges without separate instruction.
+
+TD-1, TD-2, and TD-3 retain their existing scopes and conditions. TD-4
+authorizes no work outside the School Registration foundation described above.
+
+**Conditions and review.**
+
+- Before implementation is treated as complete, add focused tests for
+  registration-state transitions, reviewer/history attribution, checklist
+  configurability and applicability, authorization boundaries, audit
+  behavior, and the invariant that approval does not activate a school.
+- Do not apply a migration or access a production database or service. Any
+  database-backed validation must use a designated disposable non-production
+  database and follow the separate migration-approval requirement above.
+- When Developer A becomes available, they review this delegation and all
+  work performed under TD-4. Developer A may confirm or raise objections,
+  which are resolved through the normal collaboration process. No new
+  approvals may be made under TD-4 after Developer A becomes available. The
+  project owner may revoke TD-4 earlier by recording that here.
+
 ## Completion and integration
 
 For each completed change, report the files changed, commands run, test and

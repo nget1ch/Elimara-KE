@@ -21,6 +21,49 @@ enum SchoolStatus {
   CLOSED
 }
 
+enum SchoolRegistrationWorkflowStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  CHANGES_REQUESTED
+  APPROVED
+  REJECTED
+}
+
+enum SchoolRegistrationOwnership {
+  PUBLIC
+  PRIVATE
+}
+
+enum SchoolRegistrationType {
+  DAY
+  BOARDING
+  MIXED
+}
+
+enum SchoolRegistrationEducationLevel {
+  PRIMARY
+}
+
+enum SchoolRegulatoryStatus {
+  REGISTERED
+  PENDING
+  NOT_REGISTERED
+}
+
+enum SchoolRegulatoryVerificationOutcome {
+  NOT_REVIEWED
+  VERIFIED
+  DISCREPANCY
+}
+
+enum SchoolRegistrationChecklistOutcome {
+  PENDING
+  VERIFIED
+  NOT_VERIFIED
+  NOT_APPLICABLE
+}
+
 enum AcademicRecordStatus {
   ACTIVE
   INACTIVE
@@ -159,6 +202,9 @@ model User {
   emailVerifiedAt               DateTime?                         @map("email_verified_at") @db.Timestamptz(6)
   createdAt                     DateTime                          @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                     DateTime                          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  schoolRegistrationDecisions   SchoolRegistrationDecision[]        @relation("SchoolRegistrationDecisionActor")
+  registrationChecklistReviews  SchoolRegistrationChecklistResult[] @relation("SchoolRegistrationChecklistReviewer")
+  regulatoryVerifications       SchoolRegulatoryRecord[]            @relation("SchoolRegulatoryVerificationReviewer")
   sessions                      UserSession[]
   memberships                   SchoolMembership[]
   accountTokens                 AccountActionToken[]
@@ -213,6 +259,10 @@ model School {
   status                     SchoolStatus                @default(ACTIVE)
   createdAt                  DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                  DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  registrationProfiles         SchoolRegistrationProfile[]
+  regulatoryRecords            SchoolRegulatoryRecord[]
+  registrationChecklistResults SchoolRegistrationChecklistResult[]
+  registrationDecisions        SchoolRegistrationDecision[]
   branches                   Branch[]
   memberships                SchoolMembership[]
   roles                      SchoolRole[]
@@ -268,6 +318,133 @@ model School {
   libraryReservations        LibraryReservation[]
 
   @@map("schools")
+}
+
+model SchoolRegistrationProfile {
+  id                          String                              @id @default(uuid()) @db.Uuid
+  schoolId                    String                              @map("school_id") @db.Uuid
+  cycleNumber                 Int                                 @map("cycle_number")
+  workflowStatus              SchoolRegistrationWorkflowStatus    @default(DRAFT) @map("workflow_status")
+  ownership                   SchoolRegistrationOwnership?
+  schoolType                  SchoolRegistrationType?             @map("school_type")
+  county                      String?                             @db.VarChar(100)
+  subCounty                   String?                             @map("sub_county") @db.VarChar(100)
+  physicalLocation            String?                             @map("physical_location") @db.VarChar(500)
+  ownerOrSponsor              String?                             @map("owner_or_sponsor") @db.VarChar(200)
+  headteacherFullName         String?                             @map("headteacher_full_name") @db.VarChar(200)
+  headteacherPhone            String?                             @map("headteacher_phone") @db.VarChar(40)
+  headteacherEmail            String?                             @map("headteacher_email") @db.VarChar(320)
+  educationLevel              SchoolRegistrationEducationLevel    @default(PRIMARY) @map("education_level")
+  curriculum                  String?                             @db.VarChar(120)
+  approximateLearnerCount     Int?                                @map("approximate_learner_count")
+  approximateTeacherCount     Int?                                @map("approximate_teacher_count")
+  approximateNonTeachingCount Int?                                @map("approximate_non_teaching_count")
+  primaryContactPerson        String?                             @map("primary_contact_person") @db.VarChar(200)
+  primaryContactPhone         String?                             @map("primary_contact_phone") @db.VarChar(40)
+  submittedAt                 DateTime?                           @map("submitted_at") @db.Timestamptz(6)
+  createdAt                   DateTime                            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                   DateTime                            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  school                      School                              @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  regulatoryRecord            SchoolRegulatoryRecord?
+  checklistResults            SchoolRegistrationChecklistResult[]
+  decisions                   SchoolRegistrationDecision[]
+
+  @@unique([schoolId, cycleNumber])
+  @@unique([schoolId, id])
+  @@index([schoolId, workflowStatus])
+  @@map("school_registration_profiles")
+}
+
+model SchoolRegulatoryRecord {
+  id                         String                              @id @default(uuid()) @db.Uuid
+  schoolId                   String                              @map("school_id") @db.Uuid
+  profileId                  String                              @map("profile_id") @db.Uuid
+  registrationNumber         String?                             @map("registration_number") @db.VarChar(120)
+  status                     SchoolRegulatoryStatus?
+  issuingAuthority           String?                             @map("issuing_authority") @db.VarChar(160)
+  certificateType            String?                             @map("certificate_type") @db.VarChar(120)
+  certificateIssueDate       DateTime?                           @map("certificate_issue_date") @db.Date
+  certificateExpiryDate      DateTime?                           @map("certificate_expiry_date") @db.Date
+  verificationOutcome        SchoolRegulatoryVerificationOutcome @default(NOT_REVIEWED) @map("verification_outcome")
+  verificationReviewerUserId String?                             @map("verification_reviewer_user_id") @db.Uuid
+  verificationReviewedAt     DateTime?                           @map("verification_reviewed_at") @db.Timestamptz(6)
+  verificationComments       String?                             @map("verification_comments") @db.Text
+  createdAt                  DateTime                            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime                            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  school                     School                              @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  profile                    SchoolRegistrationProfile           @relation(fields: [schoolId, profileId], references: [schoolId, id], onDelete: Restrict)
+  verificationReviewer       User?                               @relation("SchoolRegulatoryVerificationReviewer", fields: [verificationReviewerUserId], references: [id], onDelete: Restrict)
+
+  @@unique([schoolId, profileId])
+  @@index([schoolId, registrationNumber])
+  @@map("school_regulatory_records")
+}
+
+model SchoolRegistrationChecklistTemplate {
+  id             String                            @id @default(uuid()) @db.Uuid
+  version        Int
+  educationLevel SchoolRegistrationEducationLevel  @map("education_level")
+  createdAt      DateTime                          @default(now()) @map("created_at") @db.Timestamptz(6)
+  items          SchoolRegistrationChecklistItem[]
+
+  @@unique([version, educationLevel])
+  @@map("school_registration_checklist_templates")
+}
+
+model SchoolRegistrationChecklistItem {
+  id               String                              @id @default(uuid()) @db.Uuid
+  templateId       String                              @map("template_id") @db.Uuid
+  key              String                              @db.VarChar(80)
+  title            String                              @db.VarChar(200)
+  required         Boolean                             @default(true)
+  ownershipApplies SchoolRegistrationOwnership?        @map("ownership_applies")
+  sourceReference  String?                             @map("source_reference") @db.VarChar(300)
+  createdAt        DateTime                            @default(now()) @map("created_at") @db.Timestamptz(6)
+  template         SchoolRegistrationChecklistTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  results          SchoolRegistrationChecklistResult[]
+
+  @@unique([templateId, key])
+  @@map("school_registration_checklist_items")
+}
+
+model SchoolRegistrationChecklistResult {
+  id              String                             @id @default(uuid()) @db.Uuid
+  schoolId        String                             @map("school_id") @db.Uuid
+  profileId       String                             @map("profile_id") @db.Uuid
+  checklistItemId String                             @map("checklist_item_id") @db.Uuid
+  outcome         SchoolRegistrationChecklistOutcome @default(PENDING)
+  reviewerUserId  String?                            @map("reviewer_user_id") @db.Uuid
+  reviewedAt      DateTime?                          @map("reviewed_at") @db.Timestamptz(6)
+  comments        String?                            @db.Text
+  reason          String?                            @db.Text
+  createdAt       DateTime                           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime                           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  school          School                             @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  profile         SchoolRegistrationProfile          @relation(fields: [schoolId, profileId], references: [schoolId, id], onDelete: Restrict)
+  checklistItem   SchoolRegistrationChecklistItem    @relation(fields: [checklistItemId], references: [id], onDelete: Restrict)
+  reviewer        User?                              @relation("SchoolRegistrationChecklistReviewer", fields: [reviewerUserId], references: [id], onDelete: Restrict)
+
+  @@unique([schoolId, profileId, checklistItemId])
+  @@index([schoolId, profileId, outcome])
+  @@map("school_registration_checklist_results")
+}
+
+model SchoolRegistrationDecision {
+  id          String                            @id @default(uuid()) @db.Uuid
+  schoolId    String                            @map("school_id") @db.Uuid
+  profileId   String                            @map("profile_id") @db.Uuid
+  fromStatus  SchoolRegistrationWorkflowStatus? @map("from_status")
+  toStatus    SchoolRegistrationWorkflowStatus  @map("to_status")
+  actorUserId String                            @map("actor_user_id") @db.Uuid
+  occurredAt  DateTime                          @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  comments    String?                           @db.Text
+  reason      String?                           @db.Text
+  school      School                            @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  profile     SchoolRegistrationProfile         @relation(fields: [schoolId, profileId], references: [schoolId, id], onDelete: Restrict)
+  actor       User                              @relation("SchoolRegistrationDecisionActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([schoolId, profileId, occurredAt])
+  @@map("school_registration_decisions")
 }
 
 model AcademicYear {

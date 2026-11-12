@@ -102,6 +102,24 @@ async function setup(
   return { app, authService, identityStore, platformService, platformStore, session, cookie };
 }
 
+function addActivePlan(
+  state: Awaited<ReturnType<typeof setup>>,
+  id = "00000000-0000-4000-8000-000000000099",
+) {
+  const now = new Date();
+  state.platformStore.plans.set(id, {
+    id,
+    code: "INITIAL",
+    name: "Initial",
+    description: null,
+    entitlements: {},
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  return id;
+}
+
 async function setupDirectoryAccess() {
   const state = await setupWithPermissionOverride("PLATFORM_OWNER");
   for (const session of state.identityStore.sessions.values()) {
@@ -164,40 +182,33 @@ async function setupWithPermissionOverride(
 }
 
 describe("platform administration security and operations", () => {
-  it.each([
-    "PLATFORM_OWNER",
-    "PLATFORM_ADMINISTRATOR",
-    "PLATFORM_SECURITY_ADMINISTRATOR",
-    "PLATFORM_SUPPORT",
-  ] as const)("denies unapproved platform capabilities for %s", async (role) => {
-    const state = await setup(true, role);
+  it("keeps Platform Owner read-only for Schools at the API boundary", async () => {
+    const state = await setup(true, "PLATFORM_OWNER");
     for (const session of state.identityStore.sessions.values()) {
       session.mfaVerifiedAt = new Date();
     }
 
-    const protectedServiceMethods = [
-      vi.spyOn(state.platformService, "getSummary"),
-      vi.spyOn(state.platformService, "listPlatformAdmins"),
-      vi.spyOn(state.platformService, "listSchools"),
-      vi.spyOn(state.platformService, "listPlans"),
-      vi.spyOn(state.platformService, "listAuditEvents"),
-      vi.spyOn(state.platformService, "getTotpStatus"),
-      vi.spyOn(state.platformService, "startTotpEnrollment"),
-      vi.spyOn(state.platformService, "completeTotpEnrollment"),
-      vi.spyOn(state.platformService, "verifyTotp"),
-      vi.spyOn(state.platformService, "createSchool"),
-      vi.spyOn(state.platformService, "createPlan"),
-      vi.spyOn(state.platformService, "assignPlan"),
-      vi.spyOn(state.platformService, "endSubscription"),
-    ];
     const schoolId = "00000000-0000-4000-8000-000000000001";
-    const planId = "00000000-0000-4000-8000-000000000002";
-    const denied = await Promise.all([
-      request(state.app).get("/api/v1/platform/access").set("Cookie", state.cookie),
-      request(state.app).get("/api/v1/platform/summary").set("Cookie", state.cookie),
-      request(state.app).get("/api/v1/platform/admins").set("Cookie", state.cookie),
-      request(state.app).get("/api/v1/platform/schools").set("Cookie", state.cookie),
-      request(state.app).get(`/api/v1/platform/schools/${schoolId}`).set("Cookie", state.cookie),
+    state.platformStore.schools.set(schoolId, {
+      id: schoolId,
+      name: "Read-only School",
+      contactEmail: null,
+      contactPhone: null,
+      status: "SUSPENDED",
+      createdAt: new Date("2026-10-20T00:00:00.000Z"),
+      updatedAt: new Date("2026-10-20T00:00:00.000Z"),
+    });
+
+    const list = await request(state.app)
+      .get("/api/v1/platform/schools")
+      .set("Cookie", state.cookie);
+    const details = await request(state.app)
+      .get(`/api/v1/platform/schools/${schoolId}`)
+      .set("Cookie", state.cookie);
+    expect(list.status).toBe(200);
+    expect(details.status).toBe(200);
+
+    const deniedWrites = await Promise.all([
       request(state.app)
         .post("/api/v1/platform/schools")
         .set("Cookie", state.cookie)
@@ -212,64 +223,405 @@ describe("platform administration security and operations", () => {
         .patch(`/api/v1/platform/schools/${schoolId}/status`)
         .set("Cookie", state.cookie)
         .set("X-CSRF-Token", state.session.csrfToken)
-        .send({ status: "SUSPENDED", reason: "Denied status change" }),
+        .send({ status: "ACTIVE", reason: "Denied lifecycle update" }),
+      request(state.app)
+        .patch(`/api/v1/platform/schools/${schoolId}/registration`)
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ registration: { county: "Nairobi" } }),
+      request(state.app)
+        .post(`/api/v1/platform/schools/${schoolId}/registration/submit`)
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken),
+      request(state.app)
+        .post(`/api/v1/platform/schools/${schoolId}/registration/review`)
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ action: "START_REVIEW" }),
+      request(state.app)
+        .put(`/api/v1/platform/schools/${schoolId}/registration/checklist/SCHOOL_DETAILS_CONFIRMED`)
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ outcome: "VERIFIED" }),
+      request(state.app)
+        .put(`/api/v1/platform/schools/${schoolId}/registration/regulatory-verification`)
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ outcome: "VERIFIED" }),
       request(state.app)
         .post(`/api/v1/platform/schools/${schoolId}/reopen`)
         .set("Cookie", state.cookie)
-        .set("X-CSRF-Token", state.session.csrfToken)
-        .send({ confirmed: true, reason: "Denied reopening" }),
-      request(state.app).get("/api/v1/platform/plans").set("Cookie", state.cookie),
-      request(state.app)
-        .post("/api/v1/platform/plans")
-        .set("Cookie", state.cookie)
-        .set("X-CSRF-Token", state.session.csrfToken)
-        .send({ code: "BASIC", name: "Basic", entitlements: {} }),
-      request(state.app)
-        .patch(`/api/v1/platform/plans/${planId}`)
-        .set("Cookie", state.cookie)
-        .set("X-CSRF-Token", state.session.csrfToken)
-        .send({ name: "Denied update" }),
-      request(state.app)
-        .patch(`/api/v1/platform/plans/${planId}`)
-        .set("Cookie", state.cookie)
-        .set("X-CSRF-Token", state.session.csrfToken)
-        .send({ active: false }),
-      request(state.app)
-        .get(`/api/v1/platform/schools/${schoolId}/subscriptions`)
-        .set("Cookie", state.cookie),
-      request(state.app)
-        .put(`/api/v1/platform/schools/${schoolId}/subscription`)
-        .set("Cookie", state.cookie)
-        .set("X-CSRF-Token", state.session.csrfToken)
-        .send({ planId }),
-      request(state.app)
-        .post(`/api/v1/platform/schools/${schoolId}/subscription/end`)
-        .set("Cookie", state.cookie)
         .set("X-CSRF-Token", state.session.csrfToken),
-      request(state.app).get("/api/v1/platform/audit-events").set("Cookie", state.cookie),
-      request(state.app).get("/api/v1/platform/mfa/status").set("Cookie", state.cookie),
-      request(state.app)
-        .post("/api/v1/platform/mfa/enrollment")
-        .set("Cookie", state.cookie)
-        .set("X-CSRF-Token", state.session.csrfToken)
-        .send({ password: "Correct Horse Battery Staple" }),
-      request(state.app)
-        .post("/api/v1/platform/mfa/enrollment/confirm")
-        .set("Cookie", state.cookie)
-        .set("X-CSRF-Token", state.session.csrfToken)
-        .send({ code: "123456" }),
-      request(state.app)
-        .post("/api/v1/platform/mfa/verify")
-        .set("Cookie", state.cookie)
-        .set("X-CSRF-Token", state.session.csrfToken)
-        .send({ code: "123456" }),
     ]);
 
-    expect(denied.map((response) => response.status)).toEqual(Array(denied.length).fill(403));
-    for (const method of protectedServiceMethods) {
-      expect(method).not.toHaveBeenCalled();
-    }
+    expect(deniedWrites.map((response) => response.status)).toEqual(Array(9).fill(403));
+    expect(state.platformStore.auditEvents).toHaveLength(0);
+    expect(state.platformStore.schools.get(schoolId)?.status).toBe("SUSPENDED");
   });
+
+  it("retains Platform Administrator School management at the API boundary", async () => {
+    const state = await setup(true, "PLATFORM_ADMINISTRATOR");
+    for (const session of state.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+
+    const planId = addActivePlan(state);
+    const created = await request(state.app)
+      .post("/api/v1/platform/schools")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ name: "Managed School", planId });
+    expect(created.status).toBe(201);
+    expect(created.body.data.status).toBe("SUSPENDED");
+    const schoolId = created.body.data.id as string;
+    expect(state.platformStore.registrations.get(schoolId)?.registration.workflowStatus).toBe(
+      "DRAFT",
+    );
+    expect(state.platformStore.subscriptions[0]?.planId).toBe(planId);
+
+    const updated = await request(state.app)
+      .patch(`/api/v1/platform/schools/${schoolId}`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ name: "Managed School Updated" });
+    expect(updated.status).toBe(200);
+
+    const activated = await request(state.app)
+      .patch(`/api/v1/platform/schools/${schoolId}/status`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ status: "ACTIVE", reason: "Approved launch" });
+    expect(activated.status).toBe(200);
+    expect(activated.body.data.status).toBe("ACTIVE");
+
+    const reopen = await request(state.app)
+      .post(`/api/v1/platform/schools/${schoolId}/reopen`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken);
+    expect(reopen.status).toBe(409);
+    expect(state.platformStore.auditEvents.map((event) => event.eventType)).toEqual([
+      "PLATFORM_SCHOOL_CREATED",
+      "PLATFORM_SUBSCRIPTION_ASSIGNED",
+      "PLATFORM_SCHOOL_REGISTRATION_DRAFT_CREATED",
+      "PLATFORM_SCHOOL_UPDATED",
+      "PLATFORM_SCHOOL_STATUS_CHANGED",
+    ]);
+  });
+
+  it("supports the registration review flow without activating the School tenant", async () => {
+    const state = await setup(true, "PLATFORM_ADMINISTRATOR");
+    for (const session of state.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+    const planId = addActivePlan(state);
+    const created = await request(state.app)
+      .post("/api/v1/platform/schools")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ name: "Mwangaza Ridge Academy", contactPhone: "+254700000001", planId });
+    expect(created.status).toBe(201);
+    const schoolId = created.body.data.id as string;
+    expect(created.body.data.status).toBe("SUSPENDED");
+
+    const incompleteDraft = await request(state.app)
+      .get(`/api/v1/platform/schools/${schoolId}/registration`)
+      .set("Cookie", state.cookie);
+    expect(incompleteDraft.status).toBe(200);
+    expect(incompleteDraft.body.data.registration.workflowStatus).toBe("DRAFT");
+    const prematureSubmit = await request(state.app)
+      .post(`/api/v1/platform/schools/${schoolId}/registration/submit`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken);
+    expect(prematureSubmit.status).toBe(422);
+    expect(state.platformStore.registrations.get(schoolId)?.registration.workflowStatus).toBe(
+      "DRAFT",
+    );
+
+    const saved = await request(state.app)
+      .patch(`/api/v1/platform/schools/${schoolId}/registration`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({
+        registration: {
+          ownership: "PRIVATE",
+          schoolType: "DAY",
+          county: "Nairobi",
+          subCounty: "Westlands",
+          physicalLocation: "Example location",
+          ownerOrSponsor: "Mwangaza Education Trust",
+          headteacherFullName: "Jane Example",
+          headteacherPhone: "+254700000002",
+          primaryContactPerson: "John Example",
+          primaryContactPhone: "+254700000003",
+          regulatory: { status: "PENDING" },
+        },
+      });
+
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.school.contactPhone).toBe("+254700000001");
+    expect(saved.body.data.registration.primaryContactPhone).toBe("+254700000003");
+
+    const submitted = await request(state.app)
+      .post(`/api/v1/platform/schools/${schoolId}/registration/submit`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken);
+    expect(submitted.status).toBe(200);
+    expect(submitted.body.data.registration.workflowStatus).toBe("SUBMITTED");
+
+    const started = await request(state.app)
+      .post(`/api/v1/platform/schools/${schoolId}/registration/review`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ action: "START_REVIEW" });
+    expect(started.body.data.registration.workflowStatus).toBe("UNDER_REVIEW");
+
+    for (const itemKey of ["SCHOOL_DETAILS_CONFIRMED", "REGULATORY_STATUS_RECORDED"]) {
+      const verified = await request(state.app)
+        .put(`/api/v1/platform/schools/${schoolId}/registration/checklist/${itemKey}`)
+        .set("Cookie", state.cookie)
+        .set("X-CSRF-Token", state.session.csrfToken)
+        .send({ outcome: "VERIFIED" });
+      expect(verified.status).toBe(200);
+    }
+
+    const regulatoryReview = await request(state.app)
+      .put(`/api/v1/platform/schools/${schoolId}/registration/regulatory-verification`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ outcome: "VERIFIED", comments: "Details cross-checked." });
+    expect(regulatoryReview.status).toBe(200);
+    expect(regulatoryReview.body.data.registration.regulatoryRecord.status).toBe("PENDING");
+    expect(regulatoryReview.body.data.registration.regulatoryRecord.verificationOutcome).toBe(
+      "VERIFIED",
+    );
+
+    const approved = await request(state.app)
+      .post(`/api/v1/platform/schools/${schoolId}/registration/review`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ action: "APPROVE", comments: "Elimara internal review complete." });
+    expect(approved.status).toBe(200);
+    expect(approved.body.data.registration.workflowStatus).toBe("APPROVED");
+    expect(approved.body.data.school.status).toBe("SUSPENDED");
+    expect(approved.body.data.registration.decisions).toHaveLength(4);
+    expect(state.platformStore.auditEvents.map((event) => event.eventType)).toContain(
+      "PLATFORM_SCHOOL_REGISTRATION_REVIEWED",
+    );
+  });
+
+  it("requires an active plan and leaves no onboarding records when assignment fails", async () => {
+    const state = await setup(true, "PLATFORM_ADMINISTRATOR");
+    for (const session of state.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+
+    const missingName = await request(state.app)
+      .post("/api/v1/platform/schools")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ planId: "00000000-0000-4000-8000-000000000099" });
+    expect(missingName.status).toBe(400);
+
+    const missingPlan = await request(state.app)
+      .post("/api/v1/platform/schools")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ name: "Planless School", planId: "00000000-0000-4000-8000-000000000098" });
+    expect(missingPlan.status).toBe(404);
+    expect(state.platformStore.schools.size).toBe(0);
+
+    const inactivePlanId = addActivePlan(state);
+    const inactivePlanRecord = state.platformStore.plans.get(inactivePlanId);
+    if (!inactivePlanRecord) throw new Error("The test plan was not stored.");
+    inactivePlanRecord.active = false;
+    const inactivePlan = await request(state.app)
+      .post("/api/v1/platform/schools")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ name: "Inactive Plan School", planId: inactivePlanId });
+    expect(inactivePlan.status).toBe(409);
+    expect(state.platformStore.schools.size).toBe(0);
+
+    const planId = addActivePlan(state);
+    state.platformStore.failPlanAssignment = true;
+    const failedAssignment = await request(state.app)
+      .post("/api/v1/platform/schools")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ name: "Rollback School", planId });
+    expect(failedAssignment.status).toBe(409);
+    expect(state.platformStore.schools.size).toBe(0);
+    expect(state.platformStore.registrations.size).toBe(0);
+    expect(state.platformStore.subscriptions).toHaveLength(0);
+    expect(state.platformStore.auditEvents).toHaveLength(0);
+  });
+
+  it.each(["PLATFORM_SECURITY_ADMINISTRATOR", "PLATFORM_ANALYST", "PLATFORM_SUPPORT"] as const)(
+    "denies School writes to %s",
+    async (role) => {
+      const state = await setup(true, role);
+      for (const session of state.identityStore.sessions.values()) {
+        session.mfaVerifiedAt = new Date();
+      }
+      const schoolId = "00000000-0000-4000-8000-000000000001";
+
+      const deniedWrites = await Promise.all([
+        request(state.app)
+          .post("/api/v1/platform/schools")
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ name: "Denied school" }),
+        request(state.app)
+          .patch(`/api/v1/platform/schools/${schoolId}`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ name: "Denied update" }),
+        request(state.app)
+          .patch(`/api/v1/platform/schools/${schoolId}/status`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ status: "SUSPENDED", reason: "Denied lifecycle update" }),
+        request(state.app)
+          .patch(`/api/v1/platform/schools/${schoolId}/registration`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ registration: { county: "Nairobi" } }),
+        request(state.app)
+          .post(`/api/v1/platform/schools/${schoolId}/registration/submit`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken),
+        request(state.app)
+          .post(`/api/v1/platform/schools/${schoolId}/registration/review`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ action: "START_REVIEW" }),
+        request(state.app)
+          .put(
+            `/api/v1/platform/schools/${schoolId}/registration/checklist/SCHOOL_DETAILS_CONFIRMED`,
+          )
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ outcome: "VERIFIED" }),
+        request(state.app)
+          .put(`/api/v1/platform/schools/${schoolId}/registration/regulatory-verification`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ outcome: "VERIFIED" }),
+        request(state.app)
+          .post(`/api/v1/platform/schools/${schoolId}/reopen`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken),
+      ]);
+
+      expect(deniedWrites.map((response) => response.status)).toEqual(Array(9).fill(403));
+      expect(state.platformStore.auditEvents).toHaveLength(0);
+    },
+  );
+
+  it.each(["PLATFORM_SECURITY_ADMINISTRATOR", "PLATFORM_SUPPORT"] as const)(
+    "denies unapproved platform capabilities for %s",
+    async (role) => {
+      const state = await setup(true, role);
+      for (const session of state.identityStore.sessions.values()) {
+        session.mfaVerifiedAt = new Date();
+      }
+
+      const protectedServiceMethods = [
+        vi.spyOn(state.platformService, "getSummary"),
+        vi.spyOn(state.platformService, "listPlatformAdmins"),
+        vi.spyOn(state.platformService, "listSchools"),
+        vi.spyOn(state.platformService, "listPlans"),
+        vi.spyOn(state.platformService, "listAuditEvents"),
+        vi.spyOn(state.platformService, "getTotpStatus"),
+        vi.spyOn(state.platformService, "startTotpEnrollment"),
+        vi.spyOn(state.platformService, "completeTotpEnrollment"),
+        vi.spyOn(state.platformService, "verifyTotp"),
+        vi.spyOn(state.platformService, "createSchool"),
+        vi.spyOn(state.platformService, "createPlan"),
+        vi.spyOn(state.platformService, "assignPlan"),
+        vi.spyOn(state.platformService, "endSubscription"),
+      ];
+      const schoolId = "00000000-0000-4000-8000-000000000001";
+      const planId = "00000000-0000-4000-8000-000000000002";
+      const denied = await Promise.all([
+        request(state.app).get("/api/v1/platform/access").set("Cookie", state.cookie),
+        request(state.app).get("/api/v1/platform/summary").set("Cookie", state.cookie),
+        request(state.app).get("/api/v1/platform/admins").set("Cookie", state.cookie),
+        request(state.app).get("/api/v1/platform/schools").set("Cookie", state.cookie),
+        request(state.app).get(`/api/v1/platform/schools/${schoolId}`).set("Cookie", state.cookie),
+        request(state.app)
+          .post("/api/v1/platform/schools")
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ name: "Denied school" }),
+        request(state.app)
+          .patch(`/api/v1/platform/schools/${schoolId}`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ name: "Denied update" }),
+        request(state.app)
+          .patch(`/api/v1/platform/schools/${schoolId}/status`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ status: "SUSPENDED", reason: "Denied status change" }),
+        request(state.app)
+          .post(`/api/v1/platform/schools/${schoolId}/reopen`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ confirmed: true, reason: "Denied reopening" }),
+        request(state.app).get("/api/v1/platform/plans").set("Cookie", state.cookie),
+        request(state.app)
+          .post("/api/v1/platform/plans")
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ code: "BASIC", name: "Basic", entitlements: {} }),
+        request(state.app)
+          .patch(`/api/v1/platform/plans/${planId}`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ name: "Denied update" }),
+        request(state.app)
+          .patch(`/api/v1/platform/plans/${planId}`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ active: false }),
+        request(state.app)
+          .get(`/api/v1/platform/schools/${schoolId}/subscriptions`)
+          .set("Cookie", state.cookie),
+        request(state.app)
+          .put(`/api/v1/platform/schools/${schoolId}/subscription`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ planId }),
+        request(state.app)
+          .post(`/api/v1/platform/schools/${schoolId}/subscription/end`)
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken),
+        request(state.app).get("/api/v1/platform/audit-events").set("Cookie", state.cookie),
+        request(state.app).get("/api/v1/platform/mfa/status").set("Cookie", state.cookie),
+        request(state.app)
+          .post("/api/v1/platform/mfa/enrollment")
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ password: "Correct Horse Battery Staple" }),
+        request(state.app)
+          .post("/api/v1/platform/mfa/enrollment/confirm")
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ code: "123456" }),
+        request(state.app)
+          .post("/api/v1/platform/mfa/verify")
+          .set("Cookie", state.cookie)
+          .set("X-CSRF-Token", state.session.csrfToken)
+          .send({ code: "123456" }),
+      ]);
+
+      expect(denied.map((response) => response.status)).toEqual(Array(denied.length).fill(403));
+      for (const method of protectedServiceMethods) {
+        expect(method).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it("searches schools by name, contact email, and contact phone with status and pagination", async () => {
     const state = await setupWithPermissionOverride();
@@ -474,7 +826,7 @@ describe("platform administration security and operations", () => {
       .get("/api/v1/platform/summary")
       .set("Cookie", admin.cookie);
     expect(needsMfa.status).toBe(403);
-    expect(needsMfa.body.error.code).toBe("FORBIDDEN");
+    expect(needsMfa.body.error.code).toBe("PLATFORM_MFA_REQUIRED");
   });
 
   it("requires CSRF protection and password confirmation for first-factor enrollment", async () => {
@@ -974,11 +1326,24 @@ describe("platform administration security and operations", () => {
       .send({ code: actualCode });
     expect(replayedCode.status).toBe(401);
 
+    const planResponse = await request(state.app)
+      .post("/api/v1/platform/plans")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({
+        code: "STANDARD",
+        name: "Standard",
+        entitlements: { modules: "basic", max_staff: 20 },
+      });
+    expect(planResponse.status).toBe(201);
+    expect(planResponse.body.data).not.toHaveProperty("price");
+    const planId = planResponse.body.data.id as string;
+
     const schoolResponse = await request(state.app)
       .post("/api/v1/platform/schools")
       .set("Cookie", state.cookie)
       .set("X-CSRF-Token", state.session.csrfToken)
-      .send({ name: "Example School", contactEmail: "office@example.test" });
+      .send({ name: "Example School", contactEmail: "office@example.test", planId });
     expect(schoolResponse.status).toBe(201);
     const school = schoolResponse.body.data;
     expect(school.status).toBe("SUSPENDED");
@@ -999,19 +1364,6 @@ describe("platform administration security and operations", () => {
       .set("X-CSRF-Token", state.session.csrfToken)
       .send({});
     expect(emptySchoolUpdate.status).toBe(400);
-
-    const planResponse = await request(state.app)
-      .post("/api/v1/platform/plans")
-      .set("Cookie", state.cookie)
-      .set("X-CSRF-Token", state.session.csrfToken)
-      .send({
-        code: "STANDARD",
-        name: "Standard",
-        entitlements: { modules: "basic", max_staff: 20 },
-      });
-    expect(planResponse.status).toBe(201);
-    expect(planResponse.body.data).not.toHaveProperty("price");
-    const planId = planResponse.body.data.id as string;
 
     const assigned = await request(state.app)
       .put(`/api/v1/platform/schools/${school.id}/subscription`)

@@ -3,9 +3,9 @@ import { parseEnvironment } from "../../config/env.js";
 import { ApiError } from "../../http/errors/api-error.js";
 import {
   hasPlatformPermission,
-  platformAuditEventAllowlist,
   type PlatformPermission,
   type PlatformRole,
+  platformAuditEventAllowlist,
 } from "../authorization/platform-permissions.js";
 import { AuthService } from "../identity/auth-service.js";
 import type { PasswordHasher } from "../identity/identity-store.js";
@@ -66,9 +66,7 @@ function activeMfaRecord() {
   };
 }
 
-async function setup(
-  role: PlatformRole = "PLATFORM_ADMINISTRATOR",
-) {
+async function setup(role: PlatformRole = "PLATFORM_ADMINISTRATOR") {
   const identityStore = new FakeIdentityStore();
   identityStore.users.set(user.id, { ...user });
   identityStore.platformAdmins.add(user.id);
@@ -156,6 +154,29 @@ describe("platform administration service authorization", () => {
     );
   });
 
+  it("requires both School creation and subscription assignment permissions", async () => {
+    const state = await setup();
+    const permissionCheck = vi
+      .spyOn(state.authService, "requirePlatformSessionPermission")
+      .mockImplementation(async (session, permission) => {
+        if (permission === "platform.schools.create") {
+          return { session, role: "PLATFORM_ADMINISTRATOR" };
+        }
+        throw new ApiError(403, "FORBIDDEN", "Permission denied.");
+      });
+
+    await expect(
+      state.service.createSchool(state.context, {
+        name: "School",
+        planId: "00000000-0000-4000-8000-000000000001",
+      }),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(permissionCheck.mock.calls.map((call) => call[1])).toEqual([
+      "platform.schools.create",
+      "platform.subscriptions.assign",
+    ]);
+  });
+
   it("requests the exact permission for every protected service operation", async () => {
     const state = await setup();
     const directoryPermissionByRole = {
@@ -187,19 +208,30 @@ describe("platform administration service authorization", () => {
       },
       {
         permission: "platform.schools.create",
-        invoke: () => state.service.createSchool(state.context, { name: "School" }),
+        invoke: () =>
+          state.service.createSchool(state.context, {
+            name: "School",
+            planId: "00000000-0000-4000-8000-000000000001",
+          }),
       },
       {
         permission: "platform.schools.update",
-        invoke: () => state.service.updateSchool(state.context, { schoolId: "school", name: "Updated" }),
+        invoke: () =>
+          state.service.updateSchool(state.context, { schoolId: "school", name: "Updated" }),
       },
       {
         permission: "platform.schools.status.change",
-        invoke: () => state.service.changeSchoolStatus(state.context, { schoolId: "school", status: "ACTIVE", reason: "Reason" }),
+        invoke: () =>
+          state.service.changeSchoolStatus(state.context, {
+            schoolId: "school",
+            status: "ACTIVE",
+            reason: "Reason",
+          }),
       },
       {
         permission: "platform.schools.status.change",
-        invoke: () => state.service.reopenClosedSchool(state.context, { schoolId: "school", reason: "Reason" }),
+        invoke: () =>
+          state.service.reopenClosedSchool(state.context, { schoolId: "school", reason: "Reason" }),
       },
       {
         permission: "platform.plans.read",
@@ -211,7 +243,12 @@ describe("platform administration service authorization", () => {
       },
       {
         permission: "platform.plans.create",
-        invoke: () => state.service.createPlan(state.context, { code: "BASIC", name: "Basic", entitlements: {} }),
+        invoke: () =>
+          state.service.createPlan(state.context, {
+            code: "BASIC",
+            name: "Basic",
+            entitlements: {},
+          }),
       },
       {
         permission: "platform.plans.update",
@@ -223,11 +260,13 @@ describe("platform administration service authorization", () => {
       },
       {
         permission: "platform.subscriptions.read",
-        invoke: () => state.service.listSubscriptions(state.context, "school", { limit: 1, offset: 0 }),
+        invoke: () =>
+          state.service.listSubscriptions(state.context, "school", { limit: 1, offset: 0 }),
       },
       {
         permission: "platform.subscriptions.assign",
-        invoke: () => state.service.assignPlan(state.context, { schoolId: "school", planId: "plan" }),
+        invoke: () =>
+          state.service.assignPlan(state.context, { schoolId: "school", planId: "plan" }),
       },
       {
         permission: "platform.subscriptions.end",

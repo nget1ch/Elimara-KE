@@ -35,6 +35,18 @@ import {
   totpProvisioningUri,
 } from "./totp.js";
 
+type RegistrationDraftStoreInput = Parameters<
+  PlatformAdminStore["updateSchoolRegistrationDraft"]
+>[0];
+type RegistrationReviewStoreInput = Parameters<PlatformAdminStore["reviewSchoolRegistration"]>[0];
+type RegistrationChecklistStoreInput = Parameters<
+  PlatformAdminStore["updateSchoolRegistrationChecklist"]
+>[0];
+type RegulatoryVerificationStoreInput = Parameters<
+  PlatformAdminStore["updateSchoolRegulatoryVerification"]
+>[0];
+type RegistrationStoreResult = Awaited<ReturnType<PlatformAdminStore["getSchoolRegistration"]>>;
+
 const mfaAttemptLimitByIdentity = 10;
 const mfaAttemptLimitByAddress = 60;
 
@@ -80,6 +92,12 @@ export class PlatformAdminService {
     input: Omit<CreatePlatformSchoolInput, "actorUserId" | "requestId">,
   ) {
     const { session } = await this.requirePermission(context, "platform.schools.create");
+    await this.requirePermission(context, "platform.subscriptions.assign");
+    const plan = await this.store.getPlan(input.planId);
+    if (!plan) throw notFound("PLAN_NOT_FOUND", "The subscription plan was not found.");
+    if (!plan.active) {
+      throw new ApiError(409, "PLAN_INACTIVE", "An inactive plan cannot be assigned.");
+    }
     return this.run(() =>
       this.store.createSchool({
         ...input,
@@ -87,6 +105,103 @@ export class PlatformAdminService {
         requestId: context.requestId,
       }),
     );
+  }
+
+  async getSchoolRegistration(
+    context: PlatformAdminRequestContext,
+    schoolId: string,
+  ): Promise<NonNullable<RegistrationStoreResult>> {
+    await this.requirePermission(context, "platform.schools.read");
+    const registration = await this.store.getSchoolRegistration(schoolId);
+    if (!registration)
+      throw notFound("SCHOOL_REGISTRATION_NOT_FOUND", "The registration was not found.");
+    return registration;
+  }
+
+  async updateSchoolRegistrationDraft(
+    context: PlatformAdminRequestContext,
+    input: Omit<RegistrationDraftStoreInput, "actorUserId" | "requestId">,
+  ): Promise<NonNullable<RegistrationStoreResult>> {
+    const { session } = await this.requirePermission(context, "platform.schools.update");
+    return this.run(async () => {
+      const registration = await this.store.updateSchoolRegistrationDraft({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      });
+      if (!registration)
+        throw notFound("SCHOOL_REGISTRATION_NOT_FOUND", "An editable draft was not found.");
+      return registration;
+    });
+  }
+
+  async submitSchoolRegistration(
+    context: PlatformAdminRequestContext,
+    schoolId: string,
+  ): Promise<NonNullable<RegistrationStoreResult>> {
+    return this.run(async (): Promise<NonNullable<RegistrationStoreResult>> => {
+      const { session } = await this.requirePermission(context, "platform.schools.update");
+      const registration = await this.store.submitSchoolRegistration({
+        schoolId,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      });
+      if (!registration)
+        throw notFound("SCHOOL_REGISTRATION_NOT_FOUND", "The registration was not found.");
+      return registration;
+    });
+  }
+
+  async reviewSchoolRegistration(
+    context: PlatformAdminRequestContext,
+    input: Omit<RegistrationReviewStoreInput, "actorUserId" | "requestId">,
+  ): Promise<NonNullable<RegistrationStoreResult>> {
+    const { session } = await this.requirePermission(context, "platform.schools.update");
+    return this.run(async () => {
+      const registration = await this.store.reviewSchoolRegistration({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      });
+      if (!registration)
+        throw notFound("SCHOOL_REGISTRATION_NOT_FOUND", "The registration was not found.");
+      return registration;
+    });
+  }
+
+  async updateSchoolRegistrationChecklist(
+    context: PlatformAdminRequestContext,
+    input: Omit<RegistrationChecklistStoreInput, "actorUserId" | "requestId">,
+  ): Promise<NonNullable<RegistrationStoreResult>> {
+    const { session } = await this.requirePermission(context, "platform.schools.update");
+    return this.run(async () => {
+      const registration = await this.store.updateSchoolRegistrationChecklist({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      });
+      if (!registration)
+        throw notFound("CHECKLIST_ITEM_NOT_FOUND", "The checklist item was not found.");
+      return registration;
+    });
+  }
+
+  async updateSchoolRegulatoryVerification(
+    context: PlatformAdminRequestContext,
+    input: Omit<RegulatoryVerificationStoreInput, "actorUserId" | "requestId">,
+  ): Promise<NonNullable<RegistrationStoreResult>> {
+    const { session } = await this.requirePermission(context, "platform.schools.update");
+    return this.run(async () => {
+      const registration = await this.store.updateSchoolRegulatoryVerification({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      });
+      if (!registration) {
+        throw notFound("REGULATORY_RECORD_NOT_FOUND", "The regulatory record was not found.");
+      }
+      return registration;
+    });
   }
 
   async updateSchool(
@@ -475,6 +590,8 @@ export class PlatformAdminService {
             throw forbidden();
           case "CONCURRENT_CHANGE":
             throw new ApiError(409, error.code, error.message);
+          case "VALIDATION_FAILED":
+            throw new ApiError(422, error.code, error.message);
         }
       }
       throw error;

@@ -13,6 +13,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { PlatformQueryError } from "@/components/superadmin/platform-query-error";
 import { EmptyState, LoadingState } from "@/components/ui/data-states";
 import { apiRequest } from "@/lib/api/client";
+import type { CreateSchoolRegistrationInput } from "@/components/superadmin/platform-school-registration-fields";
 import type { PlatformPage, PlatformSchool, PlatformSchoolStatus } from "@/lib/api/platform-types";
 
 const pageSize = 25;
@@ -56,7 +57,7 @@ export function SuperadminSchoolsPage() {
     retry: false,
   });
   const createSchool = useMutation({
-    mutationFn: (input: { name: string; contactEmail?: string; contactPhone?: string }) =>
+    mutationFn: (input: CreateSchoolRegistrationInput) =>
       apiRequest<{ data: PlatformSchool }>("/platform/schools", {
         method: "POST",
         body: input,
@@ -66,7 +67,7 @@ export function SuperadminSchoolsPage() {
       setStatusFilter("all");
       setOffset(0);
       setActionNotice(
-        "School created in suspended status. No account or school access was granted.",
+        "School registration draft created. The school remains suspended; no owner account or school access was granted.",
       );
       await queryClient.invalidateQueries({ queryKey: ["platform-schools"] });
       await queryClient.invalidateQueries({ queryKey: ["platform-summary"] });
@@ -139,8 +140,8 @@ export function SuperadminSchoolsPage() {
         }
         description={
           canManageSchools
-            ? "Manage school metadata and supported ACTIVE/SUSPENDED transitions. CLOSED records remain visible, but transitions to or from CLOSED are unavailable in Milestone 1."
-            : "Review school metadata. This control-plane view does not expose tenant student, staff, or financial records."
+            ? "Register schools, review registration workflows, manage school metadata, and manage supported ACTIVE/SUSPENDED transitions. CLOSED records remain visible, but transitions to or from CLOSED are unavailable in Milestone 1."
+            : "Review school metadata and registration information. This control-plane view does not expose tenant student, staff, or financial records."
         }
         eyebrow={<Badge variant="secondary">Platform tenant metadata</Badge>}
         title="Schools"
