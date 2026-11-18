@@ -14,6 +14,8 @@ import {
 import { useId, useState } from "react";
 import { useAuth } from "@/app/auth-provider";
 import { RequestError, RequestLoading } from "@/components/api/request-state";
+import { useClassScopedConfiguration } from "@/components/attendance/use-class-scoped-configuration";
+import { useAcademicPeriodSelection } from "@/components/dashboard/use-academic-period-selection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -246,28 +248,28 @@ export function AttendancePage() {
   // Data Queries
   // ---------------------------------------------------------------------------
 
-  // Academic Years
-  const yearsQuery = useSchoolList<AcademicYearRecord>("/academic-years", {
-    limit: 100,
-    status: "ACTIVE",
-  }, { enabled: canReadAttendance && canReadConfiguration });
-  const years = yearsQuery.data?.data ?? [];
-  const currentYear = years[0];
+  // Academic year: the shared selection (current year by default, a manual choice kept while it
+  // is still available). Attendance needs a year only, so no term list is requested.
+  const yearSelection = useAcademicPeriodSelection(canReadAttendance && canReadConfiguration, {
+    terms: false,
+  });
+  const currentYear = yearSelection.selectedYear;
+  const currentYearId = yearSelection.selectedYearId;
 
-  // Classes
+  function selectAcademicYear(yearId: string) {
+    yearSelection.selectYear(yearId);
+    // The class filter holds a class from the previous year's list.
+    setFilterClassId("ALL");
+  }
+
+  // Classes for the selected year; not requested until a year is selected, since the API requires
+  // one. Each year has its own cache entry, so another year's classes are never shown.
   const classesQuery = useSchoolList<AcademicClassRecord>("/classes", {
     limit: 100,
-    academicYearId: currentYear?.id,
+    academicYearId: currentYearId || undefined,
     status: "ACTIVE",
-  }, { enabled: canReadAttendance && canReadConfiguration });
+  }, { enabled: canReadAttendance && canReadConfiguration && Boolean(currentYearId) });
   const classes = classesQuery.data?.data ?? [];
-
-  // Streams
-  const streamsQuery = useSchoolList<ClassStreamRecord>("/streams", {
-    limit: 100,
-    status: "ACTIVE",
-  }, { enabled: canReadAttendance && canReadConfiguration });
-  const streams = streamsQuery.data?.data ?? [];
 
   // Active Students
   const studentsQuery = useSchoolList<StudentRecord>("/students", {
@@ -313,6 +315,18 @@ export function AttendancePage() {
   const activeRegister =
     registers.find((r) => r.id === selectedRegisterId) || registers[0] || null;
   const currentRegisterId = activeRegister?.id ?? null;
+
+  // Streams are requested per class, as the API requires, and only for classes of the selected
+  // year that the registers tab shows or filters by.
+  const yearClassIds = new Set(classes.map((academicClass) => academicClass.id));
+  const registerClassConfiguration = useClassScopedConfiguration(
+    [
+      ...registers.map((register) => register.classId ?? ""),
+      activeRegister?.classId ?? "",
+      filterClassId === "ALL" ? "" : filterClassId,
+    ].filter((classId) => yearClassIds.has(classId)),
+    canReadAttendance && canReadConfiguration,
+  );
   const attendeeQuery = activeRegister?.type === "STAFF_DAILY" ? staffQuery : studentsQuery;
 
   // Records for active register
@@ -338,18 +352,12 @@ export function AttendancePage() {
     { enabled: canReadAttendance && canReadConfiguration },
   );
   const subjects = subjectsQuery.data?.data ?? [];
-  const classSubjectsQuery = useSchoolList<ClassSubjectRecord>("/class-subjects", {
-    limit: 200,
-    status: "ACTIVE",
-  }, { enabled: canReadAttendance && canReadConfiguration });
-  const classSubjects = classSubjectsQuery.data?.data ?? [];
 
   // ---------------------------------------------------------------------------
   // Lookup Maps
   // ---------------------------------------------------------------------------
 
   const classMap = new Map(classes.map((c) => [c.id, c.name]));
-  const streamMap = new Map(streams.map((s) => [s.id, s.name]));
   const staffMap = new Map(
     staffList.map((st) => [
       st.id,
@@ -359,9 +367,6 @@ export function AttendancePage() {
   const reasonMap = new Map(reasons.map((r) => [r.id, r.name]));
   const periodMap = new Map(periods.map((p) => [p.id, p]));
   const subjectMap = new Map(subjects.map((s) => [s.id, s.name]));
-  const classSubjectMap = new Map(
-    classSubjects.map((cs) => [cs.id, subjectMap.get(cs.subjectId) ?? "Subject"]),
-  );
 
   // ---------------------------------------------------------------------------
   // Mutations
@@ -487,8 +492,9 @@ export function AttendancePage() {
           <p className="text-sm font-medium text-primary">Daily Operations</p>
           <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">Attendance Registers</h2>
           <p className="text-sm leading-6 text-muted-foreground">
-            Take morning student daily roll calls, subject lesson attendance, staff presence, and
-            absence reports.
+            {canManageAttendance || canCorrectAttendance
+              ? "Take morning student daily roll calls, subject lesson attendance, staff presence, and absence reports."
+              : "Review student daily and lesson attendance registers, staff presence, and absence reports."}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -504,6 +510,55 @@ export function AttendancePage() {
           )}
         </div>
       </section>
+
+      {canReadConfiguration && (
+        <section aria-label="Academic year" className="space-y-2">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <label className="space-y-1.5 text-sm sm:w-72">
+              <span className="text-xs font-medium text-muted-foreground">Academic year</span>
+              <select
+                className="h-10 w-full rounded-md border border-input bg-background px-3"
+                disabled={yearSelection.years.length === 0}
+                onChange={(event) => selectAcademicYear(event.target.value)}
+                value={currentYearId}
+              >
+                {yearSelection.years.length === 0 && <option value="">No academic year</option>}
+                {yearSelection.years.map((year) => (
+                  <option key={year.id} value={year.id}>
+                    {year.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="text-xs leading-5 text-muted-foreground sm:pb-2.5">
+              Classes, lesson timetables, and new registers use the selected year.
+            </p>
+          </div>
+          {yearSelection.yearsQuery.isError ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <RequestError error={yearSelection.yearsQuery.error} />
+              <Button
+                disabled={yearSelection.yearsQuery.isFetching}
+                onClick={yearSelection.retryYears}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                Retry academic years
+              </Button>
+            </div>
+          ) : yearSelection.yearsQuery.isPending ? (
+            <p className="text-sm text-muted-foreground" role="status">
+              Loading academic years...
+            </p>
+          ) : yearSelection.years.length === 0 ? (
+            <p className="text-sm text-muted-foreground" role="status">
+              No active academic year is configured. Classes, lesson timetables, and new registers
+              need one.
+            </p>
+          ) : null}
+        </section>
+      )}
 
       {/* Tabs */}
       <div className="flex border-b border-border text-sm font-medium">
@@ -639,7 +694,7 @@ export function AttendancePage() {
                           ? "Staff Daily"
                           : reg.type === "STUDENT_LESSON"
                             ? `Lesson: ${classMap.get(reg.classId ?? "") ?? "Class"}`
-                            : `Class: ${classMap.get(reg.classId ?? "") ?? "Class"}${reg.streamId ? ` (${streamMap.get(reg.streamId)})` : ""}`;
+                            : `Class: ${classMap.get(reg.classId ?? "") ?? "Class"}${reg.streamId ? ` (${registerClassConfiguration.streamLabel(reg.streamId)})` : ""}`;
 
                       return (
                         <button
@@ -759,7 +814,7 @@ export function AttendancePage() {
                           ? "Staff Daily Roll Call"
                           : activeRegister.type === "STUDENT_LESSON"
                             ? `Lesson Attendance — ${classMap.get(activeRegister.classId ?? "") ?? "Class"}`
-                            : `Class Roll Call — ${classMap.get(activeRegister.classId ?? "") ?? "Class"}${activeRegister.streamId ? ` (${streamMap.get(activeRegister.streamId)})` : ""}`}
+                            : `Class Roll Call — ${classMap.get(activeRegister.classId ?? "") ?? "Class"}${activeRegister.streamId ? ` (${registerClassConfiguration.streamLabel(activeRegister.streamId)})` : ""}`}
                       </CardTitle>
                       <Badge
                         variant={activeRegister.status === "FINALIZED" ? "default" : "secondary"}
@@ -1192,7 +1247,6 @@ export function AttendancePage() {
           <LessonAttendanceWorkspace
             canManageAttendance={canManageAttendance}
             classMap={classMap}
-            classSubjectMap={classSubjectMap}
             currentYearId={currentYear?.id ?? ""}
             onSelectRegister={(regId) => {
               setSelectedRegisterId(regId);
@@ -1201,7 +1255,8 @@ export function AttendancePage() {
             periodMap={periodMap}
             schoolId={school?.id ?? ""}
             staffMap={staffMap}
-            streamMap={streamMap}
+            subjectMap={subjectMap}
+            yearClassIds={yearClassIds}
           />
         ) : (
           <UnauthorizedState
@@ -1246,7 +1301,6 @@ export function AttendancePage() {
             setIsCreateRegisterOpen(false);
           }}
           schoolId={school?.id ?? ""}
-          streams={streams}
         />
       )}
 
@@ -1296,14 +1350,12 @@ function CreateRegisterDialog({
   schoolId,
   academicYearId,
   classes,
-  streams,
   onClose,
   onSuccess,
 }: {
   schoolId: string;
   academicYearId: string;
   classes: AcademicClassRecord[];
-  streams: ClassStreamRecord[];
   onClose: () => void;
   onSuccess: (id: string) => void;
 }) {
@@ -1318,7 +1370,13 @@ function CreateRegisterDialog({
   const classInputId = useId();
   const streamInputId = useId();
 
-  const classStreams = streams.filter((s) => s.classId === classId);
+  // Streams for the chosen class only; staff registers have no class, so nothing is requested.
+  const classConfiguration = useClassScopedConfiguration(
+    type !== "STAFF_DAILY" && classId ? [classId] : [],
+    true,
+  );
+  const streamState = classConfiguration.streamsFor(classId);
+  const classStreams = streamState.records.filter((s) => s.status === "ACTIVE");
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -1428,6 +1486,24 @@ function CreateRegisterDialog({
                     </option>
                   ))}
                 </select>
+                {streamState.isPending ? (
+                  <span className="block text-xs text-muted-foreground" role="status">
+                    Loading streams...
+                  </span>
+                ) : streamState.isError ? (
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-destructive" role="alert">
+                      Streams could not be loaded. You can still create a whole-class register.
+                    </span>
+                    <Button onClick={streamState.retry} size="sm" type="button" variant="outline">
+                      Retry loading streams
+                    </Button>
+                  </span>
+                ) : classId && classStreams.length === 0 ? (
+                  <span className="block text-xs text-muted-foreground">
+                    This class has no active streams.
+                  </span>
+                ) : null}
               </label>
             </div>
           )}
@@ -1666,8 +1742,8 @@ function LessonAttendanceWorkspace({
   schoolId,
   currentYearId,
   classMap,
-  streamMap,
-  classSubjectMap,
+  subjectMap,
+  yearClassIds,
   staffMap,
   periodMap,
   onSelectRegister,
@@ -1676,8 +1752,8 @@ function LessonAttendanceWorkspace({
   schoolId: string;
   currentYearId: string;
   classMap: Map<string, string>;
-  streamMap: Map<string, string>;
-  classSubjectMap: Map<string, string>;
+  subjectMap: Map<string, string>;
+  yearClassIds: ReadonlySet<string>;
   staffMap: Map<string, string>;
   periodMap: Map<string, TimetablePeriodRecord>;
   onSelectRegister: (registerId: string) => void;
@@ -1715,6 +1791,11 @@ function LessonAttendanceWorkspace({
     { enabled: Boolean(publishedTimetable?.id) },
   );
   const lessons = (lessonsQuery.data?.data ?? []).filter((l) => l.weekday === currentWeekday);
+  // Streams and subjects for today's lessons, per class and only for the selected year's classes.
+  const lessonClassConfiguration = useClassScopedConfiguration(
+    lessons.map((lesson) => lesson.classId).filter((classId) => yearClassIds.has(classId)),
+    true,
+  );
 
   // Take Lesson Attendance Mutation
   const takeAttendanceMutation = useMutation({
@@ -1814,9 +1895,15 @@ function LessonAttendanceWorkspace({
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {lessons.map((lesson) => {
-                const subject = classSubjectMap.get(lesson.classSubjectAssignmentId) ?? "Subject";
+                const classSubject = lessonClassConfiguration.classSubject(
+                  lesson.classSubjectAssignmentId,
+                );
+                const subject =
+                  (classSubject && subjectMap.get(classSubject.subjectId)) ?? "Subject";
                 const className = classMap.get(lesson.classId) ?? "Class";
-                const streamName = lesson.streamId ? streamMap.get(lesson.streamId) : null;
+                const streamName = lesson.streamId
+                  ? lessonClassConfiguration.streamLabel(lesson.streamId)
+                  : null;
                 const teacher = staffMap.get(lesson.staffId) ?? "Teacher";
                 const startP = periodMap.get(lesson.startPeriodId);
                 const endP = periodMap.get(lesson.endPeriodId);

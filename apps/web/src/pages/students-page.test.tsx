@@ -84,7 +84,8 @@ describe("StudentsPage pagination", () => {
   it("loads subsequent student pages and resets pagination when search changes", async () => {
     renderStudentsPage();
     expect(
-      await screen.findByRole("heading", { name: "Registrar / Student Records" }),
+      // Read-only viewers see plain "Students" wording rather than the registrar title.
+      await screen.findByRole("heading", { name: "Students" }),
     ).toBeTruthy();
     expect(await screen.findByText("Showing 1–1 of 30 students.")).toBeTruthy();
 
@@ -107,6 +108,34 @@ describe("StudentsPage pagination", () => {
       expect.stringContaining("/students?limit=25&offset=0&q=Amina"),
       expect.any(Object),
     );
+  });
+
+  it("describes the student list as view-only for read-only viewers", async () => {
+    renderStudentsPage();
+
+    expect(await screen.findByRole("heading", { name: "Students" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Registrar / Student Records" })).toBeNull();
+    expect(screen.getByText("View enrolled students and their academic placements.")).toBeTruthy();
+    expect(screen.queryByText(/^Manage enrolled students/)).toBeNull();
+  });
+
+  it("keeps the registrar title and wording for viewers who can change student records", async () => {
+    useAuthMock.mockReturnValue({
+      school: {
+        id: "school-1",
+        permissions: ["students.profile.read", "students.profile.update"],
+      },
+    });
+    renderStudentsPage();
+
+    expect(
+      await screen.findByRole("heading", { name: "Registrar / Student Records" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Manage enrolled students, academic placements, and guardian directory relationships.",
+      ),
+    ).toBeTruthy();
   });
 
   it("uses the search term passed from the Registrar dashboard shortcut", async () => {

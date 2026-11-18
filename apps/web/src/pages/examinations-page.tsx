@@ -4,6 +4,11 @@ import { AssessmentEditor } from "@/components/examinations/assessment-editor";
 import { AssessmentLifecycle } from "@/components/examinations/assessment-lifecycle";
 import type { Assessment, AssessmentStatus } from "@/components/examinations/assessment-types";
 import { StudentReportCard } from "@/components/examinations/student-report-card";
+import { useAssessmentFilterOptions } from "@/components/examinations/use-assessment-filter-options";
+import {
+  type AssessmentReferenceNames,
+  useAssessmentReferenceNames,
+} from "@/components/examinations/use-assessment-reference-names";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -35,46 +40,93 @@ export function ExaminationsPage() {
   const [search, setSearch] = useState("");
   const [classId, setClassId] = useState("all");
   const [termId, setTermId] = useState("all");
+  const [offset, setOffset] = useState(0);
   const [actionMessage, setActionMessage] = useState<ActionMessage>(null);
   const canReadAssessments = Boolean(school?.permissions.includes("assessments.read"));
   const canManage = Boolean(school?.permissions.includes("assessments.manage"));
+  // Header wording only; each lifecycle action keeps its own permission check.
+  const canChangeAssessments =
+    canManage ||
+    [
+      "results.enter",
+      "results.correct",
+      "results.moderate",
+      "results.finalize",
+      "results.publish",
+    ].some((permission) => school?.permissions.includes(permission));
+  const canReadConfiguration =
+    canReadAssessments && Boolean(school?.permissions.includes("academics.configuration.read"));
+  // Status, class, and term are filtered by the server (GET /assessments); the API orders results
+  // by start date, name, and ID, so offset pages are stable.
   const assessments = useSchoolList<Assessment>(
     "/assessments",
     {
-      limit: 100,
-      offset: 0,
+      limit: assessmentPageSize,
+      offset,
       status: status === "all" ? undefined : status,
+      classId: classId === "all" ? undefined : classId,
+      termId: termId === "all" ? undefined : termId,
     },
     { enabled: canReadAssessments },
   );
 
   const loadedAssessments = assessments.data?.data ?? [];
-  const classIds = [...new Set(loadedAssessments.map(({ classId }) => classId))].sort();
-  const termIds = [...new Set(loadedAssessments.map(({ termId }) => termId))].sort();
+  const total = assessments.data?.meta.total ?? 0;
+  // Class, stream, and term names come from the academic configuration reads; without that
+  // permission no lookup is requested and numbered placeholders are shown instead of raw IDs.
+  const names = useAssessmentReferenceNames(loadedAssessments, canReadConfiguration);
+  const filterOptions = useAssessmentFilterOptions(canReadConfiguration);
+  const pageOptions = (ids: readonly string[], label: (id: string) => { label: string }) =>
+    [...new Set(ids)]
+      .map((id) => ({ id, label: label(id).label }))
+      .sort((left, right) => left.label.localeCompare(right.label));
+  // Without configuration access, options can only come from the loaded page; the selected value
+  // stays listed so the filter can always be seen and cleared.
+  const classOptions = filterOptions.available
+    ? filterOptions.classes
+    : pageOptions(
+        [...loadedAssessments.map((assessment) => assessment.classId), ...selected(classId)],
+        names.classLabel,
+      );
+  const termOptions = filterOptions.available
+    ? filterOptions.terms
+    : pageOptions(
+        [...loadedAssessments.map((assessment) => assessment.termId), ...selected(termId)],
+        names.termLabel,
+      );
+  const hasServerFilters = status !== "all" || classId !== "all" || termId !== "all";
+  // The API has no text search, so search narrows only the assessments on the current page.
   const searchTerm = search.trim().toLocaleLowerCase();
-  const visibleAssessments = loadedAssessments.filter((assessment) => {
-    const matchesSearch =
+  const visibleAssessments = loadedAssessments.filter(
+    (assessment) =>
       !searchTerm ||
       [
         assessment.name,
         assessment.subjectName,
+        names.classLabel(assessment.classId).label,
+        names.streamLabel(assessment.streamId).label,
+        names.termLabel(assessment.termId).label,
         assessment.classId,
         assessment.streamId ?? "",
         assessment.termId,
-      ].some((value) => value.toLocaleLowerCase().includes(searchTerm));
+      ].some((value) => value.toLocaleLowerCase().includes(searchTerm)),
+  );
+  const pageCount = Math.max(1, Math.ceil(total / assessmentPageSize));
+  const currentPage = Math.floor(offset / assessmentPageSize) + 1;
 
-    return (
-      matchesSearch &&
-      (classId === "all" || assessment.classId === classId) &&
-      (termId === "all" || assessment.termId === termId)
-    );
-  });
+  /** Applies a server-side filter change and returns to the first page. */
+  function changeFilter(update: () => void) {
+    update();
+    setOffset(0);
+  }
 
   function resetFilters() {
     setSearch("");
-    setStatus("all");
-    setClassId("all");
-    setTermId("all");
+    changeFilter(() => {
+      setStatus("all");
+      setClassId("all");
+      setTermId("all");
+    });
   }
 
   return (
@@ -85,8 +137,9 @@ export function ExaminationsPage() {
           Assessments and results
         </h1>
         <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
-          Review assessment schedules and result completion, manage verified result lifecycle
-          actions, and view published report cards for authorized school students.
+          {canChangeAssessments
+            ? "Review assessment schedules and result completion, manage verified result lifecycle actions, and view published report cards for authorized school students."
+            : "Review assessment schedules and result completion, and view published report cards for authorized school students."}
         </p>
       </section>
 
@@ -119,7 +172,7 @@ export function ExaminationsPage() {
                 autoComplete="off"
                 className={controlClassName}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Name, subject, class, stream, or term ID"
+                placeholder="Name, subject, class, stream, or term"
                 type="search"
                 value={search}
               />
@@ -129,9 +182,8 @@ export function ExaminationsPage() {
               <select
                 className={controlClassName}
                 onChange={(event) => {
-                  setStatus(event.target.value);
-                  setClassId("all");
-                  setTermId("all");
+                  const next = event.target.value;
+                  changeFilter(() => setStatus(next));
                 }}
                 value={status}
               >
@@ -147,13 +199,16 @@ export function ExaminationsPage() {
               <span className="text-xs font-medium text-muted-foreground">Class</span>
               <select
                 className={controlClassName}
-                onChange={(event) => setClassId(event.target.value)}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  changeFilter(() => setClassId(next));
+                }}
                 value={classId}
               >
                 <option value="all">All classes</option>
-                {classIds.map((id) => (
+                {classOptions.map(({ id, label }) => (
                   <option key={id} value={id}>
-                    {id}
+                    {label}
                   </option>
                 ))}
               </select>
@@ -162,18 +217,29 @@ export function ExaminationsPage() {
               <span className="text-xs font-medium text-muted-foreground">Academic term</span>
               <select
                 className={controlClassName}
-                onChange={(event) => setTermId(event.target.value)}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  changeFilter(() => setTermId(next));
+                }}
                 value={termId}
               >
                 <option value="all">All terms</option>
-                {termIds.map((id) => (
+                {termOptions.map(({ id, label }) => (
                   <option key={id} value={id}>
-                    {id}
+                    {label}
                   </option>
                 ))}
               </select>
             </label>
           </div>
+          {filterOptions.isError && (
+            <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+              <p role="alert">Class and term options could not be loaded.</p>
+              <Button onClick={filterOptions.retry} size="sm" type="button" variant="outline">
+                Retry filter options
+              </Button>
+            </div>
+          )}
 
           {!canReadAssessments ? (
             <UnauthorizedState
@@ -192,13 +258,13 @@ export function ExaminationsPage() {
               message="Assessments could not be loaded. Please try again."
               onRetry={() => void assessments.refetch()}
             />
-          ) : loadedAssessments.length === 0 ? (
+          ) : total === 0 && !hasServerFilters ? (
             <EmptyState
               className="min-h-40 justify-center"
               description="Assessments will appear here when they are available for this school."
               title="No assessments found"
             />
-          ) : visibleAssessments.length === 0 ? (
+          ) : total === 0 ? (
             <EmptyState
               action={
                 <Button className="mt-4" onClick={resetFilters} variant="outline">
@@ -206,24 +272,57 @@ export function ExaminationsPage() {
                 </Button>
               }
               className="min-h-40 justify-center"
-              description="Try another search term or adjust the selected filters."
+              description="No assessments match the selected status, class, and term."
               title="No matching assessments"
+            />
+          ) : loadedAssessments.length === 0 ? (
+            <EmptyState
+              action={
+                <Button className="mt-4" onClick={() => setOffset(0)} variant="outline">
+                  Go to first page
+                </Button>
+              }
+              className="min-h-40 justify-center"
+              description="This page has no assessments. The list may have changed since it was opened."
+              title="No assessments on this page"
             />
           ) : (
             <section aria-label="Assessment list" className="space-y-3">
-              <div aria-live="polite" className="text-xs text-muted-foreground">
-                Showing {visibleAssessments.length} of {loadedAssessments.length} loaded
-                assessments. The API reports {assessments.data.meta.total} matching the selected
-                status.
-                {assessments.data.meta.total > loadedAssessments.length &&
-                  " Search and class/term filters apply to the loaded records."}
-              </div>
+              <AssessmentPagination
+                currentPage={currentPage}
+                disabled={assessments.isFetching}
+                loadedCount={loadedAssessments.length}
+                offset={offset}
+                onNext={() => setOffset(offset + assessmentPageSize)}
+                onPrevious={() => setOffset(Math.max(0, offset - assessmentPageSize))}
+                pageCount={pageCount}
+                total={total}
+              />
+              {searchTerm && (
+                <p aria-live="polite" className="text-xs text-muted-foreground">
+                  Search matches {visibleAssessments.length} of the {loadedAssessments.length}{" "}
+                  assessments on this page. It does not search other pages.
+                </p>
+              )}
+              {visibleAssessments.length === 0 && (
+                <EmptyState
+                  action={
+                    <Button className="mt-4" onClick={() => setSearch("")} variant="outline">
+                      Clear search
+                    </Button>
+                  }
+                  className="min-h-32 justify-center"
+                  description="No assessment on this page matches the search. Clear it or move to another page."
+                  title="No matching assessments on this page"
+                />
+              )}
               <div className="grid gap-3 lg:grid-cols-2">
                 {visibleAssessments.map((assessment) => (
                   <AssessmentCard
                     assessment={assessment}
                     canManage={canManage}
                     key={assessment.id}
+                    names={names}
                     onSaved={(message) => setActionMessage({ message, kind: "success" })}
                     onLifecycleMessage={(message, kind) =>
                       setActionMessage(message ? { message, kind } : null)
@@ -240,14 +339,74 @@ export function ExaminationsPage() {
   );
 }
 
+const assessmentPageSize = 25;
+
+function selected(value: string): string[] {
+  return value === "all" ? [] : [value];
+}
+
+function AssessmentPagination({
+  total,
+  offset,
+  loadedCount,
+  currentPage,
+  pageCount,
+  disabled,
+  onPrevious,
+  onNext,
+}: {
+  total: number;
+  offset: number;
+  loadedCount: number;
+  currentPage: number;
+  pageCount: number;
+  disabled: boolean;
+  onPrevious: () => void;
+  onNext: () => void;
+}) {
+  return (
+    <nav
+      aria-label="Assessment pages"
+      className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+    >
+      <p aria-live="polite" className="text-xs text-muted-foreground">
+        Showing {offset + 1}–{offset + loadedCount} of {total} assessments · Page {currentPage} of{" "}
+        {pageCount}
+      </p>
+      <div className="flex gap-2">
+        <Button
+          disabled={disabled || offset === 0}
+          onClick={onPrevious}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
+          Previous page
+        </Button>
+        <Button
+          disabled={disabled || offset + loadedCount >= total}
+          onClick={onNext}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
+          Next page
+        </Button>
+      </div>
+    </nav>
+  );
+}
+
 function AssessmentCard({
   assessment,
   canManage,
+  names,
   onSaved,
   onLifecycleMessage,
 }: {
   assessment: Assessment;
   canManage: boolean;
+  names: AssessmentReferenceNames;
   onSaved: (message: string) => void;
   onLifecycleMessage: (message: string, kind: "success" | "error") => void;
 }) {
@@ -267,9 +426,12 @@ function AssessmentCard({
         </div>
 
         <dl className="grid gap-x-4 gap-y-3 border-y py-4 text-sm sm:grid-cols-2">
-          <AssessmentDetail label="Class ID" value={assessment.classId} />
-          <AssessmentDetail label="Stream" value={assessment.streamId ?? "No stream specified"} />
-          <AssessmentDetail label="Academic term ID" value={assessment.termId} />
+          <AssessmentDetail label="Class" value={names.classLabel(assessment.classId).label} />
+          <AssessmentDetail label="Stream" value={names.streamLabel(assessment.streamId).label} />
+          <AssessmentDetail
+            label="Academic term"
+            value={names.termLabel(assessment.termId).label}
+          />
           <AssessmentDetail
             label="Assessment date"
             value={formatAssessmentDates(assessment.startsOn, assessment.endsOn)}

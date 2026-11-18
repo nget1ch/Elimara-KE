@@ -13,6 +13,8 @@ import {
 import { useId, useState } from "react";
 import { useAuth } from "@/app/auth-provider";
 import { RequestError, RequestLoading } from "@/components/api/request-state";
+import { useClassScopedConfiguration } from "@/components/attendance/use-class-scoped-configuration";
+import { useAcademicPeriodSelection } from "@/components/dashboard/use-academic-period-selection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -164,11 +166,12 @@ export function TimetablePage() {
   const canPublishTimetable = permissions.has("timetable.publish");
   const canReadAcademicContext = canReadTimetable && canReadConfiguration;
   const canManageLessons = canManageTimetable && canReadConfiguration && canReadStaff;
+  // Header wording only; every action keeps its own permission check.
+  const canChangeTimetable = canManageTimetable || permissions.has("timetable.publish");
 
   const [activeTab, setActiveTab] = useState<"grid" | "periods-rooms" | "availability">("grid");
 
   // Selection states
-  const [selectedYearId, setSelectedYearId] = useState<string>("");
   const [selectedTimetableId, setSelectedTimetableId] = useState<string>("");
 
   // Filters for timetable grid
@@ -195,12 +198,13 @@ export function TimetablePage() {
   // ---------------------------------------------------------------------------
 
   // Academic Years
-  const yearsQuery = useSchoolList<AcademicYearRecord>("/academic-years", {
-    limit: 100,
-    status: "ACTIVE",
-  }, { enabled: canReadAcademicContext });
-  const years = yearsQuery.data?.data ?? [];
-  const currentYearId = selectedYearId || years[0]?.id || "";
+  // The shared selection: the current year by default (today within its dates, otherwise the
+  // nearest upcoming, otherwise the latest), a user's choice kept while it is still available.
+  // Timetables need a year only, so no term list is requested.
+  const yearSelection = useAcademicPeriodSelection(canReadAcademicContext, { terms: false });
+  const yearsQuery = yearSelection.yearsQuery;
+  const years = yearSelection.years;
+  const currentYearId = yearSelection.selectedYearId;
 
   // Timetables for selected academic year
   const timetablesQuery = useSchoolData<{ data: TimetableRecord[] }>(
@@ -240,15 +244,8 @@ export function TimetablePage() {
     limit: 100,
     academicYearId: currentYearId || undefined,
     status: "ACTIVE",
-  }, { enabled: canReadAcademicContext });
+  }, { enabled: canReadAcademicContext && Boolean(currentYearId) });
   const classes = classesQuery.data?.data ?? [];
-
-  // Streams (all active streams)
-  const streamsQuery = useSchoolList<ClassStreamRecord>("/streams", {
-    limit: 100,
-    status: "ACTIVE",
-  }, { enabled: canReadAcademicContext });
-  const streams = streamsQuery.data?.data ?? [];
 
   // Subjects (all active subjects)
   const subjectsQuery = useSchoolList<SubjectRecord>("/subjects", {
@@ -257,13 +254,6 @@ export function TimetablePage() {
   }, { enabled: canReadAcademicContext });
   const subjects = subjectsQuery.data?.data ?? [];
 
-  // Class-Subject Assignments
-  const classSubjectsQuery = useSchoolList<ClassSubjectRecord>("/class-subjects", {
-    limit: 200,
-    status: "ACTIVE",
-  }, { enabled: canReadAcademicContext });
-  const classSubjects = classSubjectsQuery.data?.data ?? [];
-
   // Lessons for current timetable
   const lessonsQuery = useSchoolData<{ data: TimetableLessonRecord[] }>(
     `/timetables/${encodeURIComponent(currentTimetableId)}/lessons`,
@@ -271,6 +261,14 @@ export function TimetablePage() {
     { enabled: canReadAcademicContext && Boolean(currentTimetableId) },
   );
   const lessons = lessonsQuery.data?.data ?? [];
+
+  // Streams and subject assignments are requested per class, as the API requires, and only for
+  // the selected year's classes that the timetable's lessons use.
+  const yearClassIds = new Set(classes.map((academicClass) => academicClass.id));
+  const lessonClassConfiguration = useClassScopedConfiguration(
+    lessons.map((lesson) => lesson.classId).filter((classId) => yearClassIds.has(classId)),
+    canReadAcademicContext,
+  );
 
   // Staff Availability (if selected)
   const availabilityQuery = useSchoolData<{ data: StaffAvailabilityRecord[] }>(
@@ -304,17 +302,20 @@ export function TimetablePage() {
   // ---------------------------------------------------------------------------
 
   const subjectMap = new Map(subjects.map((s) => [s.id, s.name]));
-  const classSubjectMap = new Map(
-    classSubjects.map((cs) => [
-      cs.id,
-      {
-        ...cs,
-        subjectName: subjectMap.get(cs.subjectId) ?? "Unknown Subject",
-      },
-    ]),
-  );
+  /** A readable subject label for a lesson; never `undefined` while loading or when missing. */
+  // Lessons can arrive before the year's classes; their configuration is requested only once
+  // the classes are known, so that wait also counts as loading.
+  const classesPending = canReadAcademicContext && Boolean(currentYearId) && classesQuery.isPending;
+  const lessonSubjectName = (classSubjectAssignmentId: string) => {
+    const link = lessonClassConfiguration.classSubject(classSubjectAssignmentId);
+    if (link) return subjectMap.get(link.subjectId) ?? "Unknown Subject";
+    return classesPending || lessonClassConfiguration.subjectsPending
+      ? "Loading subject"
+      : "Subject unavailable";
+  };
+  const lessonStreamName = (streamId: string) =>
+    classesPending ? "loading stream" : lessonClassConfiguration.streamLabel(streamId);
   const classMap = new Map(classes.map((c) => [c.id, c.name]));
-  const streamMap = new Map(streams.map((s) => [s.id, s.name]));
   const staffMap = new Map(
     staffList.map((st) => [
       st.id,
@@ -353,8 +354,9 @@ export function TimetablePage() {
             Timetable & Scheduling
           </h2>
           <p className="text-sm leading-6 text-muted-foreground">
-            Configure school periods, rooms, teacher availability windows, and interactive weekly
-            timetables.
+            {canChangeTimetable
+              ? "Configure school periods, rooms, teacher availability windows, and interactive weekly timetables."
+              : "View school periods, rooms, teacher availability windows, and weekly timetables."}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -501,7 +503,7 @@ export function TimetablePage() {
                   <select
                     className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                     onChange={(e) => {
-                      setSelectedYearId(e.target.value);
+                      yearSelection.selectYear(e.target.value);
                       setSelectedTimetableId("");
                       setFilterClassId("all");
                     }}
@@ -653,9 +655,10 @@ export function TimetablePage() {
             <RequestLoading />
           ) : yearsQuery.isError ? (
             <QueryRetryState
-              error={yearsQuery.error}
+              // The shared selection types the error as nullable; isError guarantees one here.
+              error={yearsQuery.error ?? new Error("Academic years could not be loaded.")}
               isFetching={yearsQuery.isFetching}
-              onRetry={() => void yearsQuery.refetch()}
+              onRetry={yearSelection.retryYears}
               retryLabel="Retry loading academic years"
             />
           ) : timetablesQuery.isPending ? (
@@ -769,13 +772,12 @@ export function TimetablePage() {
                             >
                               <div className="space-y-1.5 min-h-[64px]">
                                 {slotLessons.map((lesson) => {
-                                  const assignment = classSubjectMap.get(
+                                  const subjectName = lessonSubjectName(
                                     lesson.classSubjectAssignmentId,
                                   );
-                                  const subjectName = assignment?.subjectName ?? "Subject";
                                   const className = classMap.get(lesson.classId) ?? "Unknown Class";
                                   const streamName = lesson.streamId
-                                    ? streamMap.get(lesson.streamId)
+                                    ? lessonStreamName(lesson.streamId)
                                     : null;
                                   const teacherName =
                                     staffMap.get(lesson.staffId) ?? "Unknown Teacher";
@@ -1117,8 +1119,6 @@ export function TimetablePage() {
       {isLessonModalOpen && canManageLessons && currentTimetable && (
         <LessonDialog
           classes={classes}
-          classSubjectMap={classSubjectMap}
-          classSubjects={classSubjects}
           defaultSlot={defaultSlot}
           existingLesson={editingLesson}
           onClose={() => {
@@ -1130,7 +1130,7 @@ export function TimetablePage() {
           rooms={rooms}
           schoolId={school?.id ?? ""}
           staffList={staffList}
-          streams={streams}
+          subjectMap={subjectMap}
           timetableId={currentTimetable.id}
         />
       )}
@@ -1271,9 +1271,7 @@ function LessonDialog({
   existingLesson,
   defaultSlot,
   classes,
-  streams,
-  classSubjects,
-  classSubjectMap,
+  subjectMap,
   staffList,
   rooms,
   periods,
@@ -1284,9 +1282,7 @@ function LessonDialog({
   existingLesson: TimetableLessonRecord | null;
   defaultSlot: { weekday: Weekday; periodId: string } | null;
   classes: AcademicClassRecord[];
-  streams: ClassStreamRecord[];
-  classSubjects: ClassSubjectRecord[];
-  classSubjectMap: Map<string, ClassSubjectRecord & { subjectName: string }>;
+  subjectMap: Map<string, string>;
   staffList: StaffMemberRecord[];
   rooms: SchoolRoomRecord[];
   periods: TimetablePeriodRecord[];
@@ -1320,12 +1316,24 @@ function LessonDialog({
   const startPeriodInputId = useId();
   const endPeriodInputId = useId();
 
-  // Streams for selected class
-  const classStreams = streams.filter((s) => s.classId === classId);
-
-  // Subject assignments for selected class
-  const availableAssignments = classSubjects.filter((cs) => cs.classId === classId);
-  const activeAssignmentId = classSubjectAssignmentId || availableAssignments[0]?.id || "";
+  // Streams and subject assignments for the chosen class only, from its own requests.
+  const classConfiguration = useClassScopedConfiguration(classId ? [classId] : [], true);
+  const streamState = classConfiguration.streamsFor(classId);
+  const classStreams = streamState.records.filter((s) => s.status === "ACTIVE");
+  const subjectState = classConfiguration.classSubjectsFor(classId);
+  // Active offerings, plus the edited lesson's own offering for this class if it is inactive, so
+  // editing never silently switches the lesson's subject.
+  const availableAssignments = subjectState.records.filter(
+    (cs) =>
+      cs.status === "ACTIVE" ||
+      (existingLesson?.classId === classId && cs.id === existingLesson.classSubjectAssignmentId),
+  );
+  // Once the chosen class's assignments have loaded, only one of them can be submitted.
+  const activeAssignmentId =
+    subjectState.isPending ||
+    availableAssignments.some((assignment) => assignment.id === classSubjectAssignmentId)
+      ? classSubjectAssignmentId || availableAssignments[0]?.id || ""
+      : availableAssignments[0]?.id || "";
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -1437,6 +1445,20 @@ function LessonDialog({
                   </option>
                 ))}
               </select>
+              {streamState.isPending ? (
+                <span className="block text-xs text-muted-foreground" role="status">
+                  Loading streams...
+                </span>
+              ) : streamState.isError ? (
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-destructive" role="alert">
+                    Streams could not be loaded.
+                  </span>
+                  <Button onClick={streamState.retry} size="sm" type="button" variant="outline">
+                    Retry loading streams
+                  </Button>
+                </span>
+              ) : null}
             </label>
 
             <label className="space-y-1 text-sm" htmlFor={subjectInputId}>
@@ -1448,16 +1470,33 @@ function LessonDialog({
                 required
                 value={activeAssignmentId}
               >
-                {availableAssignments.length === 0 ? (
-                  <option value="">No subjects assigned to class</option>
+                {subjectState.isPending ? (
+                  <option value="">Loading subjects...</option>
+                ) : availableAssignments.length === 0 ? (
+                  <option value="">
+                    {subjectState.isError
+                      ? "Subjects could not be loaded"
+                      : "No subjects assigned to class"}
+                  </option>
                 ) : (
                   availableAssignments.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {classSubjectMap.get(a.id)?.subjectName ?? "Subject"}
+                      {subjectMap.get(a.subjectId) ?? "Unknown Subject"}
+                      {a.status === "ACTIVE" ? "" : " (inactive)"}
                     </option>
                   ))
                 )}
               </select>
+              {subjectState.isError && (
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-destructive" role="alert">
+                    Subject offerings could not be loaded.
+                  </span>
+                  <Button onClick={subjectState.retry} size="sm" type="button" variant="outline">
+                    Retry loading subjects
+                  </Button>
+                </span>
+              )}
             </label>
           </div>
 

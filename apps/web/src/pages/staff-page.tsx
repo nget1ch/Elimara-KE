@@ -151,6 +151,12 @@ export function StaffPage() {
   const { school } = useAuth();
   const canReadStaff = Boolean(school?.permissions.includes("staff.profile.read"));
   const canManageStaff = Boolean(school?.permissions.includes("staff.profile.manage"));
+  // Header wording only; each action keeps its own permission check.
+  const canChangeStaffRecords =
+    canManageStaff ||
+    ["staff.employment.manage", "staff.assignment.manage"].some((permission) =>
+      school?.permissions.includes(permission),
+    );
   const defaultPageSize = 25;
   const [activeTab, setActiveTab] = useState<"staff" | "departments">("staff");
 
@@ -218,7 +224,9 @@ export function StaffPage() {
             Staff, Teachers & Assignments
           </h2>
           <p className="text-sm leading-6 text-muted-foreground sm:text-base">
-            Manage school personnel profiles, employment tenures, academic departments, and teaching assignments.
+            {canChangeStaffRecords
+              ? "Manage school personnel profiles, employment tenures, academic departments, and teaching assignments."
+              : "View school personnel profiles, academic departments, and teaching assignments."}
           </p>
         </div>
 

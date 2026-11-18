@@ -279,7 +279,12 @@ describe("AppRouter dashboard entry", () => {
 
     renderAppRouter("/superadmin/schools/school-1");
 
-    expect(await screen.findByRole("heading", { name: "North School" })).toBeTruthy();
+    // This path loads a lazy route and makes four sequential requests (session, schools,
+    // platform access, school) before the heading renders: 600-900 ms on its own, so the default
+    // 1000 ms findBy limit failed intermittently under full-suite load. Same assertion, more time.
+    expect(
+      await screen.findByRole("heading", { name: "North School" }, { timeout: 4000 }),
+    ).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "School detail sections" })).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/platform/access", expect.any(Object));
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/platform/schools/school-1", expect.any(Object));
@@ -582,7 +587,23 @@ describe("AppRouter dashboard entry", () => {
     expect(screen.getAllByRole("link", { name: "Finance" }).length).toBeGreaterThan(0);
   });
 
-  it("routes the Registrar / Student Records navigation link to school records", async () => {
+  it("keeps the Registrar / Student Records label for viewers who can change student records", async () => {
+    mockIdentity([
+      {
+        id: "school-1",
+        name: "Authorized School",
+        permissions: ["students.profile.read", "students.profile.update"],
+      },
+    ]);
+
+    renderAppRouter("/dashboard");
+
+    const recordsLink = await screen.findByRole("link", { name: "Registrar / Student Records" });
+    expect(recordsLink.getAttribute("href")).toBe("/students");
+    expect(screen.queryByRole("link", { name: "Students" })).toBeNull();
+  });
+
+  it("routes the read-only Students navigation link to school records", async () => {
     mockIdentity([
       {
         id: "school-1",
@@ -593,8 +614,12 @@ describe("AppRouter dashboard entry", () => {
 
     renderAppRouter("/dashboard", true);
 
-    const recordsLink = await screen.findByRole("link", { name: "Registrar / Student Records" });
+    // Read-only viewers see plain "Students" wording rather than the registrar label.
+    const recordsLink = await screen.findByRole("link", { name: "Students" });
+    expect(screen.queryByRole("link", { name: "Registrar / Student Records" })).toBeNull();
     expect(recordsLink.getAttribute("href")).toBe("/students");
+    // Student profile reads alone open the Students list, not the registrar dashboard.
+    expect(screen.queryByRole("link", { name: "Student Records Dashboard" })).toBeNull();
     fireEvent.click(recordsLink);
 
     expect(await screen.findByText("School administration student records")).toBeTruthy();
@@ -607,7 +632,7 @@ describe("AppRouter dashboard entry", () => {
       {
         id: "school-1",
         name: "Authorized School",
-        permissions: ["students.profile.read"],
+        permissions: ["students.profile.read", "guardians.profile.read"],
       },
     ]);
 
@@ -682,9 +707,11 @@ describe("AppRouter dashboard entry", () => {
     renderAppRouter("/dashboard");
 
     expect(await screen.findByRole("link", { name: "Dashboard" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Registrar / Student Records" })).toBeTruthy();
+    // Reading admissions does not change student records, so the read-only label applies.
+    expect(screen.getByRole("link", { name: "Students" }).getAttribute("href")).toBe("/students");
+    expect(screen.queryByRole("link", { name: "Registrar / Student Records" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Student Records Dashboard" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Admissions" })).toBeNull();
-    expect(screen.queryByRole("link", { name: "Students" })).toBeNull();
     expect(screen.getByRole("link", { name: "Academics" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Finance" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Staff" })).toBeNull();

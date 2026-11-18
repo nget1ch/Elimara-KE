@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { jsonResponse } from "@/test-utils/mock-response";
@@ -492,7 +492,8 @@ describe("DashboardPage live-query states", () => {
     renderDashboard();
 
     expect(getSummaryCard("Active students").getByText("Not available")).toBeTruthy();
-    expect(getSummaryCard("Admissions").getByText("Not available")).toBeTruthy();
+    // Admissions sections are omitted entirely without admissions read access.
+    expect(screen.queryByText("Applications received by this school")).toBeNull();
     expect(getSummaryCard("Staff").getByText("Not available")).toBeTruthy();
     expect(getSummaryCard("Attendance").getByText("Not available")).toBeTruthy();
     expect(
@@ -504,5 +505,367 @@ describe("DashboardPage live-query states", () => {
     ).toBe(false);
     expect(screen.queryByRole("link", { name: "View admissions" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Review applications" })).toBeNull();
+  });
+});
+
+describe("DashboardPage report sections without finance permissions", () => {
+  const headteacherPermissions = [
+    "reports.dashboard.read",
+    "reports.attendance.read",
+    "attendance.register.read",
+    "reports.academics.read",
+    "assessments.read",
+    "academics.configuration.read",
+  ];
+  const withoutDashboard = (permissions: string[]) =>
+    permissions.filter((key) => key !== "reports.dashboard.read");
+  const academicReport = {
+    assessmentCount: 4,
+    eligibleCount: 30,
+    enteredCount: 27,
+    missingCount: 3,
+    publishedCount: 2,
+  };
+  const financeReport = {
+    from: "2026-10-01",
+    to: "2026-10-07",
+    paymentsReceived: "9100.00",
+    paymentCount: 5,
+    chargeCount: 2,
+    outstandingCharges: "4300.00",
+    unappliedCredit: "120.00",
+    reconciliationExceptionCount: 0,
+  };
+
+  type Responder = () => Promise<Response>;
+  const ok =
+    (body: unknown): Responder =>
+    () =>
+      Promise.resolve(jsonResponse(200, body));
+  const fail =
+    (status: number, message: string): Responder =>
+    () =>
+      Promise.resolve(jsonResponse(status, { error: { message } }));
+
+  function respond(overrides: Record<string, Responder> = {}) {
+    const routes: Record<string, Responder> = {
+      "/academic-years?": ok({
+        data: [{ id: "year-1", name: "2026", status: "ACTIVE" }],
+        meta: { total: 1, limit: 100, offset: 0 },
+      }),
+      "/terms?": ok({
+        data: [{ id: "term-1", name: "Term 1", status: "ACTIVE" }],
+        meta: { total: 1, limit: 100, offset: 0 },
+      }),
+      "/reports/attendance?": ok({
+        data: [{ date: "2026-10-20", status: "PRESENT", total: 28 }],
+      }),
+      "/reports/academics?": ok({ data: academicReport }),
+      "/reports/finance?": ok({ data: financeReport }),
+      ...overrides,
+    };
+    fetchMock.mockImplementation((input) => {
+      const endpoint = String(input);
+      for (const [path, responder] of Object.entries(routes)) {
+        if (endpoint.includes(path)) return responder();
+      }
+      return Promise.resolve(
+        jsonResponse(200, { data: [], meta: { total: 0, limit: 100, offset: 0 } }),
+      );
+    });
+  }
+
+  function withPermissions(permissions: string[]) {
+    useAuthMock.mockReturnValue({
+      school: { id: "school-1", name: "Authorized School", permissions },
+    });
+  }
+
+  const requested = (path: string) =>
+    fetchMock.mock.calls.some(([input]) =>
+      new URL(String(input), "http://local").pathname.endsWith(path),
+    );
+
+  function reportCard(title: string) {
+    const section = screen.getByRole("heading", { name: "School report" }).closest("section");
+    if (!section) throw new Error("Could not find the School report section.");
+    const card = within(section)
+      .getAllByText(title)
+      .map((node) => node.closest('[class*="rounded-xl border"]'))
+      .find((node) => node instanceof HTMLElement);
+    if (!(card instanceof HTMLElement)) throw new Error(`Could not find the "${title}" card.`);
+    return within(card);
+  }
+
+  /** Re-finds the card on every attempt: a section card is replaced when its state changes. */
+  const findInCard = (title: string, text: string) =>
+    waitFor(() => reportCard(title).getByText(text));
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows attendance and academic results to a Headteacher without finance access", async () => {
+    withPermissions(headteacherPermissions);
+    respond();
+    renderDashboard();
+
+    expect(await findInCard("Attendance", "2026-10-20 · present")).toBeTruthy();
+    expect(await findInCard("Academic results", "27")).toBeTruthy();
+    expect(reportCard("Academic results").getByText("3")).toBeTruthy();
+    expect(
+      reportCard("Finance").getByText(
+        "Financial information is restricted to finance-authorized users.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/KES/)).toBeNull();
+
+    expect(requested("/reports/finance")).toBe(false);
+    expect(requested("/reports/dashboard")).toBe(false);
+    const academicsUrl = fetchMock.mock.calls
+      .map(([input]) => new URL(String(input), "http://local"))
+      .find((url) => url.pathname.endsWith("/reports/academics"));
+    expect(academicsUrl?.searchParams.get("academicYearId")).toBe("year-1");
+    expect(academicsUrl?.searchParams.get("termId")).toBe("term-1");
+  });
+
+  it("keeps every request scoped to the active school with no branch selector", async () => {
+    withPermissions(
+      withoutDashboard([...headteacherPermissions, "reports.finance.read", "finance.reports.read"]),
+    );
+    respond();
+    renderDashboard();
+
+    expect(await findInCard("Finance", "KES 9,100.00")).toBeTruthy();
+    expect(await findInCard("Academic results", "27")).toBeTruthy();
+    const urls = fetchMock.mock.calls.map(([input]) => new URL(String(input), "http://local"));
+    expect(urls.length).toBeGreaterThan(0);
+    expect(urls.every((url) => url.pathname.startsWith("/api/v1/schools/school-1/"))).toBe(true);
+    expect(urls.some((url) => url.searchParams.has("branchId"))).toBe(false);
+  });
+
+  it("shows finance figures to a finance-authorized user from the finance report", async () => {
+    withPermissions(["reports.finance.read", "finance.reports.read"]);
+    respond();
+    renderDashboard();
+
+    const finance = reportCard("Finance");
+    expect(await finance.findByText("KES 9,100.00")).toBeTruthy();
+    expect(finance.getByText("KES 4,300.00")).toBeTruthy();
+    expect(finance.getByText("KES 120.00")).toBeTruthy();
+    expect(finance.getByText("5")).toBeTruthy();
+    expect(requested("/reports/finance")).toBe(true);
+    expect(requested("/reports/dashboard")).toBe(false);
+  });
+
+  it("keeps attendance and academics visible when the finance report is denied", async () => {
+    withPermissions(
+      withoutDashboard([...headteacherPermissions, "reports.finance.read", "finance.reports.read"]),
+    );
+    respond({ "/reports/finance?": fail(403, "Finance report is not authorized.") });
+    renderDashboard();
+
+    expect(
+      await findInCard(
+        "Finance",
+        "Financial information is restricted to finance-authorized users.",
+      ),
+    ).toBeTruthy();
+    expect(
+      reportCard("Finance").queryByRole("button", { name: "Retry finance report" }),
+    ).toBeNull();
+    expect(await findInCard("Attendance", "2026-10-20 · present")).toBeTruthy();
+    expect(await findInCard("Academic results", "27")).toBeTruthy();
+    expect(screen.queryByText(/KES/)).toBeNull();
+  });
+
+  it("keeps academics visible when attendance fails, and retries attendance", async () => {
+    let attendanceCalls = 0;
+    withPermissions(headteacherPermissions);
+    respond({
+      "/reports/attendance?": () => {
+        attendanceCalls += 1;
+        return attendanceCalls === 1
+          ? Promise.resolve(jsonResponse(503, { error: { message: "Attendance unavailable" } }))
+          : Promise.resolve(
+              jsonResponse(200, { data: [{ date: "2026-10-21", status: "LATE", total: 4 }] }),
+            );
+      },
+    });
+    renderDashboard();
+
+    expect(await findInCard("Attendance", "Attendance unavailable")).toBeTruthy();
+    expect(await findInCard("Academic results", "27")).toBeTruthy();
+
+    fireEvent.click(
+      reportCard("Attendance").getByRole("button", { name: "Retry attendance report" }),
+    );
+    expect(await findInCard("Attendance", "2026-10-21 · late")).toBeTruthy();
+    expect(reportCard("Academic results").getByText("27")).toBeTruthy();
+  });
+
+  it("keeps attendance visible when academics fail, and retries academics", async () => {
+    let academicCalls = 0;
+    withPermissions(headteacherPermissions);
+    respond({
+      "/reports/academics?": () => {
+        academicCalls += 1;
+        return academicCalls === 1
+          ? Promise.resolve(
+              jsonResponse(503, { error: { message: "Academic report unavailable" } }),
+            )
+          : Promise.resolve(jsonResponse(200, { data: academicReport }));
+      },
+    });
+    renderDashboard();
+
+    expect(await findInCard("Academic results", "Academic report unavailable")).toBeTruthy();
+    expect(await findInCard("Attendance", "2026-10-20 · present")).toBeTruthy();
+
+    fireEvent.click(
+      reportCard("Academic results").getByRole("button", { name: "Retry academic report" }),
+    );
+    expect(await findInCard("Academic results", "27")).toBeTruthy();
+    expect(academicCalls).toBe(2);
+  });
+
+  it("shows a restricted state when the server denies the academic report", async () => {
+    withPermissions(headteacherPermissions);
+    respond({ "/reports/academics?": fail(403, "Academic report is not authorized.") });
+    renderDashboard();
+
+    expect(
+      await findInCard(
+        "Academic results",
+        "The server did not authorize academic reporting for this workspace.",
+      ),
+    ).toBeTruthy();
+    expect(await findInCard("Attendance", "2026-10-20 · present")).toBeTruthy();
+  });
+
+  it("shows an empty attendance section separately from academic results", async () => {
+    withPermissions(headteacherPermissions);
+    respond({ "/reports/attendance?": ok({ data: [] }) });
+    renderDashboard();
+
+    expect(await findInCard("Attendance", "No marked attendance in this date range.")).toBeTruthy();
+    expect(await findInCard("Academic results", "27")).toBeTruthy();
+  });
+
+  it("keeps the combined dashboard report for users holding all four permissions", async () => {
+    withPermissions([...headteacherPermissions, "finance.reports.read"]);
+    respond({
+      "/reports/dashboard?": ok({
+        data: {
+          attendance: [{ date: "2026-10-22", status: "ABSENT", total: 1 }],
+          academics: academicReport,
+          finance: financeReport,
+        },
+      }),
+    });
+    renderDashboard();
+
+    expect(await screen.findByText("KES 9,100.00")).toBeTruthy();
+    expect(screen.getByText("2026-10-22 · absent")).toBeTruthy();
+    expect(requested("/reports/dashboard")).toBe(true);
+    expect(requested("/reports/academics")).toBe(false);
+    expect(requested("/reports/finance")).toBe(false);
+  });
+});
+
+describe("DashboardPage admissions sections", () => {
+  const withoutAdmissions = [
+    "students.profile.read",
+    "reports.staff.read",
+    "staff.profile.read",
+    "reports.attendance.read",
+    "attendance.register.read",
+  ];
+
+  function respond() {
+    fetchMock.mockImplementation(async (input) => {
+      const endpoint = String(input);
+      if (endpoint.includes("/students?")) return jsonResponse(200, studentResponse(12));
+      if (endpoint.includes("/admission-applications?")) {
+        return jsonResponse(200, applicationResponse([recentApplication], 3));
+      }
+      if (endpoint.includes("/reports/staff?")) {
+        return jsonResponse(200, { data: [], meta: { total: 8, limit: 1, offset: 0 } });
+      }
+      if (endpoint.includes("/reports/attendance?")) {
+        return jsonResponse(200, {
+          data: [{ date: "2026-10-20", status: "PRESENT", total: 28 }],
+        });
+      }
+      return jsonResponse(200, { data: [], meta: { total: 0, limit: 100, offset: 0 } });
+    });
+  }
+
+  function withPermissions(permissions: string[]) {
+    useAuthMock.mockReturnValue({
+      school: { id: "school-1", name: "Authorized School", permissions },
+    });
+  }
+
+  const admissionRequests = () =>
+    fetchMock.mock.calls.filter(([input]) => String(input).includes("/admission-applications"));
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    respond();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows all three admissions sections with admissions read access", async () => {
+    withPermissions([...withoutAdmissions, "admissions.application.read"]);
+    renderDashboard();
+
+    expect(await screen.findByText("Amina Njeri")).toBeTruthy();
+    expect(getSummaryCard("Admissions").getByText("3")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Admissions pipeline" })).toBeTruthy();
+    expect(screen.getByText("Recent admissions")).toBeTruthy();
+    expect(screen.getByLabelText("Recent admissions and quick actions")).toBeTruthy();
+    expect(admissionRequests().length).toBeGreaterThan(0);
+  });
+
+  it("omits all three admissions sections and requests nothing without admissions read access", async () => {
+    withPermissions(withoutAdmissions);
+    renderDashboard();
+
+    // Other sections still load and work independently.
+    expect(await getSummaryCard("Active students").findByText("12")).toBeTruthy();
+    expect(await getSummaryCard("Staff").findByText("8")).toBeTruthy();
+    expect(await getSummaryCard("Attendance").findByText("28")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "School report" })).toBeTruthy();
+    expect(screen.getByLabelText("Quick actions")).toBeTruthy();
+
+    expect(screen.queryByText("Applications received by this school")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Admissions pipeline" })).toBeNull();
+    expect(screen.queryByText("Recent admissions")).toBeNull();
+    expect(screen.queryByText(/admissions read permission/i)).toBeNull();
+    expect(screen.queryByText("Admissions are not available to this workspace.")).toBeNull();
+    expect(screen.queryByLabelText("Recent admissions and quick actions")).toBeNull();
+    expect(admissionRequests()).toHaveLength(0);
+  });
+
+  it("keeps the summary grid filled with three cards when admissions are hidden", async () => {
+    withPermissions(withoutAdmissions);
+    renderDashboard();
+    await getSummaryCard("Staff").findByText("8");
+
+    const grid = screen.getByText("Active students").closest('[class*="grid gap-4"]');
+    expect(grid?.className).toContain("xl:grid-cols-3");
+    expect(grid?.className).not.toContain("xl:grid-cols-4");
   });
 });

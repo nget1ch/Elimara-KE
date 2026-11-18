@@ -31,6 +31,9 @@ describe("PostgreSQL integration: school leadership role context", () => {
     inactiveMember: "",
     inactiveRoleOnly: "",
     custom: "",
+    deputyOnly: "",
+    allThree: "",
+    deputyBranchOnly: "",
   };
 
   async function createUser(label: string, status: "ACTIVE" = "ACTIVE") {
@@ -88,6 +91,11 @@ describe("PostgreSQL integration: school leadership role context", () => {
       "students.profile.read",
     );
     const customRole = await createRole(schoolA.id, "school_admin", "timetable.read");
+    const deputyRole = await createRole(
+      schoolA.id,
+      "deputy_headteacher",
+      "attendance.register.read",
+    );
     const inactivePrincipalB = await createRole(
       schoolB.id,
       "principal_headteacher",
@@ -143,6 +151,24 @@ describe("PostgreSQL integration: school leadership role context", () => {
       suspendedSchool.id,
       await createMembership(suspendedSchool.id, users.custom),
       ownerSuspended,
+    );
+
+    // deputy_headteacher (TD-1 scope amendment, 2026-11-18).
+    users.deputyOnly = await createUser("deputy");
+    await grant(schoolA.id, await createMembership(schoolA.id, users.deputyOnly), deputyRole);
+
+    users.allThree = await createUser("all-three");
+    const allThreeMembership = await createMembership(schoolA.id, users.allThree);
+    await grant(schoolA.id, allThreeMembership, deputyRole);
+    await grant(schoolA.id, allThreeMembership, principalRole);
+    await grant(schoolA.id, allThreeMembership, ownerRole);
+
+    users.deputyBranchOnly = await createUser("deputy-branch");
+    await grant(
+      schoolA.id,
+      await createMembership(schoolA.id, users.deputyBranchOnly),
+      deputyRole,
+      branch.id,
     );
   });
 
@@ -205,6 +231,35 @@ describe("PostgreSQL integration: school leadership role context", () => {
     expect(await store.getSchoolAccessContext(users.inactiveMember, schoolA.id)).toBeNull();
     expect(await store.getSchoolAccessContext(users.custom, suspendedSchool.id)).toBeNull();
     expect(await store.getSchoolAccessContext(users.principalBranchOnly, schoolB.id)).toBeNull();
+  });
+
+  it("returns the Deputy Headteacher role from an active school-wide grant", async () => {
+    const context = await store.getSchoolAccessContext(users.deputyOnly, schoolA.id);
+
+    expect(context?.leadershipRoleKeys).toEqual(["deputy_headteacher"]);
+    expect(context?.access.permissions).toEqual(["attendance.register.read"]);
+  });
+
+  it("orders all three leadership roles Owner, Headteacher, then Deputy", async () => {
+    const context = await store.getSchoolAccessContext(users.allThree, schoolA.id);
+
+    expect(context?.leadershipRoleKeys).toEqual([
+      "school_owner_director",
+      "principal_headteacher",
+      "deputy_headteacher",
+    ]);
+    expect(context?.access.permissions).toEqual([
+      "attendance.register.read",
+      "school.profile.update",
+      "students.profile.read",
+    ]);
+  });
+
+  it("excludes branch-limited Deputy grants", async () => {
+    const context = await store.getSchoolAccessContext(users.deputyBranchOnly, schoolA.id);
+
+    expect(context?.leadershipRoleKeys).toEqual([]);
+    expect(context?.access.permissions).toEqual([]);
   });
 
   it("does not disclose non-reserved role keys", async () => {

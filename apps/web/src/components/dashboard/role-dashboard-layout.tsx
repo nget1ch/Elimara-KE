@@ -13,6 +13,8 @@ import { getVisibleSchoolNavigationItems } from "@/config/navigation";
 export type RoleDashboardModule = {
   href: string;
   name: string;
+  /** Overrides the shared navigation description, for example with read-only wording. */
+  description?: string;
 };
 
 export function RoleDashboardLayout({
@@ -161,7 +163,7 @@ export function RoleDashboardLayout({
                     </div>
                     <h3 className="mt-4 font-medium">{module.name}</h3>
                     <p className="mt-1 text-sm leading-5 text-muted-foreground">
-                      {module.navigationItem?.description}
+                      {module.description ?? module.navigationItem?.description}
                     </p>
                   </CardContent>
                 </Card>

@@ -3,7 +3,12 @@ import { LayoutDashboard, UsersRound } from "lucide-react";
 import { useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  getLeadershipDashboardLinks,
+  schoolLeadershipRoleLabels,
+} from "@/components/leadership/school-leadership-route";
 import { getVisibleSchoolNavigationItems } from "@/config/navigation";
+import { parseSchoolRoleContext } from "@/lib/auth/school-role-context";
 import { MobileNavigationDrawer, WorkspaceNavigationLinks } from "./workspace-navigation";
 
 afterEach(cleanup);
@@ -31,12 +36,47 @@ describe("getVisibleSchoolNavigationItems", () => {
       permissions: ["students.profile.read", "finance.fees.read"],
     });
 
-    expect(visible.map((item) => item.href)).toEqual([
-      "/dashboard",
-      "/registrar",
-      "/students",
-      "/finance",
-    ]);
+    expect(visible.map((item) => item.href)).toEqual(["/dashboard", "/students", "/finance"]);
+  });
+
+  it("opens the Students list, not the registrar dashboard, for Headteacher oversight permissions", () => {
+    const hrefs = getVisibleSchoolNavigationItems({
+      permissions: [
+        "academics.configuration.read",
+        "students.profile.read",
+        "staff.profile.read",
+        "staff.assignment.read",
+        "attendance.register.read",
+        "timetable.read",
+        "assessments.read",
+        "reports.dashboard.read",
+        "reports.students.read",
+        "reports.attendance.read",
+        "reports.academics.read",
+        "reports.staff.read",
+      ],
+    }).map((item) => item.href);
+
+    expect(hrefs).toContain("/students");
+    expect(hrefs).not.toContain("/registrar");
+  });
+
+  it.each([
+    ["guardian records", ["students.profile.read", "guardians.profile.read"]],
+    ["transfer records", ["students.profile.read", "students.transfer.read"]],
+  ])("keeps the registrar dashboard for registrar %s", (_label, permissions) => {
+    const hrefs = getVisibleSchoolNavigationItems({ permissions }).map((item) => item.href);
+
+    expect(hrefs).toContain("/registrar");
+    expect(hrefs).toContain("/students");
+  });
+
+  it("does not expose Students without the student profile read permission", () => {
+    const hrefs = getVisibleSchoolNavigationItems({
+      permissions: ["assessments.read", "attendance.register.read", "guardians.profile.read"],
+    }).map((item) => item.href);
+
+    expect(hrefs).not.toContain("/students");
   });
 
   it("does not infer access when the server returns no permissions", () => {
@@ -235,5 +275,78 @@ describe("MobileNavigationDrawer", () => {
     await waitFor(() => {
       expect(screen.queryByRole("navigation", { name: "School navigation" })).toBeNull();
     });
+  });
+});
+
+describe("Headteacher navigation with the planned permission set", () => {
+  // The planned 12-key Principal/Headteacher baseline (school-leadership-roles-proposal.md §2.3).
+  const headteacherPermissions = [
+    "academics.configuration.read",
+    "students.profile.read",
+    "staff.profile.read",
+    "staff.assignment.read",
+    "attendance.register.read",
+    "timetable.read",
+    "assessments.read",
+    "reports.dashboard.read",
+    "reports.students.read",
+    "reports.attendance.read",
+    "reports.academics.read",
+    "reports.staff.read",
+  ];
+
+  it("shows exactly the oversight sections and none of the operational ones", () => {
+    const hrefs = getVisibleSchoolNavigationItems({ permissions: headteacherPermissions }).map(
+      (item) => item.href,
+    );
+
+    expect(hrefs).toEqual([
+      "/dashboard",
+      "/students",
+      "/academics",
+      "/attendance",
+      "/examinations",
+      "/staff",
+      "/timetable",
+      "/reports",
+    ]);
+    for (const hidden of [
+      "/registrar",
+      "/finance",
+      "/library",
+      "/settings",
+      "/student-transfers",
+      "/admissions",
+      "/student",
+      "/parent",
+    ]) {
+      expect(hrefs).not.toContain(hidden);
+    }
+  });
+
+  it("adds the Principal / Headteacher leadership link only for a resolved role context", () => {
+    const context = parseSchoolRoleContext(
+      {
+        data: {
+          school: {
+            id: "school-1",
+            name: "Authorized School",
+            permissions: headteacherPermissions,
+          },
+          roles: [{ key: "principal_headteacher", scope: { type: "school" } }],
+        },
+      },
+      "school-1",
+    );
+
+    expect(getLeadershipDashboardLinks(context)).toEqual([
+      {
+        role: "principal_headteacher",
+        path: "/leadership/principal-headteacher",
+        label: `${schoolLeadershipRoleLabels.principal_headteacher} dashboard`,
+      },
+    ]);
+    expect(getLeadershipDashboardLinks({ status: "unavailable" })).toEqual([]);
+    expect(getLeadershipDashboardLinks({ status: "loading" })).toEqual([]);
   });
 });

@@ -224,6 +224,16 @@ function mockAttendanceRequests({
     }
 
     if (
+      (pathname.endsWith("/streams") || pathname.endsWith("/class-subjects")) &&
+      !url.searchParams.get("classId")
+    ) {
+      // The API requires a classId for these lists (school-configuration-router.ts).
+      return jsonResponse(400, {
+        error: { code: "VALIDATION_FAILED", message: "classId is required." },
+      });
+    }
+
+    if (
       pathname.endsWith("/streams") ||
       pathname.endsWith("/timetable-periods") ||
       pathname.endsWith("/subjects") ||
@@ -285,6 +295,12 @@ describe("AttendancePage register read recovery", () => {
     renderAttendancePage();
 
     expect(await screen.findByText("Class Roll Call — Grade 5")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Review student daily and lesson attendance registers, staff presence, and absence reports.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/^Take morning student daily roll calls/)).toBeNull();
     expect(screen.queryByRole("button", { name: "New Attendance Register" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Mark All Present" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Finalize Register" })).toBeNull();
@@ -294,6 +310,19 @@ describe("AttendancePage register read recovery", () => {
     expect(await screen.findByRole("button", { name: "Absence Reasons" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add Reason" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Deactivate" })).toBeNull();
+  });
+
+  it("keeps the roll-call wording for attendance operators", async () => {
+    useAuthMock.mockReturnValue({ school: { id: "school-1", permissions: attendancePermissions } });
+    mockAttendanceRequests();
+
+    renderAttendancePage();
+
+    expect(
+      await screen.findByText(
+        "Take morning student daily roll calls, subject lesson attendance, staff presence, and absence reports.",
+      ),
+    ).toBeTruthy();
   });
 
   it("shows a retryable error instead of an empty state when registers fail to load", async () => {

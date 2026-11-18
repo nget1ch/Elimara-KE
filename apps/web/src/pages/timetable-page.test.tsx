@@ -158,6 +158,22 @@ function mockTimetableRequests({
       return jsonResponse(200, { data: [], meta: { limit: 100, offset: 0, total: 0 } });
     }
 
+    // The API contract: streams and class subjects require a classId, classes require an
+    // academicYearId, and list limits are 1-100 (school-configuration-router.ts).
+    const requiredParam = pathname.endsWith("/classes")
+      ? "academicYearId"
+      : pathname.endsWith("/streams") || pathname.endsWith("/class-subjects")
+        ? "classId"
+        : null;
+    if (
+      (requiredParam && !url.searchParams.get(requiredParam)) ||
+      Number(url.searchParams.get("limit") ?? 25) > 100
+    ) {
+      return jsonResponse(400, {
+        error: { code: "VALIDATION_FAILED", message: "Invalid list query." },
+      });
+    }
+
     if (
       pathname.endsWith("/classes") ||
       pathname.endsWith("/streams") ||

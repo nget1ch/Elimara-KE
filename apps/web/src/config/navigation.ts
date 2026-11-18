@@ -25,6 +25,8 @@ export type NavigationItem = {
   requiredPermissions?: readonly string[];
   requiredPermissionSets?: readonly (readonly string[])[];
   requiredBranchPermissions?: readonly string[];
+  /** Presentation only: label and description for viewers holding none of `writePermissions`. */
+  readOnly?: { label: string; description: string; writePermissions: readonly string[] };
 };
 
 export const navigationItems: NavigationItem[] = [
@@ -54,7 +56,10 @@ export const navigationItems: NavigationItem[] = [
     description:
       "A permission-scoped overview of student, guardian, placement, and transfer records.",
     icon: ClipboardList,
-    requiredPermissions: ["students.profile.read"],
+    // The registrar workspace needs registrar record access (guardians or transfers), not just
+    // student profile reads. `students.profile.read` alone, for example a Headteacher's oversight
+    // permissions, opens the Students list below, not this dashboard. Presentation only: the
+    // route and every request remain server-authorized.
     requiredPermissionSets: [["guardians.profile.read"], ["students.transfer.read"]],
     requiredBranchPermissions: ["students.transfer.read"],
   },
@@ -64,6 +69,17 @@ export const navigationItems: NavigationItem[] = [
     description: "Manage enrolled student profiles and linked guardian records.",
     icon: GraduationCap,
     requiredPermissions: ["students.profile.read"],
+    readOnly: {
+      label: "Students",
+      description: "View enrolled student records and academic placements.",
+      writePermissions: [
+        "students.profile.update",
+        "students.profile.status",
+        "students.guardian.manage",
+        "guardians.profile.manage",
+        "admissions.application.admit",
+      ],
+    },
   },
   {
     label: "Student Transfers",
@@ -171,7 +187,7 @@ export function getVisibleSchoolNavigationItems(
 ) {
   const granted = new Set(access?.permissions ?? []);
   const branchGranted = new Set(branchPermissions);
-  return navigationItems.filter(
+  const visible = navigationItems.filter(
     (item) =>
       item.href === "/dashboard" ||
       (!item.requiredPermissions && !item.requiredPermissionSets) ||
@@ -184,5 +200,11 @@ export function getVisibleSchoolNavigationItems(
           permissions.every((permission) => granted.has(permission)),
         ),
       ),
+  );
+  // Presentation only: visibility is decided above and is unchanged by the read-only wording.
+  return visible.map(({ readOnly, ...item }) =>
+    readOnly && !readOnly.writePermissions.some((permission) => granted.has(permission))
+      ? { ...item, label: readOnly.label, description: readOnly.description }
+      : item,
   );
 }

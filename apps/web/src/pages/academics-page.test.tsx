@@ -112,6 +112,12 @@ describe("AcademicsPage permissions", () => {
       ),
     ).toBeTruthy();
     expect(await screen.findByText("2026")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "View academic periods, year-scoped grade levels, sections, and subject offerings.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/^Configure academic periods/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Add academic year" })).toBeNull();
     expect(screen.getByRole("button", { name: "Edit 2026" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Deactivate 2026" }).hasAttribute("disabled")).toBe(
@@ -130,6 +136,11 @@ describe("AcademicsPage permissions", () => {
     renderAcademicsPage();
 
     expect(screen.getByRole("button", { name: "Add academic year" })).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Configure academic periods, year-scoped grade levels, sections, and subject offerings.",
+      ),
+    ).toBeTruthy();
   });
 
   it("associates academic-year validation errors with the invalid field", async () => {

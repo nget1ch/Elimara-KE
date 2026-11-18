@@ -58,6 +58,9 @@ vi.mock("@/pages/staff-page", () => ({
 vi.mock("@/components/dashboard/admissions-pipeline", () => ({
   AdmissionsPipeline: () => <p>Live admissions pipeline</p>,
 }));
+vi.mock("@/components/dashboard/assessment-stages-panel", () => ({
+  AssessmentStagesPanel: () => <p>Assessments by stage panel</p>,
+}));
 
 const dashboards = [
   {
@@ -74,9 +77,9 @@ const dashboards = [
   },
   {
     title: "School Owner / Director",
-    heading: "Welcome to your school workspace",
+    heading: "School-wide oversight",
     render: () => <SchoolOwnerDirectorDashboardPage />,
-    child: "Shared live school overview",
+    child: "Overall school health",
   },
   {
     title: "Principal / Headteacher",
@@ -322,16 +325,15 @@ describe("school role dashboard integration points", () => {
     expect(screen.getByRole("link", { name: "Open finance" })).toBeTruthy();
   });
 
-  it("uses one welcome heading instead of duplicating the shared overview heading", () => {
+  it("uses one concise oversight heading rather than the shared operational overview", () => {
     renderDashboard(<SchoolOwnerDirectorDashboardPage />);
 
-    expect(
-      screen.getAllByRole("heading", { name: "Welcome to your school workspace" }),
-    ).toHaveLength(1);
-    expect(screen.getByText("Shared live school overview")).toBeTruthy();
+    expect(screen.getAllByRole("heading", { name: "School-wide oversight" })).toHaveLength(1);
+    expect(screen.getByText("Overall school health")).toBeTruthy();
+    expect(screen.queryByText("Shared live school overview")).toBeNull();
   });
 
-  it("puts the director's school oversight after the overview and uses permission-filtered links", () => {
+  it("keeps secondary school information after the oversight areas and avoids operator workspaces", () => {
     useAuthMock.mockReturnValue({
       school: {
         id: "school-1",
@@ -341,12 +343,12 @@ describe("school role dashboard integration points", () => {
     });
     renderDashboard(<SchoolOwnerDirectorDashboardPage />);
 
-    const overview = screen.getByText("Shared live school overview");
-    const oversightHeading = screen.getByRole("heading", { name: "School oversight" });
+    const overview = screen.getByRole("tab", { name: "Dashboard" });
+    const oversightHeading = screen.getByRole("heading", { name: "Secondary school information" });
     expect(
       overview.compareDocumentPosition(oversightHeading) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open staff" }).getAttribute("href")).toBe("/staff");
+    expect(screen.queryByRole("link", { name: "Open staff" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Open school overview" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Open finance" })).toBeNull();
   });
@@ -379,6 +381,120 @@ describe("school role dashboard integration points", () => {
     expect(screen.queryByRole("link", { name: "Open finance" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Open settings" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Open reports" })).toBeNull();
+  });
+
+  it("links Headteachers to the Students list, never to the registrar dashboard", () => {
+    useAuthMock.mockReturnValue({
+      school: {
+        id: "school-1",
+        name: "Authorized School",
+        permissions: [
+          "academics.configuration.read",
+          "students.profile.read",
+          "staff.profile.read",
+          "staff.assignment.read",
+          "attendance.register.read",
+          "timetable.read",
+          "assessments.read",
+          "reports.dashboard.read",
+          "reports.students.read",
+          "reports.attendance.read",
+          "reports.academics.read",
+          "reports.staff.read",
+        ],
+      },
+    });
+    renderDashboard(<PrincipalHeadteacherDashboardPage />);
+
+    expect(screen.getByRole("link", { name: "Open students" }).getAttribute("href")).toBe(
+      "/students",
+    );
+    const hrefs = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
+    expect(hrefs).not.toContain("/registrar");
+  });
+
+  it("lists the Headteacher module cards in order with their existing routes", () => {
+    useAuthMock.mockReturnValue({
+      school: {
+        id: "school-1",
+        name: "Authorized School",
+        permissions: [
+          "academics.configuration.read",
+          "students.profile.read",
+          "staff.profile.read",
+          "staff.assignment.read",
+          "attendance.register.read",
+          "timetable.read",
+          "assessments.read",
+          "reports.dashboard.read",
+          "reports.students.read",
+          "reports.attendance.read",
+          "reports.academics.read",
+          "reports.staff.read",
+        ],
+      },
+    });
+    renderDashboard(<PrincipalHeadteacherDashboardPage />);
+
+    // Module card names as defined in `headteacherModules`; each link is "Open <name>".
+    expect(
+      screen
+        .getAllByRole("link")
+        .map((link) => [link.getAttribute("aria-label"), link.getAttribute("href")]),
+    ).toEqual([
+      ["Open school overview", "/dashboard"],
+      ["Open students", "/students"],
+      ["Open academic configuration", "/academics"],
+      ["Open attendance", "/attendance"],
+      ["Open assessments", "/examinations"],
+      ["Open staff", "/staff"],
+      ["Open school timetable", "/timetable"],
+      ["Open reports", "/reports"],
+    ]);
+    // Read-only card descriptions replace the shared "Manage..." navigation wording.
+    for (const text of [
+      "View enrolled student records and academic placements.",
+      "View academic years, terms, classes, streams, and subjects.",
+      "Review attendance registers, records, and summaries.",
+      "Review assessments, result completion, and report cards.",
+      "View staff profiles, departments, and teaching assignments.",
+      "View the school timetable and lesson schedule.",
+    ]) {
+      expect(screen.getByText(text)).toBeTruthy();
+    }
+    expect(screen.queryByText(/^Manage /)).toBeNull();
+    expect(screen.queryByText("View and manage the school's timetable.")).toBeNull();
+  });
+
+  it("does not link Headteachers to Students without the student profile read permission", () => {
+    useAuthMock.mockReturnValue({
+      school: {
+        id: "school-1",
+        name: "Authorized School",
+        permissions: ["academics.configuration.read", "assessments.read"],
+      },
+    });
+    renderDashboard(<PrincipalHeadteacherDashboardPage />);
+
+    expect(screen.queryByRole("link", { name: "Open students" })).toBeNull();
+  });
+
+  it("mounts the assessments-by-stage panel on the Headteacher dashboard only", () => {
+    useAuthMock.mockReturnValue({
+      school: {
+        id: "school-1",
+        name: "Authorized School",
+        permissions: ["assessments.read", "academics.configuration.read"],
+      },
+    });
+    renderDashboard(<PrincipalHeadteacherDashboardPage />);
+    expect(screen.getByText("Assessments by stage panel")).toBeTruthy();
+    expect(screen.getByText("Shared live school overview")).toBeTruthy();
+    cleanup();
+
+    renderDashboard(<SchoolAdministratorDashboardPage />);
+    expect(screen.getByText("Shared live school overview")).toBeTruthy();
+    expect(screen.queryByText("Assessments by stage panel")).toBeNull();
   });
 
   it("does not expose timetable oversight without the server-granted timetable permission", () => {

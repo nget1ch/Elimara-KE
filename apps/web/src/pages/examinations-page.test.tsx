@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { jsonResponse } from "@/test-utils/mock-response";
 import { ExaminationsPage } from "./examinations-page";
@@ -227,12 +227,22 @@ function apiResponse(input: RequestInfo | URL, init?: RequestInit) {
     });
   }
   if (requestUrl.pathname.endsWith("/assessments")) {
-    const status = requestUrl.searchParams.get("status");
-    const filtered = status ? records.filter((record) => record.status === status) : records;
+    // Mirrors the API's exact-match server-side filters.
+    const params = requestUrl.searchParams;
+    const filtered = records.filter(
+      (record) =>
+        (!params.get("status") || record.status === params.get("status")) &&
+        (!params.get("classId") || record.classId === params.get("classId")) &&
+        (!params.get("termId") || record.termId === params.get("termId")),
+    );
 
     return jsonResponse(200, {
       data: filtered,
-      meta: { limit: 100, offset: 0, total: filtered.length },
+      meta: {
+        limit: Number(params.get("limit") ?? 25),
+        offset: Number(params.get("offset") ?? 0),
+        total: filtered.length,
+      },
     });
   }
   return jsonResponse(404, { error: { message: "Unknown test endpoint." } });
@@ -285,6 +295,28 @@ describe("ExaminationsPage", () => {
     vi.unstubAllGlobals();
   });
 
+  it("describes the page without lifecycle actions for read-only viewers", async () => {
+    renderExaminationsPage();
+
+    expect(
+      await screen.findByText(
+        "Review assessment schedules and result completion, and view published report cards for authorized school students.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/manage verified result lifecycle actions/)).toBeNull();
+  });
+
+  it("keeps the lifecycle wording for viewers with a result lifecycle permission", async () => {
+    authState.permissions = ["assessments.read", "results.enter"];
+    renderExaminationsPage();
+
+    expect(
+      await screen.findByText(
+        "Review assessment schedules and result completion, manage verified result lifecycle actions, and view published report cards for authorized school students.",
+      ),
+    ).toBeTruthy();
+  });
+
   it("shows available API fields and preserves result-completion counts", async () => {
     renderExaminationsPage();
 
@@ -292,14 +324,19 @@ describe("ExaminationsPage", () => {
       await screen.findByRole("heading", { name: "Term 1 Mathematics" }, { timeout: 10_000 }),
     ).toBeTruthy();
     expect(screen.getByText("Mathematics")).toBeTruthy();
-    expect(screen.getAllByText(classId).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(streamId).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(termId).length).toBeGreaterThan(0);
+    // Without academic configuration access, names cannot be looked up: raw identifiers are not
+    // shown, and numbered placeholders keep the records distinguishable.
+    expect(screen.queryByText(classId)).toBeNull();
+    expect(screen.queryByText(streamId)).toBeNull();
+    expect(screen.queryByText(termId)).toBeNull();
+    expect(screen.getAllByText(/^Class \d \(name unavailable\)$/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^Stream \d \(name unavailable\)$/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^Term \d \(name unavailable\)$/).length).toBeGreaterThan(0);
     expect(screen.getByText("Oct 1, 2026 – Oct 2, 2026")).toBeTruthy();
     expect(screen.getByText("12 / 20")).toBeTruthy();
     expect(screen.getByText("8", { selector: "span" })).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/v1/schools/school-1/assessments?limit=100&offset=0",
+      "/api/v1/schools/school-1/assessments?limit=25&offset=0",
       expect.any(Object),
     );
   });
@@ -320,13 +357,18 @@ describe("ExaminationsPage", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Class" }), {
       target: { value: classId },
     });
-    expect(screen.getByRole("heading", { name: "Term 1 Mathematics" })).toBeTruthy();
+    // Class and term are filtered by the server, so the results reload.
+    expect(await screen.findByRole("heading", { name: "Term 1 Mathematics" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Term 1 English" })).toBeNull();
 
     fireEvent.change(screen.getByRole("combobox", { name: "Academic term" }), {
-      target: { value: secondTermId },
+      target: { value: termId },
     });
-    expect(screen.getByText("No matching assessments")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Term 1 Mathematics" })).toBeTruthy();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      `/api/v1/schools/school-1/assessments?limit=25&offset=0&classId=${classId}&termId=${termId}`,
+      expect.any(Object),
+    );
   });
 
   it("uses the supported server-side status filter", async () => {
@@ -340,31 +382,35 @@ describe("ExaminationsPage", () => {
     expect(await screen.findByRole("heading", { name: "Term 1 English" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Term 1 Mathematics" })).toBeNull();
     expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/v1/schools/school-1/assessments?limit=100&offset=0&status=DRAFT",
+      "/api/v1/schools/school-1/assessments?limit=25&offset=0&status=DRAFT",
       expect.any(Object),
     );
   });
 
-  it("clears local class and term filters when the server-side status changes", async () => {
+  it("keeps the class and term filters when the status changes and sends all three", async () => {
     renderExaminationsPage();
 
     await screen.findByRole("heading", { name: "Term 1 Mathematics" });
     fireEvent.change(screen.getByRole("combobox", { name: "Class" }), {
       target: { value: classId },
     });
+    await screen.findByRole("heading", { name: "Term 1 Mathematics" });
     fireEvent.change(screen.getByRole("combobox", { name: "Academic term" }), {
       target: { value: termId },
     });
+    await screen.findByRole("heading", { name: "Term 1 Mathematics" });
 
     fireEvent.change(screen.getByRole("combobox", { name: "Assessment status" }), {
       target: { value: "DRAFT" },
     });
 
-    expect(await screen.findByRole("heading", { name: "Term 1 English" })).toBeTruthy();
-    expect(screen.getByRole("combobox", { name: "Class" })).toHaveProperty("value", "all");
-    expect(screen.getByRole("combobox", { name: "Academic term" })).toHaveProperty(
-      "value",
-      "all",
+    // Filters now run on the server, so changing the status keeps them and combines all three.
+    expect(await screen.findByText("No matching assessments")).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Class" })).toHaveProperty("value", classId);
+    expect(screen.getByRole("combobox", { name: "Academic term" })).toHaveProperty("value", termId);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      `/api/v1/schools/school-1/assessments?limit=25&offset=0&status=DRAFT&classId=${classId}&termId=${termId}`,
+      expect.any(Object),
     );
   });
 
@@ -830,7 +876,8 @@ describe("ExaminationsPage", () => {
     await screen.findByRole("heading", { name: "Student report card" });
     expect(await screen.findByRole("option", { name: /ADM-001 — Amina Njeri Otieno/ })).toBeTruthy();
     await screen.findByRole("option", { name: /2026/ });
-    await screen.findByRole("option", { name: /Term 1/ });
+    // Scoped to the report card: the assessment term filter can also offer "Term 1".
+    await within(screen.getByLabelText("Term")).findByRole("option", { name: /Term 1/ });
     fireEvent.change(screen.getByLabelText("Student"), { target: { value: "student-1" } });
     fireEvent.change(screen.getByLabelText("Academic year"), { target: { value: yearId } });
     fireEvent.change(screen.getByLabelText("Term"), { target: { value: termId } });
@@ -878,7 +925,8 @@ describe("ExaminationsPage", () => {
     await screen.findByRole("heading", { name: "Student report card" });
     await screen.findByRole("option", { name: /ADM-001/ });
     await screen.findByRole("option", { name: /2026/ });
-    await screen.findByRole("option", { name: /Term 1/ });
+    // Scoped to the report card: the assessment term filter can also offer "Term 1".
+    await within(screen.getByLabelText("Term")).findByRole("option", { name: /Term 1/ });
     fireEvent.change(screen.getByLabelText("Student"), { target: { value: "student-1" } });
     fireEvent.change(screen.getByLabelText("Academic year"), { target: { value: yearId } });
     fireEvent.change(screen.getByLabelText("Term"), { target: { value: termId } });
@@ -927,7 +975,8 @@ describe("ExaminationsPage", () => {
     await screen.findByRole("heading", { name: "Student report card" });
     await screen.findByRole("option", { name: /ADM-001/ });
     await screen.findByRole("option", { name: /2026/ });
-    await screen.findByRole("option", { name: /Term 1/ });
+    // Scoped to the report card: the assessment term filter can also offer "Term 1".
+    await within(screen.getByLabelText("Term")).findByRole("option", { name: /Term 1/ });
     fireEvent.change(screen.getByLabelText("Student"), { target: { value: "student-1" } });
     fireEvent.change(screen.getByLabelText("Academic year"), { target: { value: yearId } });
     fireEvent.change(screen.getByLabelText("Term"), { target: { value: termId } });
@@ -954,7 +1003,8 @@ describe("ExaminationsPage", () => {
     await screen.findByRole("heading", { name: "Student report card" });
     await screen.findByRole("option", { name: /ADM-001/ });
     await screen.findByRole("option", { name: /2026/ });
-    await screen.findByRole("option", { name: /Term 1/ });
+    // Scoped to the report card: the assessment term filter can also offer "Term 1".
+    await within(screen.getByLabelText("Term")).findByRole("option", { name: /Term 1/ });
     fireEvent.change(screen.getByLabelText("Student"), { target: { value: "student-1" } });
     fireEvent.change(screen.getByLabelText("Academic year"), { target: { value: yearId } });
     fireEvent.change(screen.getByLabelText("Term"), { target: { value: termId } });
@@ -1116,5 +1166,483 @@ describe("ExaminationsPage", () => {
 
     expect(await screen.findByText(/Date is outside the selected term\./)).toBeTruthy();
     expect(within(dialog).getByLabelText("Assessment name")).toBeTruthy();
+  });
+});
+
+describe("ExaminationsPage readable class, stream, and term names", () => {
+  const named = [
+    {
+      ...records[0],
+      id: "assessment-a",
+      name: "Midterm Mathematics",
+      academicYearId: "year-a",
+      classId: "class-a",
+      streamId: "stream-a",
+      termId: "term-a",
+    },
+    {
+      ...records[0],
+      id: "assessment-b",
+      name: "Endterm English",
+      academicYearId: "year-a",
+      classId: "class-b",
+      streamId: null,
+      termId: "term-b",
+    },
+    {
+      ...records[0],
+      id: "assessment-c",
+      name: "Archived Science",
+      academicYearId: "year-a",
+      classId: "class-missing",
+      streamId: "stream-missing",
+      termId: "term-a",
+    },
+  ];
+
+  function respondWithNames() {
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = new URL(String(input), window.location.origin);
+      if ((init?.method ?? "GET") !== "GET") {
+        return jsonResponse(405, { error: { message: "Unexpected mutation." } });
+      }
+      if (url.pathname.endsWith("/assessments")) {
+        const classFilter = url.searchParams.get("classId");
+        const termFilter = url.searchParams.get("termId");
+        const matching = named.filter(
+          (record) =>
+            (!classFilter || record.classId === classFilter) &&
+            (!termFilter || record.termId === termFilter),
+        );
+        return jsonResponse(200, {
+          data: matching,
+          meta: { limit: 25, offset: 0, total: matching.length },
+        });
+      }
+      if (url.pathname.endsWith("/academic-years")) {
+        return jsonResponse(200, {
+          data: [{ id: "year-a", name: "2026", status: "ACTIVE" }],
+          meta: { limit: 100, offset: 0, total: 1 },
+        });
+      }
+      if (url.pathname.endsWith("/classes")) {
+        return jsonResponse(200, {
+          data:
+            url.searchParams.get("academicYearId") === "year-a"
+              ? [
+                  { id: "class-a", name: "Grade 6", status: "ACTIVE" },
+                  { id: "class-b", name: "Grade 7", status: "INACTIVE" },
+                ]
+              : [],
+          meta: { limit: 100, offset: 0, total: 2 },
+        });
+      }
+      if (url.pathname.endsWith("/terms")) {
+        return jsonResponse(200, {
+          data: [
+            { id: "term-a", name: "Term 1", status: "ACTIVE" },
+            { id: "term-b", name: "Term 2", status: "ACTIVE" },
+          ],
+          meta: { limit: 100, offset: 0, total: 2 },
+        });
+      }
+      if (url.pathname.endsWith("/streams/stream-a")) {
+        return jsonResponse(200, { data: { id: "stream-a", name: "East" } });
+      }
+      return jsonResponse(404, { error: { message: "Not found." } });
+    });
+  }
+
+  const requestedPaths = () =>
+    fetchMock.mock.calls.map(([input]) => new URL(String(input), window.location.origin));
+  const card = (heading: string) => {
+    const element = screen.getByRole("heading", { name: heading }).closest("div.space-y-4");
+    if (!(element instanceof HTMLElement)) throw new Error(`No card for ${heading}`);
+    return within(element);
+  };
+  const optionLabels = (comboboxName: string) =>
+    within(screen.getByRole("combobox", { name: comboboxName }))
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+
+  beforeEach(() => {
+    authState.permissions = ["assessments.read", "academics.configuration.read"];
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    respondWithNames();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("names classes and terms in the filter options", async () => {
+    renderExaminationsPage();
+    await screen.findByRole("heading", { name: "Midterm Mathematics" });
+
+    // Options come from the configured classes and terms, independent of the loaded page.
+    await waitFor(() => expect(optionLabels("Class")).toContain("Grade 6"));
+    expect(optionLabels("Class")).toEqual(["All classes", "Grade 6", "Grade 7"]);
+    await waitFor(() => expect(optionLabels("Academic term")).toContain("Term 1"));
+    expect(optionLabels("Academic term")).toEqual(["All terms", "Term 1", "Term 2"]);
+    // Option values stay the identifiers the filter compares against.
+    fireEvent.change(screen.getByRole("combobox", { name: "Class" }), {
+      target: { value: "class-b" },
+    });
+    expect(await screen.findByRole("heading", { name: "Endterm English" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Midterm Mathematics" })).toBeNull();
+  });
+
+  it("shows class, stream, and term names on assessment cards", async () => {
+    renderExaminationsPage();
+    await screen.findByRole("heading", { name: "Midterm Mathematics" });
+
+    await waitFor(() => expect(card("Midterm Mathematics").getByText("Grade 6")).toBeTruthy());
+    await waitFor(() => expect(card("Midterm Mathematics").getByText("East")).toBeTruthy());
+    expect(card("Midterm Mathematics").getByText("Term 1")).toBeTruthy();
+    expect(card("Endterm English").getByText("Grade 7")).toBeTruthy();
+    expect(card("Endterm English").getByText("No stream specified")).toBeTruthy();
+    expect(card("Endterm English").getByText("Term 2")).toBeTruthy();
+    expect(screen.queryByText("Class ID")).toBeNull();
+    expect(screen.queryByText("Academic term ID")).toBeNull();
+  });
+
+  it("labels missing related records clearly and never shows raw IDs or empty values", async () => {
+    renderExaminationsPage();
+    await screen.findByRole("heading", { name: "Archived Science" });
+
+    await waitFor(() =>
+      expect(card("Archived Science").getByText("Class 3 (name unavailable)")).toBeTruthy(),
+    );
+    await waitFor(() =>
+      expect(card("Archived Science").getByText("Stream 2 (name unavailable)")).toBeTruthy(),
+    );
+    expect(card("Archived Science").getByText("Term 1")).toBeTruthy();
+    for (const raw of ["class-missing", "stream-missing", "class-a", "term-a", "stream-a"]) {
+      expect(screen.queryByText(raw)).toBeNull();
+    }
+    expect(document.body.textContent).not.toMatch(/\bundefined\b|\bnull\b/);
+  });
+
+  it("requests names once per academic year and only for referenced streams", async () => {
+    renderExaminationsPage();
+    await screen.findByRole("heading", { name: "Midterm Mathematics" });
+    await waitFor(() => expect(card("Midterm Mathematics").getByText("East")).toBeTruthy());
+
+    const paths = requestedPaths();
+    const classes = paths.filter((url) => url.pathname.endsWith("/classes"));
+    const terms = paths.filter((url) => url.pathname.endsWith("/terms"));
+    expect(classes).toHaveLength(1);
+    expect(classes[0]?.searchParams.get("academicYearId")).toBe("year-a");
+    expect(classes[0]?.searchParams.has("status")).toBe(false);
+    expect(terms).toHaveLength(1);
+    expect(terms[0]?.searchParams.get("academicYearId")).toBe("year-a");
+    expect(
+      paths
+        .filter((url) => url.pathname.includes("/streams/"))
+        .map((url) => url.pathname.split("/").pop())
+        .sort(),
+    ).toEqual(["stream-a", "stream-missing"]);
+    expect(paths.every((url) => url.pathname.startsWith("/api/v1/schools/school-1/"))).toBe(true);
+  });
+
+  it("finds assessments by class name in search", async () => {
+    renderExaminationsPage();
+    await screen.findByRole("heading", { name: "Midterm Mathematics" });
+    await waitFor(() => expect(card("Endterm English").getByText("Grade 7")).toBeTruthy());
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), {
+      target: { value: "grade 7" },
+    });
+    expect(screen.getByRole("heading", { name: "Endterm English" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Midterm Mathematics" })).toBeNull();
+    expect(
+      (screen.getByRole("searchbox", { name: "Search" }) as HTMLInputElement).placeholder,
+    ).toBe("Name, subject, class, stream, or term");
+  });
+
+  it("makes no configuration requests and offers no actions without the matching permissions", async () => {
+    authState.permissions = ["assessments.read"];
+    renderExaminationsPage();
+    await screen.findByRole("heading", { name: "Midterm Mathematics" });
+
+    const paths = requestedPaths().map((url) => url.pathname);
+    expect(paths.some((path) => /\/(classes|terms|streams)(\/|$)/.test(path))).toBe(false);
+    expect(card("Midterm Mathematics").getByText(/^Class \d \(name unavailable\)$/)).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: /new assessment|open|moderation|finali[sz]e|publish/i }),
+    ).toBeNull();
+    expect(
+      fetchMock.mock.calls.some(([, init]) => (init?.method ?? "GET").toUpperCase() !== "GET"),
+    ).toBe(false);
+  });
+});
+
+describe("ExaminationsPage server-side filters and pagination", () => {
+  const statusCycle = ["OPEN", "DRAFT", "PUBLISHED"] as const;
+  const many = Array.from({ length: 130 }, (_, index) => ({
+    ...records[0],
+    id: `assessment-${index + 1}`,
+    name: `Assessment ${String(index + 1).padStart(3, "0")}`,
+    academicYearId: "year-a",
+    classId: index % 2 === 0 ? "class-a" : "class-b",
+    streamId: null,
+    termId: index % 4 < 2 ? "term-a" : "term-b",
+    status: statusCycle[index % 3],
+  }));
+  let failAssessments = 0;
+
+  function respondWithPages() {
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = new URL(String(input), window.location.origin);
+      if ((init?.method ?? "GET") !== "GET") {
+        return jsonResponse(405, { error: { message: "Unexpected mutation." } });
+      }
+      const params = url.searchParams;
+      if (url.pathname.endsWith("/assessments")) {
+        if (failAssessments > 0) {
+          failAssessments -= 1;
+          return jsonResponse(503, { error: { message: "Assessments unavailable" } });
+        }
+        const matching = many.filter(
+          (record) =>
+            (!params.get("status") || record.status === params.get("status")) &&
+            (!params.get("classId") || record.classId === params.get("classId")) &&
+            (!params.get("termId") || record.termId === params.get("termId")),
+        );
+        const limit = Number(params.get("limit"));
+        const offset = Number(params.get("offset"));
+        return jsonResponse(200, {
+          data: matching.slice(offset, offset + limit),
+          meta: { limit, offset, total: matching.length },
+        });
+      }
+      if (url.pathname.endsWith("/academic-years")) {
+        return jsonResponse(200, {
+          data: [{ id: "year-a", name: "2026", status: "ACTIVE" }],
+          meta: { limit: 100, offset: 0, total: 1 },
+        });
+      }
+      if (url.pathname.endsWith("/classes")) {
+        return jsonResponse(200, {
+          data: [
+            { id: "class-a", name: "Grade 6" },
+            { id: "class-b", name: "Grade 7" },
+          ],
+          meta: { limit: 100, offset: 0, total: 2 },
+        });
+      }
+      if (url.pathname.endsWith("/terms")) {
+        return jsonResponse(200, {
+          data: [
+            { id: "term-a", name: "Term 1" },
+            { id: "term-b", name: "Term 2" },
+          ],
+          meta: { limit: 100, offset: 0, total: 2 },
+        });
+      }
+      return jsonResponse(404, { error: { message: "Not found." } });
+    });
+  }
+
+  const assessmentRequests = () =>
+    fetchMock.mock.calls
+      .map(([input]) => new URL(String(input), window.location.origin))
+      .filter((url) => url.pathname.endsWith("/assessments"));
+  const lastAssessmentRequest = () => assessmentRequests().at(-1);
+  const headings = () =>
+    within(screen.getByRole("region", { name: "Assessment list" }))
+      .getAllByRole("heading")
+      .map((heading) => heading.textContent);
+  const pagination = () => screen.getByRole("navigation", { name: "Assessment pages" });
+  const next = () => within(pagination()).getByRole("button", { name: "Next page" });
+  const previous = () => within(pagination()).getByRole("button", { name: "Previous page" });
+
+  beforeEach(() => {
+    authState.permissions = ["assessments.read", "academics.configuration.read"];
+    failAssessments = 0;
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    respondWithPages();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("pages through all matching assessments, beyond the first 100", async () => {
+    renderExaminationsPage();
+    expect(await screen.findByRole("heading", { name: "Assessment 001" })).toBeTruthy();
+    expect(pagination().textContent).toContain("Showing 1–25 of 130 assessments · Page 1 of 6");
+    expect(previous()).toHaveProperty("disabled", true);
+
+    for (let page = 2; page <= 5; page += 1) {
+      fireEvent.click(next());
+      await screen.findByRole("heading", {
+        name: `Assessment ${String((page - 1) * 25 + 1).padStart(3, "0")}`,
+      });
+    }
+    expect(pagination().textContent).toContain("Showing 101–125 of 130 assessments · Page 5 of 6");
+    expect(headings()).toHaveLength(25);
+    expect(new Set(headings()).size).toBe(25);
+    expect(headings()).not.toContain("Assessment 100");
+    expect(lastAssessmentRequest()?.searchParams.get("offset")).toBe("100");
+    expect(lastAssessmentRequest()?.searchParams.get("limit")).toBe("25");
+
+    fireEvent.click(next());
+    expect(await screen.findByRole("heading", { name: "Assessment 130" })).toBeTruthy();
+    expect(pagination().textContent).toContain("Showing 126–130 of 130 assessments · Page 6 of 6");
+    expect(headings()).toHaveLength(5);
+    expect(next()).toHaveProperty("disabled", true);
+
+    fireEvent.click(previous());
+    expect(await screen.findByRole("heading", { name: "Assessment 101" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Assessment 130" })).toBeNull();
+    // Six full pages of cards: allow for a loaded full-suite run.
+  }, 15_000);
+
+  it("sends the selected class and term to the server and keeps them across pages", async () => {
+    renderExaminationsPage();
+    await screen.findByRole("heading", { name: "Assessment 001" });
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("combobox", { name: "Class" })).getByRole("option", {
+          name: "Grade 7",
+        }),
+      ).toBeTruthy(),
+    );
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Class" }), {
+      target: { value: "class-b" },
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Academic term" }), {
+      target: { value: "term-b" },
+    });
+    // class-b (odd index) and term-b (index % 4 of 2 or 3): index % 4 === 3, so 32 records.
+    expect(await screen.findByRole("heading", { name: "Assessment 004" })).toBeTruthy();
+    expect(pagination().textContent).toContain("Showing 1–25 of 32 assessments · Page 1 of 2");
+    expect(lastAssessmentRequest()?.searchParams.get("classId")).toBe("class-b");
+    expect(lastAssessmentRequest()?.searchParams.get("termId")).toBe("term-b");
+
+    fireEvent.click(next());
+    await waitFor(() => expect(lastAssessmentRequest()?.searchParams.get("offset")).toBe("25"));
+    expect(lastAssessmentRequest()?.searchParams.get("classId")).toBe("class-b");
+    expect(lastAssessmentRequest()?.searchParams.get("termId")).toBe("term-b");
+    expect(await screen.findByText(/Showing 26–32 of 32 assessments/)).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Class" })).toHaveProperty("value", "class-b");
+  });
+
+  it("returns to the first page when a filter or the status changes", async () => {
+    renderExaminationsPage();
+    await screen.findByRole("heading", { name: "Assessment 001" });
+    fireEvent.click(next());
+    await screen.findByRole("heading", { name: "Assessment 026" });
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Assessment status" }), {
+      target: { value: "PUBLISHED" },
+    });
+    await waitFor(() =>
+      expect(lastAssessmentRequest()?.searchParams.get("status")).toBe("PUBLISHED"),
+    );
+    expect(lastAssessmentRequest()?.searchParams.get("offset")).toBe("0");
+    // Every record with index % 3 === 2 is PUBLISHED: 43 of 130.
+    expect(await screen.findByText(/Showing 1–25 of 43 assessments · Page 1 of 2/)).toBeTruthy();
+    expect(headings().every((name) => Number(name?.slice(-3)) % 3 === 0)).toBe(true);
+
+    fireEvent.click(next());
+    await waitFor(() => expect(lastAssessmentRequest()?.searchParams.get("offset")).toBe("25"));
+    fireEvent.change(screen.getByRole("combobox", { name: "Class" }), {
+      target: { value: "class-a" },
+    });
+    await waitFor(() =>
+      expect(lastAssessmentRequest()?.searchParams.get("classId")).toBe("class-a"),
+    );
+    expect(lastAssessmentRequest()?.searchParams.get("offset")).toBe("0");
+    expect(lastAssessmentRequest()?.searchParams.get("status")).toBe("PUBLISHED");
+    // Several full pages of cards: allow for a loaded full-suite run.
+  }, 15_000);
+
+  it("shows readable names on paged assessment cards", async () => {
+    renderExaminationsPage();
+    await screen.findByRole("heading", { name: "Assessment 001" });
+    fireEvent.click(next());
+    await screen.findByRole("heading", { name: "Assessment 026" });
+
+    const region = within(screen.getByRole("region", { name: "Assessment list" }));
+    await waitFor(() => expect(region.getAllByText("Grade 6").length).toBeGreaterThan(0));
+    expect(region.getAllByText("Grade 7").length).toBeGreaterThan(0);
+    expect(region.getAllByText("Term 1").length).toBeGreaterThan(0);
+    expect(region.queryByText("class-a")).toBeNull();
+  });
+
+  it("shows loading, recovers from an error with retry, and explains empty filtered results", async () => {
+    failAssessments = 1;
+    renderExaminationsPage();
+    expect(await screen.findByText("Loading assessments...")).toBeTruthy();
+    expect(
+      await screen.findByText("Assessments could not be loaded. Please try again."),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", { name: "Assessment 001" })).toBeTruthy();
+
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(String(input), window.location.origin);
+      if (
+        url.pathname.endsWith("/assessments") &&
+        url.searchParams.get("status") === "MODERATION"
+      ) {
+        return jsonResponse(200, { data: [], meta: { limit: 25, offset: 0, total: 0 } });
+      }
+      return jsonResponse(404, { error: { message: "Not found." } });
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Assessment status" }), {
+      target: { value: "MODERATION" },
+    });
+    expect(await screen.findByText("No matching assessments")).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "Assessment pages" })).toBeNull();
+  });
+
+  it("explains that search covers the current page only", async () => {
+    renderExaminationsPage();
+    await screen.findByRole("heading", { name: "Assessment 001" });
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), {
+      target: { value: "Assessment 002" },
+    });
+    expect(
+      screen.getByText(
+        /Search matches 1 of the 25 assessments on this page\. It does not search other pages\./,
+      ),
+    ).toBeTruthy();
+    expect(headings()).toEqual(["Assessment 002"]);
+    expect(assessmentRequests().every((url) => !url.searchParams.has("q"))).toBe(true);
+  });
+
+  it("makes no configuration requests or writes without the matching permissions", async () => {
+    authState.permissions = ["assessments.read"];
+    renderExaminationsPage();
+    await screen.findByRole("heading", { name: "Assessment 001" });
+    fireEvent.click(next());
+    await screen.findByRole("heading", { name: "Assessment 026" });
+
+    const paths = fetchMock.mock.calls.map(
+      ([input]) => new URL(String(input), window.location.origin).pathname,
+    );
+    expect(paths.some((path) => /\/(academic-years|classes|terms|streams)(\/|$)/.test(path))).toBe(
+      false,
+    );
+    expect(paths.every((path) => path.startsWith("/api/v1/schools/school-1/"))).toBe(true);
+    expect(
+      fetchMock.mock.calls.some(([, init]) => (init?.method ?? "GET").toUpperCase() !== "GET"),
+    ).toBe(false);
+    // Write actions only; "View published results" is a read-only control.
+    expect(
+      screen.queryByRole("button", {
+        name: /^(new assessment|open assessment|submit for review|finali[sz]e results|publish results)$/i,
+      }),
+    ).toBeNull();
   });
 });

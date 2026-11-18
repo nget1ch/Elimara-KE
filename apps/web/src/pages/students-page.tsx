@@ -157,6 +157,14 @@ export function StudentsPage() {
   const canAdmitStudent =
     permissions.has("admissions.application.read") &&
     permissions.has("admissions.application.admit");
+  // Header wording only: viewers who cannot change student records see plain "Students" wording
+  // instead of the registrar workspace title. Each action keeps its own permission check.
+  const canChangeStudentRecords =
+    canAdmitStudent ||
+    canManageGuardians ||
+    ["students.profile.update", "students.profile.status", "students.guardian.manage"].some(
+      (permission) => permissions.has(permission),
+    );
   const [studentPageSize, setStudentPageSize] = useState(25);
   const [guardianPageSize, setGuardianPageSize] = useState(25);
   const [activeTab, setActiveTab] = useState<"students" | "guardians">(() =>
@@ -241,9 +249,15 @@ export function StudentsPage() {
             </Button>
           ) : undefined
         }
-        description="Manage enrolled students, academic placements, and guardian directory relationships."
+        description={
+          canChangeStudentRecords
+            ? "Manage enrolled students, academic placements, and guardian directory relationships."
+            : canReadGuardians
+              ? "View enrolled students, their academic placements, and guardian records."
+              : "View enrolled students and their academic placements."
+        }
         eyebrow={<p className="text-sm font-medium text-primary">Student Records</p>}
-        title="Registrar / Student Records"
+        title={canChangeStudentRecords ? "Registrar / Student Records" : "Students"}
       />
 
       {/* Tabs */}

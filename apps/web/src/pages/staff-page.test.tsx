@@ -76,6 +76,30 @@ describe("StaffPage pagination", () => {
     vi.unstubAllGlobals();
   });
 
+  it("keeps the management wording for staff profile managers", () => {
+    renderStaffPage();
+
+    expect(
+      screen.getByText(
+        "Manage school personnel profiles, employment tenures, academic departments, and teaching assignments.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("describes staff records as view-only without staff management permissions", () => {
+    useAuthMock.mockReturnValue({
+      school: { id: "school-1", permissions: ["staff.profile.read", "staff.assignment.read"] },
+    });
+    renderStaffPage();
+
+    expect(
+      screen.getByText(
+        "View school personnel profiles, academic departments, and teaching assignments.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/^Manage school personnel profiles/)).toBeNull();
+  });
+
   it("announces which staff workspace view is selected", () => {
     renderStaffPage();
 
@@ -431,5 +455,103 @@ describe("StaffPage pagination", () => {
 
     expect(await within(dialog).findByText("No formal employment stints recorded.")).toBeTruthy();
     expect(employmentRequests).toBe(2);
+  });
+});
+
+describe("StaffPage read-only access (profile and assignment read only)", () => {
+  const department = {
+    id: "department-1",
+    name: "Sciences",
+    status: "ACTIVE",
+    createdAt: "2026-09-01T10:00:00.000Z",
+  };
+  const classAssignment = {
+    kind: "CLASS",
+    id: "assignment-1",
+    classId: "class-1",
+    streamId: null,
+    classSubjectAssignmentId: null,
+    createdAt: "2026-09-02T10:00:00.000Z",
+    endedAt: null,
+  };
+
+  const requestedPaths = () =>
+    fetchMock.mock.calls.map(([input]) => new URL(String(input), window.location.origin).pathname);
+  const mutatingRequests = () =>
+    fetchMock.mock.calls.filter(([, init]) => (init?.method ?? "GET").toUpperCase() !== "GET");
+
+  beforeEach(() => {
+    useAuthMock.mockReturnValue({
+      school: { id: "school-1", permissions: ["staff.profile.read", "staff.assignment.read"] },
+    });
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname.endsWith("/staff")) {
+        return jsonResponse(200, { data: [staffMember], meta: { total: 1, limit: 25, offset: 0 } });
+      }
+      if (url.pathname.endsWith("/departments")) {
+        return jsonResponse(200, { data: [department], meta: { total: 1, limit: 25, offset: 0 } });
+      }
+      if (url.pathname.endsWith("/staff/staff-1/assignments")) {
+        return jsonResponse(200, { data: [classAssignment] });
+      }
+      if (url.pathname.endsWith("/classes/class-1")) {
+        return jsonResponse(200, { data: { id: "class-1", name: "Grade 7" } });
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("lists staff records without staff or department management controls", async () => {
+    renderStaffPage();
+
+    expect(await screen.findByText("David Kariuki")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /New Staff Profile/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Departments/ }));
+    expect(await screen.findByText("Sciences")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /New Department/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Edit$/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Deactivate$/ })).toBeNull();
+    expect(mutatingRequests()).toHaveLength(0);
+  });
+
+  it("shows assignments read-only and never requests or offers employment history", async () => {
+    renderStaffPage();
+    fireEvent.click(await screen.findByRole("button", { name: "View details for David Kariuki" }));
+    const dialog = await screen.findByRole("dialog", { name: "David Kariuki" });
+
+    // Permitted assignment information remains visible.
+    expect(await within(dialog).findByText("Class Teacher")).toBeTruthy();
+    expect(within(dialog).getByText(/^Class Teacher:/)).toBeTruthy();
+    expect(within(dialog).getByText("Teaching & Class Assignments")).toBeTruthy();
+
+    // No profile, assignment, or employment management controls.
+    for (const name of [
+      /Edit Profile/,
+      /Deactivate Profile/,
+      /Reactivate Profile/,
+      /Assign Class/,
+      /Assign Subject/,
+      /End Assignment/,
+      /New Stint/,
+      /End Episode/,
+    ]) {
+      expect(within(dialog).queryByRole("button", { name })).toBeNull();
+    }
+
+    // Employment history is neither shown nor requested.
+    expect(within(dialog).queryByText("Employment Stints")).toBeNull();
+    expect(within(dialog).queryByText("Loading records...")).toBeNull();
+    expect(requestedPaths().some((path) => path.endsWith("/employments"))).toBe(false);
+    expect(requestedPaths().some((path) => path.endsWith("/staff/staff-1/assignments"))).toBe(true);
+    expect(mutatingRequests()).toHaveLength(0);
   });
 });

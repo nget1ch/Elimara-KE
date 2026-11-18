@@ -33,6 +33,10 @@ const principal: FakeRoleGrant = {
   key: "principal_headteacher",
   permissions: ["students.profile.read", "staff.profile.read"],
 };
+const deputy: FakeRoleGrant = {
+  key: "deputy_headteacher",
+  permissions: ["timetable.manage", "attendance.register.read"],
+};
 
 function setup(grantsA: FakeRoleGrant[], grantsB: FakeRoleGrant[] = [owner]) {
   const store = new FakeIdentityStore();
@@ -84,6 +88,7 @@ describe("mapSchoolAccessContext", () => {
     const context = mapSchoolAccessContext({
       school,
       roleGrants: [
+        grant("deputy_headteacher"),
         grant("principal_headteacher"),
         grant("school_admin"),
         grant("school_owner_director"),
@@ -132,6 +137,51 @@ describe("toSchoolAccessResponse", () => {
       ],
       presentation: { primaryRoleKey: "school_owner_director" },
     });
+  });
+});
+
+describe("deputy_headteacher in the role context (TD-1 scope amendment, 2026-11-18)", () => {
+  it("lands a Deputy-only user on the Deputy role", () => {
+    expect(
+      toSchoolAccessResponse({
+        access: { id: schoolAId, name: "School A", permissions: [] },
+        leadershipRoleKeys: ["deputy_headteacher"],
+      }),
+    ).toMatchObject({
+      roles: [{ key: "deputy_headteacher", scope: { type: "school" } }],
+      presentation: { primaryRoleKey: "deputy_headteacher" },
+    });
+  });
+
+  it("orders Deputy last, so a Headteacher who is also Deputy lands on the Headteacher role", async () => {
+    const { app } = setup([deputy, principal]);
+    const agent = await signIn(app);
+
+    const response = await agent.get(`/api/v1/schools/${schoolAId}/access`);
+
+    expect(response.body.data.roles).toEqual([
+      { key: "principal_headteacher", scope: { type: "school" } },
+      { key: "deputy_headteacher", scope: { type: "school" } },
+    ]);
+    expect(response.body.data.presentation.primaryRoleKey).toBe("principal_headteacher");
+    // Permissions stay the union of both grants; the landing role adds or removes nothing.
+    expect(response.body.data.school.permissions).toEqual([
+      "attendance.register.read",
+      "staff.profile.read",
+      "students.profile.read",
+      "timetable.manage",
+    ]);
+  });
+
+  it("never emits a branch-limited Deputy grant or its permissions", async () => {
+    const { app } = setup([{ ...deputy, branchId: "branch-1" }]);
+    const agent = await signIn(app);
+
+    const response = await agent.get(`/api/v1/schools/${schoolAId}/access`);
+
+    expect(response.body.data.roles).toEqual([]);
+    expect(response.body.data.presentation.primaryRoleKey).toBeNull();
+    expect(response.body.data.school.permissions).toEqual([]);
   });
 });
 

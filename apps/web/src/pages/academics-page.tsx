@@ -279,7 +279,9 @@ export function AcademicsPage() {
           <p className="text-sm font-medium text-primary">School structure</p>
           <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">Academics</h2>
           <p className="text-sm leading-6 text-muted-foreground">
-            Configure academic periods, year-scoped grade levels, sections, and subject offerings.
+            {canManageConfiguration
+              ? "Configure academic periods, year-scoped grade levels, sections, and subject offerings."
+              : "View academic periods, year-scoped grade levels, sections, and subject offerings."}
           </p>
         </div>
         <div>

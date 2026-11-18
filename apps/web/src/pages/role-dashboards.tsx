@@ -13,9 +13,11 @@ import {
   UsersRound,
   WalletCards,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { useAuth } from "@/app/auth-provider";
 import { AdmissionsPipeline } from "@/components/dashboard/admissions-pipeline";
+import { AssessmentStagesPanel } from "@/components/dashboard/assessment-stages-panel";
 import { ParentChildAcademicOverviewSection } from "@/components/dashboard/parent-child-academic-overview-section";
 import { ParentChildAttendanceSection } from "@/components/dashboard/parent-child-attendance-section";
 import { ParentChildFeesSection } from "@/components/dashboard/parent-child-fees-section";
@@ -37,6 +39,10 @@ import { TeacherAssessmentsSection } from "@/components/dashboard/teacher-assess
 import { TeacherAssignmentsSection } from "@/components/dashboard/teacher-assignments-section";
 import { TeacherAttendanceSection } from "@/components/dashboard/teacher-attendance-section";
 import { TeacherTimetableSection } from "@/components/dashboard/teacher-timetable-section";
+import {
+  type AcademicPeriodSelection,
+  useAcademicPeriodSelection,
+} from "@/components/dashboard/use-academic-period-selection";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -50,6 +56,7 @@ import { FinancePage } from "@/pages/finance-page";
 import { LibraryPage } from "@/pages/library-page";
 import { RegistrarDashboardPage } from "@/pages/registrar-dashboard";
 import { StaffPage } from "@/pages/staff-page";
+import { OwnerDirectorPortal } from "@/pages/owner-director-portal";
 
 const schoolOverviewModules: readonly RoleDashboardModule[] = [
   { href: "/dashboard", name: "School overview" },
@@ -64,6 +71,54 @@ const schoolOverviewModules: readonly RoleDashboardModule[] = [
   { href: "/reports", name: "Reports" },
 ];
 
+/**
+ * Headteacher oversight modules. "Students" opens the existing student list; it is not the
+ * registrar's Student Records Dashboard. Each link still appears only when the server-returned
+ * permissions expose its navigation item.
+ */
+const headteacherModules: readonly RoleDashboardModule[] = [
+  {
+    href: "/dashboard",
+    name: "School overview",
+    description: "School-wide figures and reports available to your permissions.",
+  },
+  {
+    href: "/students",
+    name: "Students",
+    description: "View enrolled student records and academic placements.",
+  },
+  {
+    href: "/academics",
+    name: "Academic configuration",
+    description: "View academic years, terms, classes, streams, and subjects.",
+  },
+  {
+    href: "/attendance",
+    name: "Attendance",
+    description: "Review attendance registers, records, and summaries.",
+  },
+  {
+    href: "/examinations",
+    name: "Assessments",
+    description: "Review assessments, result completion, and report cards.",
+  },
+  {
+    href: "/staff",
+    name: "Staff",
+    description: "View staff profiles, departments, and teaching assignments.",
+  },
+  {
+    href: "/timetable",
+    name: "School timetable",
+    description: "View the school timetable and lesson schedule.",
+  },
+  {
+    href: "/reports",
+    name: "Reports",
+    description: "Review school reports available to your permissions.",
+  },
+];
+
 function SchoolOverviewRoleDashboard({
   title,
   description,
@@ -72,6 +127,8 @@ function SchoolOverviewRoleDashboard({
   icon,
   welcomeMessage,
   moduleSectionTitle,
+  before,
+  academicPeriod,
 }: {
   title: string;
   description: string;
@@ -80,6 +137,10 @@ function SchoolOverviewRoleDashboard({
   icon: LucideIcon;
   welcomeMessage?: string;
   moduleSectionTitle?: string;
+  /** Role-specific content shown above the shared school overview. */
+  before?: ReactNode;
+  /** A shared academic year and term for the overview; when absent it keeps its own. */
+  academicPeriod?: AcademicPeriodSelection;
 }) {
   return (
     <RoleDashboardLayout
@@ -91,7 +152,8 @@ function SchoolOverviewRoleDashboard({
       welcomeMessage={welcomeMessage}
       moduleSectionTitle={moduleSectionTitle}
     >
-      <DashboardPage showHeading={false} />
+      {before}
+      <DashboardPage academicPeriod={academicPeriod} showHeading={false} />
     </RoleDashboardLayout>
   );
 }
@@ -249,35 +311,34 @@ export function SchoolAdministratorDashboardPage() {
 
 export function SchoolOwnerDirectorDashboardPage() {
   return (
-    <SchoolOverviewRoleDashboard
-      description="A school-wide oversight entry point reusing the authorized overview for attendance, staff, assessment-completeness, and financial-summary data, with links to finance, staff, reports, and school settings."
+    <RoleDashboardLayout
+      description="A concise, read-only view of the institution's condition and permission-authorized school reports."
       modules={ownerDirectorDashboardModules}
       title="School Owner / Director"
       icon={Building2}
-      welcomeMessage="Welcome to your school workspace"
-      moduleSectionTitle="School oversight"
+      welcomeMessage="School-wide oversight"
+      moduleSectionTitle="Secondary school information"
       unavailableCapabilities={ownerDirectorUnavailableCapabilities}
-    />
+    >
+      <OwnerDirectorPortal />
+    </RoleDashboardLayout>
   );
 }
 
 export function PrincipalHeadteacherDashboardPage() {
+  const { school } = useAuth();
+  // One academic year and term for both the Assessments by Stage panel and the School report.
+  const academicPeriod = useAcademicPeriodSelection(
+    Boolean(school?.permissions.includes("academics.configuration.read")),
+  );
   return (
     <SchoolOverviewRoleDashboard
+      academicPeriod={academicPeriod}
       description="An operational entry point reusing school attendance, enrolment, staffing, and assessment-completeness summaries where the current permission context permits them."
-      modules={schoolOverviewModules.filter(({ href }) =>
-        [
-          "/dashboard",
-          "/academics",
-          "/attendance",
-          "/examinations",
-          "/staff",
-          "/timetable",
-          "/reports",
-        ].includes(href),
-      )}
+      modules={headteacherModules}
       title="Principal / Headteacher"
       icon={GraduationCap}
+      before={<AssessmentStagesPanel academicPeriod={academicPeriod} />}
       unavailableCapabilities={[
         "Academic performance outcomes: the current composite report exposes assessment completeness counts, not school-wide marks, grades, or performance averages.",
       ]}
