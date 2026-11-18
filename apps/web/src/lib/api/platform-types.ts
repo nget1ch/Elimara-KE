@@ -1,4 +1,4 @@
-export type PlatformSchoolStatus = "ACTIVE" | "SUSPENDED" | "CLOSED";
+export type PlatformSchoolStatus = "ACTIVE" | "PAUSED" | "SUSPENDED" | "CLOSED";
 
 export type SchoolRegistrationWorkflowStatus =
   | "DRAFT"
@@ -18,6 +18,13 @@ export type SchoolRegistrationChecklistOutcome =
   | "NOT_VERIFIED"
   | "NOT_APPLICABLE";
 
+/** Aggregate facts returned with each school in the platform list (TD-5). */
+export type PlatformSchoolOperations = {
+  activeStaff: number;
+  activeStudents: number;
+  administrators: Array<{ name: string | null }>;
+};
+
 export type PlatformSchool = {
   id: string;
   name: string;
@@ -26,6 +33,8 @@ export type PlatformSchool = {
   status: PlatformSchoolStatus;
   createdAt: string;
   updatedAt: string;
+  /** Present on list responses only. */
+  operations?: PlatformSchoolOperations;
 };
 
 export type PlatformSchoolRegistrationDecision = {
@@ -110,6 +119,8 @@ export type PlatformPlan = {
   name: string;
   description: string | null;
   entitlements: Record<string, boolean | number | string>;
+  /** TD-5: subscription term in days, or null for an open-ended plan. */
+  termLengthDays: number | null;
   active: boolean;
   createdAt: string;
   updatedAt: string;
@@ -126,6 +137,24 @@ export type PlatformSubscription = {
   assignedByUserId: string;
   assignedAt: string;
   endedAt: string | null;
+  /** TD-5: server-recorded term dates; null for open-ended assignments. */
+  termEndsAt: string | null;
+  graceEndsAt: string | null;
+  /** TD-5: computed by the server when the record was returned. */
+  state: PlatformSubscriptionState;
+};
+
+export type PlatformSubscriptionState = "OPEN_ENDED" | "ACTIVE" | "GRACE" | "EXPIRED" | "ENDED";
+
+/** TD-5: the platform-wide subscription policy. */
+export type PlatformSubscriptionPolicy = {
+  gracePeriodDays: number;
+  reminderDaysBeforeExpiry: number[];
+  remindOnExpiryDay: boolean;
+  graceReminderIntervalDays: number | null;
+  reminderDaysBeforeGraceEnd: number[];
+  updatedAt: string | null;
+  updatedByUserId: string | null;
 };
 
 export type PlatformAuditEvent = {
@@ -177,4 +206,47 @@ export type PlatformAdminDirectoryEntry = {
   revokedAt: string | null;
   email?: string;
   mfaEnrolled?: boolean;
+};
+
+/** TD-5: a payment actually received from a school, recorded by a platform administrator. */
+export type PlatformPayment = {
+  id: string;
+  schoolId: string;
+  schoolName: string;
+  subscriptionId: string | null;
+  amountMinor: number;
+  currency: string;
+  receivedOn: string;
+  reference: string;
+  recordedByUserId: string;
+  recordedAt: string;
+  voidedAt: string | null;
+  voidedByUserId: string | null;
+  voidReason: string | null;
+};
+
+/** TD-5: revenue from non-voided recorded payments, per received month and currency. */
+export type PlatformRevenue = {
+  fromMonth: string;
+  months: Array<{ month: string; currency: string; amountMinor: number; payments: number }>;
+};
+
+export type PlatformThemePreference = "LIGHT" | "DARK" | "SYSTEM";
+
+/** TD-5: the signed-in platform user's own settings (personal). */
+export type PlatformAccountProfile = {
+  userId: string;
+  email: string;
+  contactPhone: string | null;
+  themePreference: PlatformThemePreference | null;
+};
+
+/** TD-5: platform-wide customer support contacts (not personal details). */
+export type PlatformSupportContacts = {
+  supportEmail: string | null;
+  supportPhone: string | null;
+  supportUrl: string | null;
+  supportHours: string | null;
+  updatedAt: string | null;
+  updatedByUserId: string | null;
 };

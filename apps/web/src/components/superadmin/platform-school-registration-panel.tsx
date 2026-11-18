@@ -10,7 +10,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { apiRequest } from "@/lib/api/client";
+import { ApiClientError, apiRequest } from "@/lib/api/client";
 import type {
   PlatformPage,
   PlatformSchool,
@@ -212,7 +212,14 @@ export function PlatformSchoolRegistrationPanel({ school, canManage }: Props) {
   if (registration.isPending) {
     return <p className="text-sm text-muted-foreground">Loading school registration...</p>;
   }
-  if (registration.isError) {
+  // Schools created before the registration foundation have no profile; the API answers with
+  // this specific 404, which is an empty state rather than a failure. Every other error stays
+  // visible with its retry.
+  const registrationMissing =
+    registration.error instanceof ApiClientError &&
+    registration.error.status === 404 &&
+    registration.error.code === "SCHOOL_REGISTRATION_NOT_FOUND";
+  if (registration.isError && !registrationMissing) {
     return (
       <PlatformQueryError
         error={registration.error}

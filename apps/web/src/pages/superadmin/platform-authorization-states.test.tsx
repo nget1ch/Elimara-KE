@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ import {
   SuperadminAccessGate,
 } from "@/components/superadmin/superadmin-access-gate";
 import type { PlatformRole } from "@/lib/api/platform-types";
-import { jsonResponse } from "@/test-utils/mock-response";
+import { jsonResponse, noContentResponse } from "@/test-utils/mock-response";
 import { PlatformAuditPage } from "./platform-audit-page";
 import { PlatformPlansPage } from "./platform-plans-page";
 import { PlatformSecurityPage } from "./platform-security-page";
@@ -84,9 +84,10 @@ describe("Superadmin pages under server-side authorization denial", () => {
 });
 
 describe("expired MFA step-up while using a Superadmin page", () => {
-  it("returns the operator to the access gate's verification step", async () => {
-    let accessExpired = false;
-    fetchMock.mockImplementation(async (input) => {
+  it("opens the MFA flow, verifies with the existing endpoint, and returns to the page", async () => {
+    let mfaVerified = false;
+    let protectedPageLoadedAfterVerification = false;
+    fetchMock.mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/auth/me")) {
         return jsonResponse(200, {
@@ -95,16 +96,22 @@ describe("expired MFA step-up while using a Superadmin page", () => {
       }
       if (url.endsWith("/auth/schools")) return jsonResponse(200, { data: [] });
       if (url.endsWith("/platform/access")) {
-        return accessExpired
-          ? forbidden("PLATFORM_MFA_REQUIRED")
-          : jsonResponse(200, { data: { access: "platform", role: "PLATFORM_OWNER" } });
+        return jsonResponse(200, { data: { access: "platform", role: "PLATFORM_OWNER" } });
       }
       if (url.includes("/platform/admins")) {
-        accessExpired = true;
+        if (mfaVerified) {
+          protectedPageLoadedAfterVerification = true;
+          return jsonResponse(200, { data: [], meta: { limit: 25, offset: 0, total: 0 } });
+        }
         return forbidden("PLATFORM_MFA_REQUIRED");
       }
       if (url.endsWith("/platform/mfa/status")) {
-        return jsonResponse(200, { data: { enrolled: true, sessionVerified: false } });
+        return jsonResponse(200, { data: { enrolled: true, sessionVerified: mfaVerified } });
+      }
+      if (url.endsWith("/platform/mfa/verify") && init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toEqual({ code: "654321" });
+        mfaVerified = true;
+        return noContentResponse();
       }
       throw new Error(`Unexpected endpoint: ${url}`);
     });
@@ -117,6 +124,7 @@ describe("expired MFA step-up while using a Superadmin page", () => {
             <Routes>
               <Route element={<SuperadminAccessGate />} path="/superadmin">
                 <Route element={<PlatformUsersPage />} index />
+                <Route element={<PlatformSecurityPage />} path="security" />
               </Route>
             </Routes>
           </AuthProvider>
@@ -128,11 +136,18 @@ describe("expired MFA step-up while using a Superadmin page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Verify now" }));
 
     expect(await screen.findByText("Verify your authenticator")).toBeTruthy();
-    expect(screen.queryByText("Verification required")).toBeNull();
-    const accessCalls = fetchMock.mock.calls.filter(([input]) =>
-      String(input).endsWith("/platform/access"),
-    );
-    expect(accessCalls).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText("Six-digit authenticator code"), {
+      target: { value: "654321" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify and continue" }));
+
+    expect(await screen.findByText("Platform Users")).toBeTruthy();
+    await waitFor(() => {
+      expect(protectedPageLoadedAfterVerification).toBe(true);
+      expect(
+        fetchMock.mock.calls.some(([input]) => String(input).endsWith("/platform/mfa/verify")),
+      ).toBe(true);
+    });
   });
 });
 

@@ -1,8 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { RequestError } from "@/components/api/request-state";
-import { refreshPlatformAccess } from "@/components/superadmin/superadmin-access-gate";
+import { refreshPlatformAccess } from "@/components/superadmin/platform-mfa-step-up";
 import { Button } from "@/components/ui/button";
 import { ErrorState, UnauthorizedState } from "@/components/ui/data-states";
 import { ApiClientError } from "@/lib/api/client";
@@ -139,11 +139,12 @@ export function PlatformMutationError({ error }: { error: Error | null }) {
 }
 
 /**
- * Re-checks platform access so the access gate can present the MFA step-up. The only part
- * of these error states that needs the query client.
+ * Sends the operator to the existing platform MFA flow while refreshing shared status.
  */
 function VerifyNowButton({ className, variant }: { className?: string; variant?: "outline" }) {
   const queryClient = useQueryClient();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [verifying, setVerifying] = useState(false);
   return (
     <Button
@@ -151,13 +152,15 @@ function VerifyNowButton({ className, variant }: { className?: string; variant?:
       disabled={verifying}
       onClick={() => {
         setVerifying(true);
-        void refreshPlatformAccess(queryClient).finally(() => setVerifying(false));
+        const returnTo = `${location.pathname}${location.search}${location.hash}`;
+        void refreshPlatformAccess(queryClient);
+        navigate("/superadmin/security?verify=1", { state: { returnTo } });
       }}
       size="sm"
       type="button"
       variant={variant}
     >
-      {verifying ? "Checking verification..." : "Verify now"}
+      {verifying ? "Opening verification..." : "Verify now"}
     </Button>
   );
 }

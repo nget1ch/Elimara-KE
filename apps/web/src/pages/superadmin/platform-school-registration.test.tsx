@@ -31,6 +31,7 @@ const plan: PlatformPlan = {
   name: "Primary",
   description: "Primary school starter plan",
   entitlements: { learners: 300, attendance: true },
+  termLengthDays: null,
   active: true,
   createdAt: "2026-10-20T00:00:00.000Z",
   updatedAt: "2026-10-20T00:00:00.000Z",
@@ -113,7 +114,11 @@ function renderDetailsPage(role: PlatformRole = "PLATFORM_ADMINISTRATOR") {
 
 function mockDetailsApi(
   initialProfile = makeProfile(),
-  options: { school?: PlatformSchool; denyRegistration?: boolean } = {},
+  options: {
+    school?: PlatformSchool;
+    denyRegistration?: boolean;
+    registrationErrors?: Array<{ status: number; code: string }>;
+  } = {},
 ) {
   let activeSchool = options.school ?? school;
   let profile = initialProfile;
@@ -126,6 +131,12 @@ function mockDetailsApi(
       if (options.denyRegistration) {
         return jsonResponse(403, {
           error: { code: "FORBIDDEN", message: "Registration access is forbidden." },
+        });
+      }
+      const failure = options.registrationErrors?.shift();
+      if (failure) {
+        return jsonResponse(failure.status, {
+          error: { code: failure.code, message: "Registration request failed." },
         });
       }
       return jsonResponse(200, registrationResponse(activeSchool, profile));
@@ -442,5 +453,40 @@ describe("Primary School Registration frontend", () => {
 
     expect(await screen.findByText("Not available for your role")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve registration" })).toBeNull();
+  });
+
+  it("shows the empty state, not a retryable error, for a school without a registration profile", async () => {
+    mockDetailsApi(makeProfile(), {
+      registrationErrors: [{ status: 404, code: "SCHOOL_REGISTRATION_NOT_FOUND" }],
+    });
+    renderDetailsPage();
+
+    expect(
+      await screen.findByText("No registration profile was returned for this school."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve registration" })).toBeNull();
+  });
+
+  it("keeps genuine registration failures visible with a working retry", async () => {
+    mockDetailsApi(makeProfile(), {
+      registrationErrors: [{ status: 500, code: "INTERNAL_ERROR" }],
+    });
+    renderDetailsPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(await screen.findByLabelText(/County/)).toBeTruthy();
+    expect(screen.queryByText("No registration profile was returned for this school.")).toBeNull();
+  });
+
+  it("does not treat other 404 answers as a missing registration profile", async () => {
+    mockDetailsApi(makeProfile(), {
+      registrationErrors: [{ status: 404, code: "SCHOOL_NOT_FOUND" }],
+    });
+    renderDetailsPage();
+
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.queryByText("No registration profile was returned for this school.")).toBeNull();
   });
 });

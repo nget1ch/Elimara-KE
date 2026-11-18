@@ -1,7 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
-import { PlatformMutationError, PlatformQueryError } from "@/components/superadmin/platform-query-error";
+import {
+  PlatformMutationError,
+  PlatformQueryError,
+} from "@/components/superadmin/platform-query-error";
 import {
   PlatformSchoolRegistrationFields,
   readSchoolRegistrationForm,
@@ -9,9 +12,15 @@ import {
   validateSchoolRegistrationForm,
 } from "@/components/superadmin/platform-school-registration-fields";
 import { Button } from "@/components/ui/button";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 import { apiRequest } from "@/lib/api/client";
 import type { PlatformPage, PlatformPlan } from "@/lib/api/platform-types";
-import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 
 type CreateSchoolInput = ReturnType<typeof toCreateSchoolRegistration>;
 
@@ -19,6 +28,8 @@ type PlatformSchoolCreateSheetProps = {
   error: Error | null;
   isPending: boolean;
   onCreate(input: CreateSchoolInput): Promise<void>;
+  /** Text of the button that opens the registration workflow. */
+  triggerLabel?: string;
 };
 
 async function loadActivePlans(signal: AbortSignal) {
@@ -42,6 +53,7 @@ export function PlatformSchoolCreateSheet({
   error,
   isPending,
   onCreate,
+  triggerLabel = "Add school",
 }: PlatformSchoolCreateSheetProps) {
   const [open, setOpen] = useState(false);
   const [validationError, setValidationError] = useState("");
@@ -83,7 +95,7 @@ export function PlatformSchoolCreateSheet({
       <SheetTrigger asChild>
         <Button>
           <Plus aria-hidden="true" />
-          Add school
+          {triggerLabel}
         </Button>
       </SheetTrigger>
       <SheetContent

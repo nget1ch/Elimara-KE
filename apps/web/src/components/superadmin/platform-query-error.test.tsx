@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { useLocation, MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClientError } from "@/lib/api/client";
 import {
@@ -13,12 +13,18 @@ function apiError(status: number, code: string) {
   return new ApiClientError("Server message", status, code);
 }
 
+function CurrentLocation() {
+  const location = useLocation();
+  return <output data-testid="current-location">{location.pathname + location.search}</output>;
+}
+
 function renderError(error: Error | null, props: { onRetry?: () => void; notFound?: string } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidate = vi.spyOn(client, "invalidateQueries");
   render(
     <MemoryRouter>
       <QueryClientProvider client={client}>
+        <CurrentLocation />
         <PlatformQueryError
           error={error}
           notFoundMessage={props.notFound}
@@ -64,7 +70,7 @@ describe("PlatformQueryError", () => {
     expect(onRetry).not.toHaveBeenCalled();
   });
 
-  it("re-checks platform access when MFA verification has expired", async () => {
+  it("navigates to the MFA verification flow when verification has expired", async () => {
     const { invalidate } = renderError(apiError(403, "PLATFORM_MFA_REQUIRED"), {
       onRetry: vi.fn(),
     });
@@ -76,8 +82,10 @@ describe("PlatformQueryError", () => {
     await waitFor(() => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ["platform-mfa-status"] });
       expect(invalidate).toHaveBeenCalledWith({ queryKey: ["platform-access"] });
+      expect(screen.getByTestId("current-location").textContent).toBe(
+        "/superadmin/security?verify=1",
+      );
     });
-    expect(screen.getByRole("button", { name: "Verify now" })).toBeTruthy();
   });
 
   it("directs an ended session to sign in again", () => {

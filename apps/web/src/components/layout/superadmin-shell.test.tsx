@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +7,7 @@ import {
   PlatformRoleRoute,
 } from "@/components/superadmin/superadmin-access-gate";
 import type { PlatformRole } from "@/lib/api/platform-types";
+import { jsonResponse } from "@/test-utils/mock-response";
 import { SuperadminShell } from "./superadmin-shell";
 
 vi.mock("@/app/auth-provider", () => ({
@@ -15,22 +17,37 @@ vi.mock("@/app/auth-provider", () => ({
   }),
 }));
 
-function renderShellAt(path: string, role: PlatformRole, page = <p>Workspace content</p>) {
+function renderShellAt(
+  path: string,
+  role: PlatformRole,
+  page = <p>Workspace content</p>,
+  mfaStatus: Response = jsonResponse(200, {
+    data: { enrolled: true, sessionVerified: true },
+  }),
+) {
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(mfaStatus);
+  vi.stubGlobal("fetch", fetchMock);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <PlatformAccessProvider access={{ access: "platform", role }}>
-        <Routes>
-          <Route element={<SuperadminShell />} path="/superadmin">
-            <Route element={page} index />
-            <Route element={page} path="*" />
-          </Route>
-        </Routes>
-      </PlatformAccessProvider>
+      <QueryClientProvider client={client}>
+        <PlatformAccessProvider access={{ access: "platform", role }}>
+          <Routes>
+            <Route element={<SuperadminShell />} path="/superadmin">
+              <Route element={page} index />
+              <Route element={page} path="*" />
+            </Route>
+          </Routes>
+        </PlatformAccessProvider>
+      </QueryClientProvider>
     </MemoryRouter>,
   );
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("SuperadminShell page title", () => {
   it.each([
@@ -39,7 +56,7 @@ describe("SuperadminShell page title", () => {
     ["/superadmin/schools/school-1", "Schools"],
     ["/superadmin/subscriptions", "Plans & subscriptions"],
     ["/superadmin/platform-users", "Platform Users"],
-    ["/superadmin/audit-logs", "Audit Logs"],
+    ["/superadmin/audit-logs", "Audit logs"],
     ["/superadmin/security", "Security"],
   ])("titles %s as %s rather than always Overview", (path, title) => {
     renderShellAt(path, "PLATFORM_OWNER");
@@ -64,6 +81,38 @@ describe("SuperadminShell page title", () => {
     renderShellAt("/superadmin/unknown-area", "PLATFORM_OWNER");
 
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Platform console");
+  });
+
+  it("shows verification required when the server says the session step-up expired", async () => {
+    renderShellAt(
+      "/superadmin",
+      "PLATFORM_ADMINISTRATOR",
+      <p>Workspace content</p>,
+      jsonResponse(200, { data: { enrolled: true, sessionVerified: false } }),
+    );
+
+    expect(await screen.findByText("Verification required")).toBeTruthy();
+    expect(screen.queryByText("MFA verified")).toBeNull();
+  });
+
+  it("shows verified only when the server reports a verified session", async () => {
+    renderShellAt("/superadmin", "PLATFORM_ADMINISTRATOR");
+
+    expect(await screen.findByText("MFA verified")).toBeTruthy();
+  });
+
+  it("does not claim MFA verification when status cannot be fetched", async () => {
+    renderShellAt(
+      "/superadmin",
+      "PLATFORM_ADMINISTRATOR",
+      <p>Workspace content</p>,
+      jsonResponse(503, {
+        error: { code: "SERVICE_UNAVAILABLE", message: "Unavailable" },
+      }),
+    );
+
+    expect(await screen.findByText("MFA status unavailable")).toBeTruthy();
+    expect(screen.queryByText("MFA verified")).toBeNull();
   });
 });
 

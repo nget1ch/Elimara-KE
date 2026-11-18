@@ -1,15 +1,31 @@
 import { useQuery } from "@tanstack/react-query";
 import { ShieldCheck } from "lucide-react";
+import { useLocation, useNavigate } from "react-router";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { PlatformMfaStepUp } from "@/components/superadmin/platform-mfa-step-up";
 import { PlatformQueryError } from "@/components/superadmin/platform-query-error";
 import { LoadingState } from "@/components/ui/data-states";
 import { apiRequest } from "@/lib/api/client";
 import type { PlatformMfaStatus } from "@/lib/api/platform-types";
 
+function getReturnTo(state: unknown): string {
+  if (!state || typeof state !== "object" || !("returnTo" in state)) {
+    return "/superadmin/security";
+  }
+  const returnTo = state.returnTo;
+  return typeof returnTo === "string" && returnTo.startsWith("/") && !returnTo.startsWith("//")
+    ? returnTo
+    : "/superadmin/security";
+}
+
 export function PlatformSecurityPage() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const verifyRequested = new URLSearchParams(location.search).get("verify") === "1";
+  const returnTo = getReturnTo(location.state);
   const status = useQuery({
     queryKey: ["platform-mfa-status"],
     queryFn: ({ signal }) =>
@@ -94,6 +110,24 @@ export function PlatformSecurityPage() {
               </div>
             </dl>
           )}
+          {verifyRequested && status.isSuccess && (
+            status.data.data.sessionVerified ? (
+              <p
+                className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4 text-sm"
+                role="status"
+              >
+                This session is already verified by the platform MFA service.
+              </p>
+            ) : (
+              <section aria-label="Verify platform session" className="rounded-lg border p-4">
+                <PlatformMfaStepUp
+                  embedded
+                  onVerified={() => navigate(returnTo, { replace: true })}
+                  status={status.data.data}
+                />
+              </section>
+            )
+          )}
           <p
             className="scroll-mt-20 rounded-lg border border-dashed p-4 text-xs leading-5 text-muted-foreground"
             id="access-boundary"
@@ -107,8 +141,8 @@ export function PlatformSecurityPage() {
             id="operator-procedures"
           >
             Factor reset, platform-admin assignment changes, and account recovery are out-of-band
-            operator procedures. This status page does not modify MFA enrollment or platform
-            privileges, and does not display secrets, tokens, or credentials.
+            operator procedures. Enrollment and verification use the protected platform MFA flow;
+            this page does not modify platform privileges or display secrets, tokens, or credentials.
           </p>
           <Button
             disabled={status.isFetching}

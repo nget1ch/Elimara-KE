@@ -65,7 +65,15 @@ describe("workspace shell sign-out", () => {
       );
       renderShell(shell);
 
-      const signOut = screen.getAllByRole("button", { name: "Sign Out" })[0];
+      // The platform console keeps sign out in the account panel opened from the profile button.
+      if (shell === "platform") {
+        fireEvent.click(
+          screen.getAllByRole("button", {
+            name: /^Account and preferences for /,
+          })[0] as HTMLElement,
+        );
+      }
+      const signOut = screen.getAllByRole("button", { name: /^Sign out$/i })[0];
       fireEvent.click(signOut);
       fireEvent.click(signOut);
 

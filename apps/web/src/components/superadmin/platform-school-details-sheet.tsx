@@ -38,7 +38,8 @@ const inputClassName =
   "h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 const transitions: Record<PlatformSchoolStatus, Exclude<PlatformSchoolStatus, "CLOSED">[]> = {
-  ACTIVE: ["SUSPENDED"],
+  ACTIVE: ["PAUSED", "SUSPENDED"],
+  PAUSED: ["ACTIVE", "SUSPENDED"],
   SUSPENDED: ["ACTIVE"],
   CLOSED: [],
 };
@@ -169,7 +170,7 @@ export function PlatformSchoolDetailsSheet({
               <Badge variant="outline">Platform tenant metadata</Badge>
               <SheetTitle className="text-xl">{school.name}</SheetTitle>
               <SheetDescription id="platform-school-details-description">
-                Review approved school metadata. ACTIVE and SUSPENDED may transition; CLOSED remains
+                Review approved school metadata. ACTIVE, PAUSED and SUSPENDED may transition; CLOSED remains
                 historical and transitions to or from CLOSED are unavailable in Milestone 1. Tenant
                 records cannot be deleted from this platform workflow.
               </SheetDescription>
@@ -308,7 +309,8 @@ export function PlatformSchoolDetailsSheet({
               >
                 <h3 className="text-sm font-semibold">Lifecycle status</h3>
                 <p className="text-xs leading-5 text-muted-foreground">
-                  ACTIVE and SUSPENDED transitions are audited with a reason. CLOSED remains visible
+                  ACTIVE, PAUSED and SUSPENDED transitions are audited with a reason; a
+                  suspension cannot be changed to a pause. CLOSED remains visible
                   for historical records; transitions to or from CLOSED are unavailable in Milestone
                   1.
                 </p>

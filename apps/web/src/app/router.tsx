@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { UnauthorizedState } from "@/components/ui/data-states";
 import { getVisibleSchoolNavigationItems } from "@/config/navigation";
+import { platformCapabilityRoles } from "@/config/platform-capabilities";
 import {
   superadminNavigationItems,
   superadminOverviewNavigationItem,
@@ -336,7 +337,7 @@ export function AppRouter() {
             <Route
               path="schools/:schoolId"
               element={
-                <PlatformRoleRoute allowedRoles={["PLATFORM_OWNER", "PLATFORM_ADMINISTRATOR"]}>
+                <PlatformRoleRoute allowedRoles={platformCapabilityRoles.readSchools}>
                   <LazyRoute component={PlatformSchoolDetailsPage} />
                 </PlatformRoleRoute>
               }

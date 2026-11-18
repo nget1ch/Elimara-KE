@@ -147,15 +147,22 @@ describe("Superadmin shell role indicator", () => {
     ["PLATFORM_SECURITY_ADMINISTRATOR", "Platform Security Administrator"],
     ["PLATFORM_ANALYST", "Platform Analyst"],
   ] as const)("shows the signed-in operator's %s role by display name", (role, label) => {
+    // The shell reads platform MFA status through TanStack Query.
+    fetchMock.mockResolvedValue(
+      jsonResponse(200, { data: { enrolled: true, sessionVerified: true } }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <MemoryRouter initialEntries={["/superadmin"]}>
-        <PlatformAccessProvider access={{ access: "platform", role }}>
-          <Routes>
-            <Route element={<SuperadminShell />} path="/superadmin">
-              <Route element={<p>Workspace content</p>} index />
-            </Route>
-          </Routes>
-        </PlatformAccessProvider>
+        <QueryClientProvider client={client}>
+          <PlatformAccessProvider access={{ access: "platform", role }}>
+            <Routes>
+              <Route element={<SuperadminShell />} path="/superadmin">
+                <Route element={<p>Workspace content</p>} index />
+              </Route>
+            </Routes>
+          </PlatformAccessProvider>
+        </QueryClientProvider>
       </MemoryRouter>,
     );
 

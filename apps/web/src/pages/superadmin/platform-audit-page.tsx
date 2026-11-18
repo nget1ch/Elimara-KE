@@ -6,11 +6,11 @@ import {
   DashboardSearchField,
 } from "@/components/dashboard/dashboard-primitives";
 import { PageHeader } from "@/components/layout/page-header";
+import { PlatformQueryError } from "@/components/superadmin/platform-query-error";
+import { usePlatformAccess } from "@/components/superadmin/superadmin-access-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { PlatformQueryError } from "@/components/superadmin/platform-query-error";
-import { usePlatformAccess } from "@/components/superadmin/superadmin-access-gate";
 import { EmptyState, LoadingState } from "@/components/ui/data-states";
 import {
   Dialog,
@@ -35,7 +35,34 @@ const safeMetadataKeys = new Set([
   "from",
   "to",
   "changedFields",
+  "paymentId",
 ]);
+
+/** Readable names for the platform event types the server may return; unknown types show as-is. */
+export const auditEventLabels: Record<string, string> = {
+  PLATFORM_SCHOOL_CREATED: "School created",
+  PLATFORM_SCHOOL_UPDATED: "School details updated",
+  PLATFORM_SCHOOL_STATUS_CHANGED: "School status changed",
+  PLATFORM_PLAN_CREATED: "Plan created",
+  PLATFORM_PLAN_UPDATED: "Plan updated",
+  PLATFORM_SUBSCRIPTION_ASSIGNED: "Plan assigned to school",
+  PLATFORM_SUBSCRIPTION_ENDED: "Plan assignment ended",
+  PLATFORM_SUBSCRIPTION_RENEWED: "Subscription term renewed",
+  PLATFORM_SUBSCRIPTION_EXPIRED: "Subscription expired",
+  PLATFORM_SUBSCRIPTION_POLICY_UPDATED: "Subscription policy updated",
+  PLATFORM_PAYMENT_RECORDED: "Payment recorded",
+  PLATFORM_PAYMENT_VOIDED: "Payment voided",
+  PLATFORM_SUPPORT_CONTACTS_UPDATED: "Support contacts updated",
+  PLATFORM_ACCOUNT_PROFILE_UPDATED: "Account settings updated",
+  PLATFORM_MFA_ENROLLMENT_STARTED: "MFA enrolment started",
+  PLATFORM_MFA_ENROLLMENT_COMPLETED: "MFA enrolment completed",
+  PLATFORM_MFA_VERIFIED: "MFA verified",
+  PLATFORM_MFA_REJECTED: "MFA verification rejected",
+};
+
+export function auditEventLabel(eventType: string) {
+  return auditEventLabels[eventType] ?? eventType;
+}
 
 function formatTimestamp(value: string) {
   const date = new Date(value);
@@ -74,27 +101,6 @@ function metadataLabel(key: string) {
   return labels[key] ?? key;
 }
 
-function localDateValue(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function matchesSearch(event: PlatformAuditEvent, search: string) {
-  if (!search) return true;
-  const searchableFields = [
-    event.id,
-    event.actorUserId ?? "",
-    event.eventType,
-    event.outcome,
-    event.requestId ?? "",
-    event.occurredAt,
-    ...metadataKeys(event),
-  ];
-  return searchableFields.some((value) => value.toLocaleLowerCase().includes(search));
-}
-
 export function PlatformAuditPage() {
   const { role } = usePlatformAccess();
   const auditScope = platformAuditScopes[role];
@@ -105,46 +111,48 @@ export function PlatformAuditPage() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [selectedEvent, setSelectedEvent] = useState<PlatformAuditEvent | null>(null);
+  const trimmedSearch = search.trim();
+  const invalidDateRange = Boolean(startDate && endDate && startDate > endDate);
+  // TD-5: search and filters run on the server, across every event in the role's scope.
+  const query = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
+  if (trimmedSearch) query.set("search", trimmedSearch);
+  if (eventType) query.set("eventType", eventType);
+  if (outcome) query.set("outcome", outcome);
+  if (startDate) query.set("from", startDate);
+  if (endDate) query.set("to", endDate);
   const events = useQuery({
-    queryKey: ["platform-audit-events", offset],
+    queryKey: ["platform-audit-events", query.toString()],
     queryFn: ({ signal }) =>
-      apiRequest<PlatformPage<PlatformAuditEvent>>(
-        `/platform/audit-events?limit=${pageSize}&offset=${offset}`,
-        { signal },
-      ),
+      apiRequest<PlatformPage<PlatformAuditEvent>>(`/platform/audit-events?${query.toString()}`, {
+        signal,
+      }),
+    enabled: !invalidDateRange,
     retry: false,
   });
   const total = events.data?.meta.total ?? 0;
   const pageEvents = events.data?.data ?? [];
-  const normalizedSearch = search.trim().toLocaleLowerCase();
-  const invalidDateRange = Boolean(startDate && endDate && startDate > endDate);
-  const filteredEvents = invalidDateRange
-    ? []
-    : pageEvents.filter((event) => {
-        const eventDate = new Date(event.occurredAt);
-        const hasDateFilter = Boolean(startDate || endDate);
-        if (hasDateFilter && Number.isNaN(eventDate.getTime())) return false;
-        const date = Number.isNaN(eventDate.getTime()) ? "" : localDateValue(eventDate);
-        return (
-          matchesSearch(event, normalizedSearch) &&
-          (!eventType || event.eventType === eventType) &&
-          (!outcome || event.outcome === outcome) &&
-          (!startDate || date >= startDate) &&
-          (!endDate || date <= endDate)
-        );
-      });
-  const filtersActive = Boolean(search || eventType || outcome || startDate || endDate);
+  const filteredEvents = pageEvents;
+  const filtersActive = Boolean(trimmedSearch || eventType || outcome || startDate || endDate);
   const start = total === 0 ? 0 : Math.min(offset + 1, total);
   const end = Math.min(offset + pageEvents.length, total);
-  const eventTypes = [...new Set(pageEvents.map((event) => event.eventType))].sort();
-  const outcomes = [...new Set(pageEvents.map((event) => event.outcome))].sort();
+  const eventTypes = Object.keys(auditEventLabels).sort((left, right) =>
+    auditEventLabel(left).localeCompare(auditEventLabel(right)),
+  );
+  const outcomes = ["SUCCESS", "FAILURE"];
+
+  function updateFilter(apply: () => void) {
+    apply();
+    setOffset(0);
+  }
 
   function clearFilters() {
-    setSearch("");
-    setEventType("");
-    setOutcome("");
-    setStartDate("");
-    setEndDate("");
+    updateFilter(() => {
+      setSearch("");
+      setEventType("");
+      setOutcome("");
+      setStartDate("");
+      setEndDate("");
+    });
   }
 
   return (
@@ -179,31 +187,30 @@ export function PlatformAuditPage() {
 
       <Card className="shadow-none">
         <CardContent className="space-y-4 p-4 sm:p-5">
-          {!events.isPending && !events.isError && pageEvents.length > 0 && (
+          {
             <section aria-label="Audit event filters" className="space-y-3">
               <p className="text-xs leading-5 text-muted-foreground">
-                Filters apply only to the {pageEvents.length} events on this loaded page. The API
-                supports pagination but not server-side search or filtering. Matching counts do not
-                represent all platform events.
+                Search and filters run on the server across every event your role can see. Search
+                matches the event type or request ID. Dates are whole UTC days.
               </p>
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
                 <DashboardSearchField
-                  label="Search this page"
-                  onChange={setSearch}
-                  placeholder="Event, actor, request ID..."
+                  label="Search audit events"
+                  onChange={(value) => updateFilter(() => setSearch(value))}
+                  placeholder="Event type or request ID..."
                   value={search}
                 />
                 <label className="space-y-1.5 text-sm">
                   <span className="text-xs font-medium text-muted-foreground">Event type</span>
                   <select
                     className={filterClassName}
-                    onChange={(event) => setEventType(event.target.value)}
+                    onChange={(event) => updateFilter(() => setEventType(event.target.value))}
                     value={eventType}
                   >
                     <option value="">All event types</option>
                     {eventTypes.map((type) => (
                       <option key={type} value={type}>
-                        {type}
+                        {auditEventLabel(type)}
                       </option>
                     ))}
                   </select>
@@ -212,7 +219,7 @@ export function PlatformAuditPage() {
                   <span className="text-xs font-medium text-muted-foreground">Outcome</span>
                   <select
                     className={filterClassName}
-                    onChange={(event) => setOutcome(event.target.value)}
+                    onChange={(event) => updateFilter(() => setOutcome(event.target.value))}
                     value={outcome}
                   >
                     <option value="">All outcomes</option>
@@ -224,21 +231,21 @@ export function PlatformAuditPage() {
                   </select>
                 </label>
                 <label className="space-y-1.5 text-sm">
-                  <span className="text-xs font-medium text-muted-foreground">From date</span>
+                  <span className="text-xs font-medium text-muted-foreground">From (UTC)</span>
                   <input
                     aria-label="Audit events from date"
                     className={filterClassName}
-                    onChange={(event) => setStartDate(event.target.value)}
+                    onChange={(event) => updateFilter(() => setStartDate(event.target.value))}
                     type="date"
                     value={startDate}
                   />
                 </label>
                 <label className="space-y-1.5 text-sm">
-                  <span className="text-xs font-medium text-muted-foreground">To date</span>
+                  <span className="text-xs font-medium text-muted-foreground">To (UTC)</span>
                   <input
                     aria-label="Audit events to date"
                     className={filterClassName}
-                    onChange={(event) => setEndDate(event.target.value)}
+                    onChange={(event) => updateFilter(() => setEndDate(event.target.value))}
                     type="date"
                     value={endDate}
                   />
@@ -251,20 +258,21 @@ export function PlatformAuditPage() {
                   </p>
                 ) : (
                   <p aria-live="polite" className="text-xs text-muted-foreground" role="status">
-                    {filteredEvents.length} matching{" "}
-                    {filteredEvents.length === 1 ? "event" : "events"} on this page
+                    {events.isPending
+                      ? "Searching..."
+                      : `${total} ${filtersActive ? "matching " : ""}${total === 1 ? "event" : "events"}`}
                   </p>
                 )}
-                {filtersActive && filteredEvents.length > 0 && (
+                {filtersActive && (
                   <Button onClick={clearFilters} size="sm" variant="outline">
                     Clear filters
                   </Button>
                 )}
               </div>
             </section>
-          )}
+          }
 
-          {events.isPending ? (
+          {invalidDateRange ? null : events.isPending ? (
             <LoadingState className="min-h-48" message="Loading platform audit events..." />
           ) : events.isError ? (
             <PlatformQueryError
@@ -272,7 +280,7 @@ export function PlatformAuditPage() {
               onRetry={() => void events.refetch()}
               resource="platform audit events"
             />
-          ) : pageEvents.length === 0 ? (
+          ) : pageEvents.length === 0 && !filtersActive ? (
             <EmptyState
               className="min-h-48 justify-center"
               description="The platform audit endpoint returned no events."
@@ -288,12 +296,12 @@ export function PlatformAuditPage() {
                 ) : undefined
               }
               className="min-h-48 justify-center"
-              description="Try changing the search or filters for events on this page."
+              description="No events in your scope match this search and these filters."
               title="No matching audit events"
             />
           ) : (
             <DashboardDataTable
-              caption="Platform audit events on the current page"
+              caption="Platform audit events"
               headers={[
                 "Action",
                 "Outcome",
@@ -311,7 +319,12 @@ export function PlatformAuditPage() {
                 return (
                   <tr className="border-t align-top" key={event.id}>
                     <th className="min-w-48 px-4 py-3 text-left font-medium" scope="row">
-                      {event.eventType}
+                      {auditEventLabel(event.eventType)}
+                      {auditEventLabel(event.eventType) !== event.eventType && (
+                        <span className="mt-0.5 block break-all font-mono text-[11px] font-normal text-muted-foreground">
+                          {event.eventType}
+                        </span>
+                      )}
                     </th>
                     <td className="px-4 py-3">
                       <Badge variant={event.outcome === "SUCCESS" ? "secondary" : "outline"}>
@@ -411,6 +424,8 @@ export function PlatformAuditPage() {
                 </DialogDescription>
               </DialogHeader>
               <dl className="grid gap-3 text-sm sm:grid-cols-[minmax(8rem,auto)_1fr]">
+                <dt className="font-medium">Action</dt>
+                <dd>{auditEventLabel(selectedEvent.eventType)}</dd>
                 <dt className="font-medium">Event type</dt>
                 <dd className="break-all">{selectedEvent.eventType}</dd>
                 <dt className="font-medium">Outcome</dt>

@@ -4,18 +4,20 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { DashboardDataTable } from "@/components/dashboard/dashboard-primitives";
 import { PageHeader } from "@/components/layout/page-header";
+import { PlatformPaymentsLedger } from "@/components/superadmin/platform-payments-ledger";
 import {
   PlatformPlanFormSheet,
   type PlatformPlanInput,
 } from "@/components/superadmin/platform-plan-form-sheet";
-import { usePlatformAccess } from "@/components/superadmin/superadmin-access-gate";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   PlatformMutationError,
   PlatformQueryError,
 } from "@/components/superadmin/platform-query-error";
+import { PlatformSubscriptionPolicy } from "@/components/superadmin/platform-subscription-policy";
+import { usePlatformAccess } from "@/components/superadmin/superadmin-access-gate";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState, LoadingState } from "@/components/ui/data-states";
 import {
   Dialog,
@@ -25,6 +27,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { hasPlatformCapability } from "@/config/platform-capabilities";
 import { apiRequest } from "@/lib/api/client";
 import type {
   PlatformPage,
@@ -48,9 +51,45 @@ function formatPlanDate(value: string) {
   return Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleString();
 }
 
+const termStateLabels: Record<PlatformSubscription["state"], string> = {
+  OPEN_ENDED: "Open-ended",
+  ACTIVE: "Active term",
+  GRACE: "Grace period",
+  EXPIRED: "Expired",
+  ENDED: "Ended",
+};
+
+/** Term dates and state exactly as recorded and computed by the server. */
+function SubscriptionTerm({ subscription }: { subscription: PlatformSubscription }) {
+  if (!subscription.termEndsAt || !subscription.graceEndsAt) {
+    return <span>{subscription.endedAt ? "No term recorded" : "Open-ended: no end date"}</span>;
+  }
+  return (
+    <span className="block space-y-0.5">
+      {subscription.endedAt === null && (
+        <Badge variant={subscription.state === "ACTIVE" ? "secondary" : "outline"}>
+          {termStateLabels[subscription.state]}
+        </Badge>
+      )}
+      <span className="block">
+        Ends{" "}
+        <time dateTime={subscription.termEndsAt}>{formatPlanDate(subscription.termEndsAt)}</time>
+      </span>
+      {subscription.graceEndsAt !== subscription.termEndsAt && (
+        <span className="block">
+          Grace until{" "}
+          <time dateTime={subscription.graceEndsAt}>
+            {formatPlanDate(subscription.graceEndsAt)}
+          </time>
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function PlatformPlansPage() {
   const { role } = usePlatformAccess();
-  const canManagePlans = role === "PLATFORM_ADMINISTRATOR";
+  const canManagePlans = hasPlatformCapability(role, "managePlansAndSubscriptions");
   const queryClient = useQueryClient();
   const [planOffset, setPlanOffset] = useState(0);
   const [planSearch, setPlanSearch] = useState("");
@@ -156,6 +195,24 @@ export function PlatformPlansPage() {
       await queryClient.invalidateQueries({ queryKey: ["platform-summary"] });
     },
   });
+  const [assignmentToRenew, setAssignmentToRenew] = useState<PlatformSubscription | null>(null);
+  const renewAssignment = useMutation({
+    mutationFn: (schoolId: string) =>
+      apiRequest<{ data: PlatformSubscription }>(
+        `/platform/schools/${encodeURIComponent(schoolId)}/subscription/renew`,
+        { method: "POST" },
+      ),
+    onSuccess: async (response) => {
+      setAssignmentToRenew(null);
+      setActionNotice(
+        response.data.termEndsAt
+          ? `Subscription renewed. The new term ends ${formatPlanDate(response.data.termEndsAt)}. School status was not changed.`
+          : "Subscription renewed. School status was not changed.",
+      );
+      await queryClient.invalidateQueries({ queryKey: ["platform-school-subscriptions"] });
+      await queryClient.invalidateQueries({ queryKey: ["platform-summary"] });
+    },
+  });
   const endAssignment = useMutation({
     mutationFn: (schoolId: string) =>
       apiRequest<void>(`/platform/schools/${encodeURIComponent(schoolId)}/subscription/end`, {
@@ -205,8 +262,9 @@ export function PlatformPlansPage() {
         }
         description={
           <>
-            Manage metadata-only plans and historical school assignments. These records do not
-            represent billing, payments, expiry, or entitlement enforcement.
+            The central place for platform subscriptions: subscription policy, the plan catalog and
+            school assignments. Plans and assignments are metadata only. They do not represent
+            billing, payments, expiry, or entitlement enforcement.
           </>
         }
         eyebrow={<Badge variant="secondary">Platform plan metadata</Badge>}
@@ -220,6 +278,10 @@ export function PlatformPlansPage() {
           {actionNotice}
         </p>
       )}
+
+      <PlatformSubscriptionPolicy canEdit={canManagePlans} />
+
+      <PlatformPaymentsLedger canRecord={hasPlatformCapability(role, "recordPayments")} />
 
       <Card className="shadow-none">
         <CardHeader>
@@ -765,6 +827,7 @@ export function PlatformPlansPage() {
                   "Plan",
                   "Assigned",
                   "Assignment status",
+                  "Term",
                   "Entitlements at assignment",
                   ...(canManagePlans ? ["Actions"] : []),
                 ]}
@@ -795,19 +858,36 @@ export function PlatformPlansPage() {
                         </span>
                       )}
                     </td>
+                    <td className="px-4 py-3 text-xs text-muted-foreground">
+                      <SubscriptionTerm subscription={subscription} />
+                    </td>
                     <td className="max-w-md px-4 py-3 text-xs leading-5 text-muted-foreground">
                       {formatEntitlements(subscription.entitlements)}
                     </td>
                     {canManagePlans && (
                       <td className="px-4 py-3">
                         {subscription.endedAt === null && (
-                          <Button
-                            onClick={() => setAssignmentToEnd(subscription)}
-                            size="sm"
-                            variant="outline"
-                          >
-                            End assignment
-                          </Button>
+                          <div className="flex flex-wrap gap-2">
+                            {subscription.termEndsAt && (
+                              <Button
+                                onClick={() => {
+                                  renewAssignment.reset();
+                                  setAssignmentToRenew(subscription);
+                                }}
+                                size="sm"
+                                variant="secondary"
+                              >
+                                Renew term
+                              </Button>
+                            )}
+                            <Button
+                              onClick={() => setAssignmentToEnd(subscription)}
+                              size="sm"
+                              variant="outline"
+                            >
+                              End assignment
+                            </Button>
+                          </div>
                         )}
                       </td>
                     )}
@@ -912,6 +992,44 @@ export function PlatformPlansPage() {
               variant="outline"
             >
               {endAssignment.isPending ? "Ending..." : "Confirm end assignment"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open && !renewAssignment.isPending) setAssignmentToRenew(null);
+        }}
+        open={assignmentToRenew !== null}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Renew subscription term</DialogTitle>
+            <DialogDescription>
+              {assignmentToRenew
+                ? `Start a new ${assignmentToRenew.planName} term for ${assignmentToRenew.schoolName}? It starts when the current term ends, or now if it has already ended. This records a new assignment; it does not record a payment or change the school's status.`
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <PlatformMutationError error={renewAssignment.error} />
+          <DialogFooter>
+            <Button
+              disabled={renewAssignment.isPending}
+              onClick={() => setAssignmentToRenew(null)}
+              type="button"
+              variant="outline"
+            >
+              Cancel
+            </Button>
+            <Button
+              disabled={!assignmentToRenew || renewAssignment.isPending}
+              onClick={() => {
+                if (assignmentToRenew) renewAssignment.mutate(assignmentToRenew.schoolId);
+              }}
+              type="button"
+            >
+              {renewAssignment.isPending ? "Renewing..." : "Confirm renewal"}
             </Button>
           </DialogFooter>
         </DialogContent>

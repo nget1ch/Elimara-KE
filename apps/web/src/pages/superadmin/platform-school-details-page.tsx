@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PlatformQueryError } from "@/components/superadmin/platform-query-error";
 import { EmptyState, LoadingState } from "@/components/ui/data-states";
+import { hasPlatformCapability } from "@/config/platform-capabilities";
 import { apiRequest } from "@/lib/api/client";
 import type { PlatformSchool, PlatformSchoolStatus } from "@/lib/api/platform-types";
 
@@ -43,7 +44,7 @@ function Detail({ label, value }: { label: string; value: string }) {
 
 export function PlatformSchoolDetailsPage() {
   const { role } = usePlatformAccess();
-  const canManageSchool = role === "PLATFORM_ADMINISTRATOR";
+  const canManageSchool = hasPlatformCapability(role, "manageSchools");
   const { schoolId } = useParams();
   const queryClient = useQueryClient();
   const [editorOpen, setEditorOpen] = useState(false);
@@ -222,7 +223,8 @@ export function PlatformSchoolDetailsPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
-                ACTIVE and SUSPENDED transitions are audited with a reason. CLOSED remains visible
+                ACTIVE, PAUSED and SUSPENDED transitions are audited with a reason; a suspension
+                cannot be changed to a pause. CLOSED remains visible
                 for historical records; transitions to or from CLOSED are unavailable in Milestone
                 1.
               </p>

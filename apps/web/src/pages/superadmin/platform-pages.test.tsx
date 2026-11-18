@@ -132,8 +132,11 @@ describe("platform dashboards", () => {
 
     renderPage(<SuperadminOverviewPage />, "PLATFORM_ANALYST");
 
-    expect(await screen.findByText("Total schools")).toBeTruthy();
-    expect(screen.getByText(/Aggregate-only/)).toBeTruthy();
+    expect(await screen.findByText("Active schools")).toBeTruthy();
+    expect(screen.getByText("School growth unavailable")).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.every(([input]) => !String(input).includes("/platform/schools")),
+    ).toBe(true);
     expect(screen.queryByRole("region", { name: "Recent platform activity" })).toBeNull();
     expect(screen.queryByRole("link", { name: /Manage schools/ })).toBeNull();
     expect(
@@ -166,11 +169,14 @@ describe("platform dashboards", () => {
       if (url.endsWith("/platform/summary")) {
         return jsonResponse(200, {
           data: {
-            schools: { ACTIVE: 7, SUSPENDED: 2, CLOSED: 1 },
+            schools: { ACTIVE: 7, PAUSED: 4, SUSPENDED: 2, CLOSED: 1 },
             activePlans: 3,
             activeSubscriptions: 5,
           },
         });
+      }
+      if (url.endsWith("/platform/revenue?months=12")) {
+        return jsonResponse(200, { data: { fromMonth: "2025-12-01", months: [] } });
       }
       if (url.endsWith("/platform/audit-events?limit=5&offset=0")) {
         return jsonResponse(200, {
@@ -188,35 +194,29 @@ describe("platform dashboards", () => {
           meta: { limit: 5, offset: 0, total: 1 },
         });
       }
+      if (url.includes("/platform/schools?")) {
+        return jsonResponse(200, { data: [], meta: { limit: 100, offset: 0, total: 0 } });
+      }
       throw new Error(`Unexpected endpoint: ${url}`);
     });
 
     renderPage(<SuperadminOverviewPage />);
 
     expect(await screen.findByText("PLATFORM_SCHOOL_UPDATED")).toBeTruthy();
-    expect(screen.getByText("Total schools")).toBeTruthy();
-    expect(screen.getByText("10")).toBeTruthy();
-    expect(screen.getByText("Active schools")).toBeTruthy();
-    expect(screen.getByText("Suspended schools")).toBeTruthy();
-    expect(screen.getByText("Closed schools")).toBeTruthy();
-    expect(screen.getByText("Active plans")).toBeTruthy();
-    expect(screen.getByText("Current subscriptions")).toBeTruthy();
-    expect(screen.getByText("7")).toBeTruthy();
-    expect(screen.getByText("5")).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Live counts from the protected platform summary API. No demo figures are shown.",
-      ),
-    ).toBeTruthy();
-    expect(screen.getByRole("link", { name: /^Schools/ }).getAttribute("href")).toBe(
-      "/superadmin/schools",
-    );
-    expect(screen.getByRole("link", { name: /Plans & subscriptions/ }).getAttribute("href")).toBe(
-      "/superadmin/subscriptions",
-    );
-    expect(screen.getByRole("link", { name: /^Audit Logs/ }).getAttribute("href")).toBe(
-      "/superadmin/audit-logs",
-    );
+    const lifecycle = screen.getByRole("region", { name: "School lifecycle" });
+    for (const [title, value] of [
+      ["Active schools", "7"],
+      ["Suspended schools", "2"],
+      ["Closed schools", "1"],
+      ["Paused schools", "4"],
+    ]) {
+      expect(within(lifecycle).getByText(title as string)).toBeTruthy();
+      expect(within(lifecycle).getByText(value as string)).toBeTruthy();
+    }
+    expect(within(lifecycle).queryByText("Active plans")).toBeNull();
+    expect(await screen.findByText("No recorded revenue")).toBeTruthy();
+    // Platform Users is hidden: the server grants the directory permission to no role yet.
+    expect(screen.queryByRole("link", { name: /^Platform Users/ })).toBeNull();
     expect(screen.getByRole("link", { name: /^Security/ }).getAttribute("href")).toBe(
       "/superadmin/security",
     );
@@ -249,7 +249,7 @@ describe("platform dashboards", () => {
 
     renderPage(<SuperadminOverviewPage />);
 
-    const metrics = screen.getByRole("region", { name: "Platform metrics" });
+    const metrics = screen.getByRole("region", { name: "School lifecycle" });
     expect(within(metrics).getByRole("status").getAttribute("aria-busy")).toBe("true");
     expect(
       screen.getByRole("button", { name: "Refreshing overview..." }).hasAttribute("disabled"),
@@ -267,11 +267,8 @@ describe("platform dashboards", () => {
       within(metrics).getByText("This information could not be loaded. Please try again."),
     ).toBeTruthy();
     expect(within(metrics).queryByText("7")).toBeNull();
-    expect(
-      within(metrics).getByText(
-        "Live counts from the protected platform summary API. No demo figures are shown.",
-      ),
-    ).toBeTruthy();
+    expect(within(metrics).queryByText("Active schools")).toBeNull();
+    expect(screen.getByText(/No demo figures are shown/)).toBeTruthy();
   });
 
   it("loads and filters real school tenant metadata", async () => {
@@ -342,7 +339,7 @@ describe("platform dashboards", () => {
     expect(screen.getByRole("link", { name: "View details" }).getAttribute("href")).toBe(
       "/superadmin/schools/school-1",
     );
-    expect(screen.queryByRole("button", { name: "Add school" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Onboard school" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Manage North School" })).toBeNull();
     expect(
       fetchMock.mock.calls.some(([, init]) => init?.method === "POST" || init?.method === "PATCH"),
@@ -372,7 +369,7 @@ describe("platform dashboards", () => {
 
     renderPage(<SuperadminSchoolsPage />, "PLATFORM_ADMINISTRATOR");
 
-    expect(await screen.findByRole("button", { name: "Add school" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Onboard school" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Manage North School" }));
     expect(await screen.findByLabelText("School name")).toBeTruthy();
     expect(screen.getByLabelText("New status")).toBeTruthy();
@@ -513,7 +510,7 @@ describe("platform dashboards", () => {
     });
 
     renderPage(<SuperadminSchoolsPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add school" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Onboard school" }));
     await screen.findByRole("option", { name: /Basic \(BASIC\)/ });
     fireEvent.change(screen.getByLabelText(/Official school name/), {
       target: { value: "New School" },
@@ -595,7 +592,7 @@ describe("platform dashboards", () => {
     });
 
     renderPage(<SuperadminSchoolsPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add school" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Onboard school" }));
     await screen.findByRole("option", { name: /Basic \(BASIC\)/ });
     fireEvent.change(screen.getByLabelText(/Official school name/), { target: { value: "North School" } });
     fireEvent.change(screen.getByLabelText(/Active subscription plan/), {
@@ -1268,10 +1265,11 @@ describe("platform dashboards", () => {
       code: "STANDARD",
       name: "Standard",
       entitlements: { seats: 50 },
+      termLengthDays: null,
     });
   });
 
-  it("filters platform audit events on the loaded page and shows privacy-conscious details", async () => {
+  it("sends audit search and filters to the server and shows privacy-conscious details", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse(200, {
         data: [
@@ -1306,7 +1304,7 @@ describe("platform dashboards", () => {
 
     renderPage(<PlatformAuditPage />);
 
-    expect(await screen.findByRole("rowheader", { name: "PLATFORM_PLAN_UPDATED" })).toBeTruthy();
+    expect(await screen.findByRole("rowheader", { name: /PLATFORM_PLAN_UPDATED/ })).toBeTruthy();
     expect(screen.getByText(/changedFields, sensitiveValue/)).toBeTruthy();
     expect(screen.queryByText("must-not-render")).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith(
@@ -1314,22 +1312,33 @@ describe("platform dashboards", () => {
       expect.any(Object),
     );
 
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search this page" }), {
-      target: { value: "operator-2" },
+    const requested = () => fetchMock.mock.calls.map(([input]) => String(input));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search audit events" }), {
+      target: { value: "request-2" },
     });
-    expect(screen.queryByRole("rowheader", { name: "PLATFORM_PLAN_UPDATED" })).toBeNull();
-    expect(screen.getByRole("rowheader", { name: "PLATFORM_SCHOOL_STATUS_CHANGED" })).toBeTruthy();
-    expect(screen.getByText("1 matching event on this page")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Event type"), {
       target: { value: "PLATFORM_SCHOOL_STATUS_CHANGED" },
     });
     fireEvent.change(screen.getByLabelText("Outcome"), { target: { value: "FAILURE" } });
-
     fireEvent.change(screen.getByLabelText("Audit events from date"), {
-      target: { value: "2026-10-26" },
+      target: { value: "2026-10-01" },
     });
-    expect(screen.getByText("No matching audit events")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Audit events to date"), {
+      target: { value: "2026-10-31" },
+    });
+    expect(await screen.findByText("2 matching events")).toBeTruthy();
+    expect(requested()).toContain(
+      "/api/v1/platform/audit-events?limit=25&offset=0&search=request-2&eventType=PLATFORM_SCHOOL_STATUS_CHANGED&outcome=FAILURE&from=2026-10-01&to=2026-10-31",
+    );
+
+    const callsBefore = fetchMock.mock.calls.length;
+    fireEvent.change(screen.getByLabelText("Audit events from date"), {
+      target: { value: "2026-11-01" },
+    });
+    expect(screen.getByRole("alert").textContent).toContain("on or after the start date");
+    expect(fetchMock.mock.calls.length).toBe(callsBefore);
     fireEvent.click(screen.getAllByRole("button", { name: "Clear filters" })[0]);
+    expect(await screen.findByText("2 events")).toBeTruthy();
 
     expect(screen.getByRole("link", { name: "School · school-2" }).getAttribute("href")).toBe(
       "/superadmin/schools/school-2",
@@ -1361,7 +1370,7 @@ describe("platform dashboards", () => {
     expect(await screen.findByRole("alert")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("No audit events")).toBeTruthy();
-    expect(screen.getByText("0 events")).toBeTruthy();
+    expect(screen.getAllByText("0 events").length).toBeGreaterThan(0);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -1816,7 +1825,10 @@ describe("platform dashboards", () => {
     expect(item("/superadmin/school-administrators")?.description).toContain("Not implemented");
     expect(item("/superadmin/analytics")?.description).toContain("Not implemented");
     expect(item("/superadmin/settings")?.description).toContain("unavailable");
-    expect(item("/superadmin/platform-users")?.description).toContain("role-scoped");
+    expect(item("/superadmin/platform-users")?.description).toContain(
+      "does not yet grant the platform directory permission",
+    );
+    expect(item("/superadmin/platform-users")?.allowedRoles).toEqual([]);
   });
 
   it("offers retry after a school API error and renders the returned empty state", async () => {

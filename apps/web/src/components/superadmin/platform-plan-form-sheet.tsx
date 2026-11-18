@@ -24,6 +24,8 @@ export type PlatformPlanInput = {
   name: string;
   description?: string | null;
   entitlements: Record<string, string | number | boolean>;
+  /** TD-5: whole days, or null for an open-ended plan. */
+  termLengthDays: number | null;
   active?: boolean;
 };
 
@@ -87,6 +89,7 @@ export function PlatformPlanFormSheet({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [entitlements, setEntitlements] = useState("{}");
+  const [termLength, setTermLength] = useState("");
   const [active, setActive] = useState(true);
   const [validationError, setValidationError] = useState("");
   const [pendingInput, setPendingInput] = useState<PlatformPlanInput | null>(null);
@@ -97,6 +100,7 @@ export function PlatformPlanFormSheet({
     setName(plan?.name ?? "");
     setDescription(plan?.description ?? "");
     setEntitlements(JSON.stringify(plan?.entitlements ?? {}, null, 2));
+    setTermLength(plan?.termLengthDays ? String(plan.termLengthDays) : "");
     setActive(plan?.active ?? true);
     setValidationError("");
     setPendingInput(null);
@@ -107,6 +111,7 @@ export function PlatformPlanFormSheet({
     setName(plan?.name ?? "");
     setDescription(plan?.description ?? "");
     setEntitlements(JSON.stringify(plan?.entitlements ?? {}, null, 2));
+    setTermLength(plan?.termLengthDays ? String(plan.termLengthDays) : "");
     setActive(plan?.active ?? true);
     setValidationError("");
     setPendingInput(null);
@@ -136,11 +141,21 @@ export function PlatformPlanFormSheet({
       setValidationError(parsedEntitlements.error);
       return;
     }
+    const trimmedTerm = termLength.trim();
+    const termLengthDays = trimmedTerm === "" ? null : Number(trimmedTerm);
+    if (
+      termLengthDays !== null &&
+      (!/^\d+$/.test(trimmedTerm) || termLengthDays < 1 || termLengthDays > 1095)
+    ) {
+      setValidationError("Enter a subscription term of 1 to 1,095 whole days, or leave it empty.");
+      return;
+    }
 
     const input: PlatformPlanInput = {
       code: normalizedCode,
       name: normalizedName,
       entitlements: parsedEntitlements.data,
+      termLengthDays,
       ...(plan
         ? { description: normalizedDescription || null }
         : normalizedDescription
@@ -222,6 +237,20 @@ export function PlatformPlanFormSheet({
                 onChange={(event) => setDescription(event.target.value)}
                 value={description}
               />
+            </label>
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium">Subscription term (days)</span>
+              <input
+                className={inputClassName}
+                inputMode="numeric"
+                onChange={(event) => setTermLength(event.target.value)}
+                placeholder="Open-ended"
+                value={termLength}
+              />
+              <span className="block text-xs text-muted-foreground">
+                1 to 1,095 days. Leave empty for an open-ended plan with no expiry. Changing it
+                affects only new assignments and renewals; existing term dates are kept.
+              </span>
             </label>
             <label className="block space-y-1.5">
               <span className="text-xs font-medium">Entitlement metadata (JSON)</span>
@@ -307,6 +336,14 @@ export function PlatformPlanFormSheet({
               <div className="grid gap-1 px-3 py-2 sm:grid-cols-[130px_1fr]">
                 <dt className="text-muted-foreground">Description</dt>
                 <dd className="break-all">{pendingInput.description || "Not provided"}</dd>
+              </div>
+              <div className="grid gap-1 px-3 py-2 sm:grid-cols-[130px_1fr]">
+                <dt className="text-muted-foreground">Subscription term</dt>
+                <dd>
+                  {pendingInput.termLengthDays === null
+                    ? "Open-ended"
+                    : `${pendingInput.termLengthDays} days`}
+                </dd>
               </div>
               <div className="grid gap-1 px-3 py-2 sm:grid-cols-[130px_1fr]">
                 <dt className="text-muted-foreground">Entitlement metadata</dt>
