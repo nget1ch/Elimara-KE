@@ -54,7 +54,7 @@ DIRECT_URL="postgresql://elimara_migrator:MIGRATOR_PASSWORD@ep-example.region.aw
 
 ### 1. Provisioning Roles in Neon
 
-Run the provisioning script [`packages/database/scripts/neon-roles-provisioning.sql`](scripts/neon-roles-provisioning.sql) in the Neon Console SQL Editor or via `psql` as `neondb_owner`:
+Create the two roles with explicitly supplied, strong passwords, then apply the privileges in [`packages/database/scripts/neon-roles-provisioning.sql`](scripts/neon-roles-provisioning.sql). The SQL file never creates a role or sets a password, and it fails if either role is missing. `db:roles:provision` does both steps: it creates only missing roles, from `ELIMARA_MIGRATOR_PASSWORD` and `ELIMARA_APP_PASSWORD` (16-256 printable ASCII characters, no spaces; the retired defaults are refused), sends PostgreSQL a SCRAM-SHA-256 verifier rather than the password, and never changes an existing role's password. Supply these variables from a secret manager or the shell, never a tracked file or a command-line argument.
 
 ```bash
 # Automated provisioning via pnpm script:

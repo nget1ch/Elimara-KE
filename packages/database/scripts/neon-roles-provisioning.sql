@@ -4,17 +4,15 @@
 -- Authoritative Script for Database Administrators / CI Provisioning
 -- ============================================================================
 
--- 1. Create Dedicated Roles if they do not already exist
--- In Neon Production: These roles can be created via Neon Console or using this script.
--- Passwords must be supplied via environment variables or secret management.
+-- 1. The dedicated roles must already exist. This file never creates a role or sets a password.
+-- Create them first with explicitly supplied credentials: `provision-roles.cjs` does this from
+-- ELIMARA_MIGRATOR_PASSWORD and ELIMARA_APP_PASSWORD, or create them in the Neon Console.
+-- Running this file before the roles exist fails instead of using any default password.
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'elimara_migrator') THEN
-    CREATE ROLE elimara_migrator WITH LOGIN PASSWORD 'elimara_migrator_password';
-  END IF;
-
-  IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'elimara_app') THEN
-    CREATE ROLE elimara_app WITH LOGIN PASSWORD 'elimara_app_password';
+  IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'elimara_migrator')
+     OR NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'elimara_app') THEN
+    RAISE EXCEPTION 'elimara_migrator and elimara_app must be created with explicit credentials before this file is applied';
   END IF;
 END $$;
 

@@ -23,6 +23,7 @@
     "db:backup:verify": "node scripts/backup-verify.cjs",
     "db:backup:restore": "node scripts/backup-restore.cjs",
     "db:benchmark:perf": "node scripts/run-performance-benchmark.cjs",
+    "test:scripts": "node --test scripts/lib/seed-safety.test.cjs scripts/lib/role-provisioning.test.cjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

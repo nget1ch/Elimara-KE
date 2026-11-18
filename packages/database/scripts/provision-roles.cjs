@@ -11,6 +11,7 @@ if (!adminUrl) {
   process.exit(1);
 }
 
+const { provisionRoles } = require("./lib/role-provisioning.cjs");
 const { createDatabaseClient } = require("../dist/index.js");
 const prisma = createDatabaseClient(adminUrl);
 
@@ -60,19 +61,29 @@ function splitStatements(sql) {
   return statements;
 }
 
-async function provisionRoles() {
+async function main() {
   console.log(
     "🔐 Provisioning least-privilege PostgreSQL roles (elimara_migrator and elimara_app)...",
   );
   const sqlPath = path.resolve(__dirname, "neon-roles-provisioning.sql");
-  const rawSql = fs.readFileSync(sqlPath, "utf8");
-  const statements = splitStatements(rawSql);
+  const statements = splitStatements(fs.readFileSync(sqlPath, "utf8")).filter(
+    (stmt) => stmt && !stmt.startsWith("--"),
+  );
+
+  // Missing roles are created only from ELIMARA_MIGRATOR_PASSWORD / ELIMARA_APP_PASSWORD, as
+  // SCRAM verifiers; existing roles are never altered. See lib/role-provisioning.cjs.
+  const db = {
+    existingRoleNames: async (names) =>
+      (
+        await prisma.$queryRaw`SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(${names})`
+      ).map((row) => row.rolname),
+    execute: async (sql) => {
+      await prisma.$executeRawUnsafe(sql);
+    },
+  };
 
   try {
-    for (const stmt of statements) {
-      if (!stmt || stmt.startsWith("--")) continue;
-      await prisma.$executeRawUnsafe(stmt);
-    }
+    await provisionRoles(db, process.env, statements, (line) => console.log(line));
     console.log(
       "✅ Roles 'elimara_migrator' and 'elimara_app' successfully provisioned with least-privilege boundaries.",
     );
@@ -81,7 +92,11 @@ async function provisionRoles() {
   }
 }
 
-provisionRoles().catch((err) => {
-  console.error("❌ Role provisioning failed:", err.message || err);
+main().catch((err) => {
+  // provisionRoles redacts passwords and verifiers; never print the connection string.
+  console.error(
+    "❌ Role provisioning failed:",
+    err instanceof Error ? err.message : "unknown error",
+  );
   process.exit(1);
 });
