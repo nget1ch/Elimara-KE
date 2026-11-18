@@ -92,6 +92,32 @@ which delegation it relies on.
 - Changes stay reviewable and are reported as described in this document.
   Nothing is pushed or merged automatically.
 
+**Scope amendment (2026-11-18): `deputy_headteacher` in role context.**
+Recorded by the Elimara system owner, acting under the same project-level
+governance authority that recorded TD-1. TD-1's original scope did not cover
+this: item 1 names only `school_owner_director` and
+`principal_headteacher`, and item 2 allows only corrections that narrow
+§4.2 or fix an implementation defect.
+
+- **Added to "Decisions covered", item 1:** the reserved key
+  `deputy_headteacher` (reserved as a school role under TD-3) as a third
+  leadership key in the `roles` and `presentation.primaryRoleKey` fields of
+  `GET /api/v1/schools/{schoolId}/access`, with the landing precedence
+  `school_owner_director`, then `principal_headteacher`, then
+  `deputy_headteacher`.
+- **Added to item 3:** the matching updates to the proposal's §4.2,
+  `docs/api/authentication.md`, and the role-context unit and
+  disposable-PostgreSQL integration tests.
+- **Background:** the key was already implemented, in `packages/database`,
+  `apps/api` and `apps/web`, in commit `bd44563` (2026-11-12) without a
+  recorded approval. This amendment approves it after the fact; it does not
+  treat the earlier change as having been approved.
+- **Unchanged:** every TD-1 condition and the review condition; the
+  "Outside TD-1" list; no new permission, role, grant, schema change,
+  migration or provisioning. Role context remains presentation only.
+- Not joint approval. Developer A reviews this amendment with the rest of
+  TD-1.
+
 **Outside TD-1.** These still need agreement from both developers, or a
 separate delegation recorded here:
 
@@ -171,7 +197,10 @@ Automatic Class Progression milestone:
   revalidation, and protection from duplicate execution or stale placement
   state.
 
-**Role and permission boundary.** The current repository has no exact
+**Role and permission boundary.** *(Superseded in part: TD-3 later
+reserved the school role key `deputy_headteacher` on 2026-11-09, and the
+TD-1 scope amendment of 2026-11-18 adds it to the leadership role context.
+The text below is kept as recorded.)* The current repository has no exact
 Deputy Headteacher role representation. `SchoolRole` has school-owned generic
 keys and display names, and membership role grants may be school- or
 branch-scoped. The reserved `principal_headteacher` leadership key means
@@ -323,6 +352,29 @@ TD-1 and TD-2 keep their own scopes.
 **Outside TD-3.** All other architecture, contracts, schemas, permissions,
 grants, modules, and production operations remain under normal approval.
 
+**Reassessment (2026-11-17).** The project owner recorded a separate
+architectural decision that School Owner is a distinct school-level role,
+absent from TD-3's nine roles:
+[`2026-11-17-school-owner-role-and-summary-oversight.md`](../decisions/2026-11-17-school-owner-role-and-summary-oversight.md).
+Until it is reviewed, TD-3's School Owner/Director legacy mapping and the
+retirement of `school_owner_director` must not be applied, and no Owner
+holder is reassigned automatically. The original TD-3 record above is
+unchanged. This is not Developer A's review or approval, and it does not
+extend TD-3's scope or authorize any implementation; see the
+[RBAC design §12](../architecture/rbac-redesign-design.md#12-reassessment-2026-11-17-school-owner-role).
+
+**Headteacher baseline confirmation (2026-11-18).** Under TD-3's
+"per-role permission baseline" scope, the project owner confirmed the
+Headteacher's 12 read-only keys key by key (proposal T1, Headteacher column
+only), and recorded a frontend-only decision on the dashboard finance
+dependency (T3), which needs no API change:
+[`2026-11-18-headteacher-permission-matrix-and-dashboard-finance.md`](../decisions/2026-11-18-headteacher-permission-matrix-and-dashboard-finance.md).
+This is TD-3 delegated work, not joint approval, and is subject to TD-3's
+review condition. It activates no permission and creates no role or grant.
+The provisioning proposal
+[`headteacher-role-provisioning-proposal.md`](../architecture/headteacher-role-provisioning-proposal.md)
+is **not approved** and authorizes nothing.
+
 ### TD-4: Superadmin School Registration foundation
 
 | Field | Record |
@@ -405,6 +457,313 @@ authorizes no work outside the School Registration foundation described above.
   which are resolved through the normal collaboration process. No new
   approvals may be made under TD-4 after Developer A becomes available. The
   project owner may revoke TD-4 earlier by recording that here.
+
+### TD-5: Superadmin completion
+
+| Field | Record |
+| --- | --- |
+| Status | **Active, temporary.** Recorded 2026-11-13. Re-recorded the same day at the project owner's instruction after the record was removed from the working tree. |
+| Authorized by | The Elimara project owner, acting under project-level governance authority, by instruction to Developer B on 2026-11-13. |
+| Delegated to | Developer B, as the implementer. |
+| Basis | Authorized by the project owner alone while Developer A is unavailable. **Not jointly approved.** Developer A has not reviewed or agreed to this delegation or any design or implementation under it. |
+| Reason | Completing the Superadmin workspace spans platform authorization, backend/API, database, notification and frontend ownership boundaries. |
+
+**Scope.** Under TD-5, Developer B may design, record and implement only the
+minimum changes needed for the following Superadmin features, within the
+existing platform modules:
+
+1. School management: a `PAUSED` school lifecycle status and its valid
+   transitions; per-school aggregate staff and student counts and school
+   administrator display names for platform Schools readers; subscription
+   expiry dates and countdowns.
+2. Plans and subscriptions: configurable subscription duration, grace period
+   and payment notification timelines, extending the existing `SaasPlan` and
+   `SchoolSubscription` models (no duplicate subscription system); expiry and
+   grace-period processing; scheduled notification delivery and recipient
+   rules.
+3. Overview: revenue reporting only from authoritative recorded financial
+   records, and complete lifecycle KPIs including `PAUSED`.
+4. Profile and platform settings: a platform user's own email and phone
+   update, platform-wide support contacts, and account-level theme
+   preference.
+5. Audit logs: server-side search and filtering that preserve role-scoped
+   visibility and pagination.
+6. Security and quality: reconciling the runtime `PLATFORM_OWNER` and
+   `PLATFORM_ADMINISTRATOR` plan and subscription mappings with the approved
+   Superadmin Milestone 1 target policy, and fixing outstanding test
+   failures.
+
+**Explicit exclusions.** TD-5 does not authorize:
+
+- claiming or implying Developer A's agreement or joint approval;
+- widening any role beyond the approved Milestone 1 target policy, or any
+  permission change not listed in the scope;
+- exposing tenant records beyond aggregate counts and administrator display
+  names, or weakening tenant isolation, MFA, CSRF or audit controls;
+- treating plan details or subscription assignments as collected payments, or
+  fabricating revenue;
+- payment-provider integrations, production notification providers or
+  production credentials;
+- applying a database migration without separate explicit approval;
+- production deployment, production database access or production data
+  changes; or
+- commits, pushes or merges without separate instruction.
+
+**Conditions and review.**
+
+- Record each design decision made under TD-5 in the relevant architecture or
+  API document as a project-owner delegated decision, not a joint approval.
+- Add focused tests for authorization boundaries, tenant isolation, lifecycle
+  transitions, audit behaviour and any processing jobs.
+- Create and validate migrations, but do not apply them anywhere without
+  separate explicit approval.
+- When Developer A becomes available, they review this delegation and all
+  work performed under TD-5, as for TD-4. The project owner may revoke TD-5
+  earlier by recording that here.
+
+### TD-6: Management Reports v1 interim delegation
+
+| Field | Record |
+| --- | --- |
+| Status | **Active, temporary; amended 2026-11-17 (twice); direction revised 2026-11-17.** The original preparation-only delegation was recorded 2026-11-13. See the amendment log below. |
+| Authorized by | The Elimara project owner, acting under project-level governance authority, by explicit instruction on 2026-11-17. |
+| Delegated to | The project owner as interim coordinator and delegated maintainer; Developer B may implement the explicitly scoped frontend and backend work below. |
+| Basis | Authorized by the project owner alone while Developer A is unavailable. **Not jointly approved.** Developer A has not reviewed, consented to, or approved this delegation. |
+| Reason | Keep Management Reports v1 preparation and a narrowly bounded implementation path moving while preserving Developer A's ownership review, shared-contract safeguards, and security controls. |
+
+**Owner decisions.** The project-owner-approved policy decisions are recorded
+in [`2026-11-13-management-reports-v1-owner-decisions.md`](../decisions/2026-11-13-management-reports-v1-owner-decisions.md)
+and summarized in
+[`management-reports-proposal.md`](../api/management-reports-proposal.md).
+They may be treated as approved product/policy requirements, not as approved
+API, architecture, authorization, data-model, or implementation decisions.
+Developer A is unavailable; this record does not imply their agreement.
+
+**Scope.** Under TD-6, the delegated coordinator may:
+
+- refine the Management Reports proposal to reflect only the recorded
+  project-owner decisions and clearly label remaining technical approvals;
+- prepare and record itemized interim technical decisions for the Management
+  Reports v1 API and implementation, including the minimum API/DTO/error,
+  authorization-enforcement, persistence, transaction, audit, privacy, and
+  recovery design needed to satisfy the approved policy requirements;
+- prepare focused test plans covering permission enforcement, school and
+  branch isolation, dual-role draft visibility, self-acknowledgement,
+  idempotency/concurrency, recovery, audit, and fail-closed behavior; and
+- run documentation-only checks for the scoped records and proposal.
+
+The project owner may approve only the specific technical choices that are
+individually recorded in the proposal or a directly related decision record as
+**interim project-owner-delegated decisions**. Those records must identify the
+decision, rationale, scope, required tests, and remaining reviews. This
+delegation itself approves no API shape, DTO, permission mapping, data model,
+transaction design, or implementation detail.
+
+After each required contract and design item has been explicitly approved or
+recorded under this delegation, Developer B may:
+
+- implement the corresponding Management Reports v1 UI in `apps/web`, only
+  against those approved contract items;
+- implement only the corresponding Management Reports v1 API, server-side
+  rules, persistence, audit, and focused tests in `apps/api` and
+  `packages/database`; and
+- run local development checks and validation against designated
+  non-production resources only.
+
+Changes must stay within the Management Reports v1 scope in the proposal.
+Backend implementation must fail closed and use authenticated actor identity,
+active school membership, explicit authorized school-wide scope, and the
+approved permission checks. A branch-limited grant or branch membership must
+never confer school-wide access. Do not infer access from role names or
+membership.
+
+**Narrow shared-contract exception.** Normal collaboration policy requires
+both developers' agreement for shared contracts. TD-6 is an interim exception
+only for Management Reports v1 API/shared-contract items that the project
+owner individually records as approved under this delegation. It permits
+Developer B to implement those exact recorded items, including a directly
+required `packages/shared` contract change. It is not joint approval, does not
+approve the proposal wholesale, and does not extend to another feature,
+module, or contract. Unrecorded contract details remain proposed and blocked.
+
+**Explicit exclusions.** TD-6 does not authorize:
+
+- claiming or implying Developer A's consent, review, or joint approval;
+- treating M4 or M7 as jointly approved;
+- adding or activating any of the seven `reports.management.*` permissions,
+  changing the permission catalog, or granting permissions to roles. These
+  require a separate explicit implementation authorization after the
+  permission matrix and role grants are reviewed; verification must cover
+  role grants, server authorization middleware, and focused tests;
+- any schema change or migration not justified by an explicitly approved
+  data-model decision. A proposed migration must be reviewed and documented;
+  applying any migration requires separate explicit approval. Destructive or
+  irreversible database operations, and unreviewed migrations affecting
+  existing data, require separate explicit approval and are not authorized
+  by TD-6;
+- implementing clarification recovery or unanswered closure until its exact
+  actor and permission are separately authorized and its backend, audit, and
+  transaction behavior reviewed. Preserve reports and history; do not
+  fabricate responses, transfer authorship silently, or enable automatic
+  reassignment;
+- enabling notifications or an Owner decision/approval workflow.
+  `reports.management.decide` remains deferred, and acknowledgement does not
+  authorize an Owner decision;
+- platform-wide permission changes, security-sensitive changes outside this
+  scope, or changes to unrelated modules/contracts. Each requires separate
+  explicit approval; none is granted by TD-6;
+- production deployment, which requires separate explicit approval and is
+  not authorized by TD-6;
+- weakening school/branch isolation, authentication, MFA, audit, or
+  fail-closed behavior;
+- production access or access to production data/services; or
+- commits, pushes, or merges without separate instruction.
+
+The owner-approved 30-day idempotency retention is a policy decision only.
+Technical storage and transaction guarantees remain subject to focused
+authorization, concurrency, and transaction review, and to Developer A's
+backend/database review when available. The project-owner decision does not
+activate any permission or authorize role grants.
+
+**Required controls and review.**
+
+- Preserve all pre-existing worktree changes; keep work scoped to the
+  Management Reports feature and do not change unrelated work or modules.
+- Record every consequential decision and implementation change with its
+  owner, delegated status, rationale, and outstanding review. Recommendations
+  are proposals unless individually approved and recorded as described above.
+- Each behavior change requires focused tests. Before scoped implementation
+  is treated as complete, require a review (by someone other than its author)
+  of server-side authorization, school/branch isolation, audit coverage,
+  transaction/concurrency safety, and fail-closed behavior. The project owner
+  must identify that interim reviewer; if no reviewer is available, record
+  the review as outstanding and do not treat the work as complete.
+- Database-backed validation must use a designated disposable
+  non-production database. Never access production services or data.
+- The project owner will provide Developer A the decision, delegation, and
+  resulting design, code, tests, and proposal changes when Developer A
+  becomes available, and give them an opportunity to review. No notice or
+  consent is claimed now. Developer A's backend/database review remains
+  required; the interim exception is not a substitute for that review.
+- At completion of the bounded Management Reports v1 scope, the project owner
+  must review the decision log, implementation, tests, and unresolved issues
+  and record that review; TD-6 expires after that review. The project owner
+  may revoke TD-6 earlier. No calendar expiry date was supplied.
+- When Developer A becomes available, pause new approvals under TD-6 and
+  provide them the delegation and all work done under it for review. The
+  project owner must consider and record the outcome of that review before
+  resuming or extending the delegated work. Any extension requires a new
+  explicit owner record.
+
+**Amendment log.**
+
+- *2026-11-17 (second amendment).* By explicit instruction, the project owner
+  authorized proceeding under TD-6 without waiting for Developer A to become
+  available; authorized the remaining bounded Management Reports v1 contract
+  items to be finalized as individually recorded interim decisions; and
+  authorized implementation of the individually specified and recorded items
+  within this delegation. The finalized decisions and the implementation
+  authorization table are recorded in the
+  [owner decision record](../decisions/2026-11-13-management-reports-v1-owner-decisions.md#interim-contract-decisions-under-td-6)
+  (TD6-1 to TD6-16). This is project-owner authority only: it is not
+  Developer A's review or approval and not blanket joint approval. It does not
+  change the scope limits, explicit exclusions, required controls, or
+  Developer A's mandatory later review above. In particular, permission
+  catalog changes and role grants, data-model and migration work, period
+  validation without an approved timezone/calendar source, clarification
+  recovery, notifications, and Owner decisions remain gated exactly as
+  stated, and the project owner must still identify the interim reviewer
+  before delegated implementation is treated as complete.
+- *2026-11-17 (direction revision).* By explicit instruction, the project
+  owner revised the Management Reports direction: School Owner oversight comes
+  from operational records captured in Elimara, not from mandatory
+  Headteacher reports, and Headteacher commentary is optional and
+  supplementary. Recorded as documentation and architecture alignment only in
+  [§0 of the proposal](../api/management-reports-proposal.md#0-direction-operational-records-first-revised-2026-11-17)
+  and the
+  [reassessment](../decisions/2026-11-13-management-reports-v1-owner-decisions.md#reassessment-under-the-2026-11-17-direction-revision).
+  The implementation authorization table is paused; existing approvals do
+  not authorize the redesigned feature. Cross-module operational oversight
+  falls outside this Management Reports v1 delegation and needs joint
+  approval or a new explicit project-owner delegation. This is not
+  Developer A's review or approval, and the scope limits, exclusions, and
+  required controls above are unchanged.
+
+**Collaboration boundary.** TD-6 records a narrow project-owner exception to
+normal joint review only for individually recording Management Reports v1
+technical decisions and implementing the exact approved contract items within
+the feature scope above. It does not generally amend the collaboration
+policy, waive joint approval for other shared API/architecture contracts, or
+transfer ongoing ownership of `apps/api` and `packages/database`. It grants
+no blanket authority over security, permissions, roles, or the database.
+TD-1 through TD-5 retain their existing scopes and conditions; TD-6 grants no
+authority outside this Management Reports v1 scope.
+
+### TD-7: Automatic School Oversight read-only inspection
+
+| Field | Record |
+| --- | --- |
+| Status | **Expired 2026-11-17** on delivery of the [findings report](../architecture/automatic-school-oversight-inspection.md) to the project owner. Recorded 2026-11-17; its expiry condition was delivery of the findings report. |
+| Authorized by | The Elimara project owner, acting under project-level governance authority, by explicit instruction on 2026-11-17. |
+| Delegated to | Developer B, as inspector and report author. |
+| Basis | Authorized by the project owner alone. **A separate authorization, not an extension or amendment of TD-6.** Not jointly approved. Developer A has not reviewed or approved this authorization, the inspection, or its findings. |
+| Reason | Establish which school operations are already digitized and what information the School Owner can currently access, before any Automatic School Oversight design, following the operational-records-first direction recorded on 2026-11-17 in [§0 of the Management Reports proposal](../api/management-reports-proposal.md#0-direction-operational-records-first-revised-2026-11-17). |
+
+**Scope.** Read-only inspection and reporting only:
+
+- read existing application code, tests, configuration, API documentation,
+  decision records, and the Prisma schema across `apps/api`, `apps/web`,
+  `packages/database`, `packages/shared`, and `docs`;
+- produce a findings report in `docs/architecture` covering existing
+  operational capabilities, the Owner dashboard, information available but
+  not exposed, functional gaps, data-quality and freshness gaps,
+  authorization and isolation considerations, candidate oversight indicators,
+  and items needing approval; and
+- record this authorization.
+
+**Explicit exclusions.** TD-7 authorizes **no implementation**. In
+particular it does not authorize:
+
+- changing application code, tests, configuration, or dashboard behavior;
+- creating API endpoints, services, handlers, or routes;
+- changing permissions, the permission catalog, role grants, or
+  authorization behavior;
+- changing the Prisma schema, creating or applying migrations, or seeding;
+- accessing any database or service, production or otherwise, or reading or
+  modifying production data; the inspection reads source and documentation
+  only;
+- treating any finding or recommendation as an approved design, contract,
+  permission mapping, or decision;
+- claiming or implying Developer A's review or approval; or
+- commits, pushes, or merges.
+
+**Required controls.** Preserve every pre-existing uncommitted change. Label
+recommendations as proposals. Any implementation that follows the findings
+needs its own explicit authorization, and changes to modules owned by
+Developer A or to shared contracts need joint approval or a new explicit
+delegation. TD-1 through TD-6 keep their existing scopes; TD-7 grants no
+authority under any of them.
+
+### TD-8 (proposed): Automatic School Oversight interim delegation
+
+| Field | Record |
+| --- | --- |
+| Status | **PROPOSED — awaiting project-owner approval. Not active, not approved, not in effect.** Prepared 2026-11-17 at the project owner's instruction. |
+| Proposal | [`2026-11-17-td-8-automatic-school-oversight-delegation-proposal.md`](../decisions/2026-11-17-td-8-automatic-school-oversight-delegation-proposal.md) |
+| Basis | Proposed because Developer A is unavailable. Developer A has not reviewed, consented to, or approved it. |
+
+Until the project owner records approval here, no work under the proposed
+TD-8 scope (M2, M3, M4a–f) is authorized. The reviewer placeholders in the
+proposal (independent security reviewer and permission owners) are
+unresolved. Even after approval:
+
+- security-sensitive work, which covers M2 and M4a–f, stays blocked until
+  the security reviewer is named;
+- M3 stays blocked until the permission owners are named; and
+- migrations may be applied only to a designated disposable database, after
+  the pending baseline is reviewed. The proposal was clarified on 2026-11-17.
+
+**Amendment log.** None. TD-8 is not active.
 
 ## Completion and integration
 

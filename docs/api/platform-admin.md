@@ -55,7 +55,7 @@ All routes use `/api/v1`.
 | `POST /platform/mfa/verify` | `platform.mfa.self.verify`; active eligible assignment, CSRF | Verify the authenticated user's enrolled factor and step up the current session. |
 | `GET /platform/summary` | `platform.overview.read` + recent MFA | Return aggregate counts according to the current implementation. Analyst aggregate Overview is target policy only; the runtime map does not grant Analyst this permission. |
 | `GET /platform/admins` | Active authenticated session, eligible active platform assignment, role-specific directory permission, and recent session-bound MFA | Read-only Platform Users directory. Account-row scope and role-specific field visibility were approved on 2026-11-05. Production directory permission rollout remains disabled and unapproved. |
-| `GET /platform/schools` | `platform.schools.read` for `PLATFORM_OWNER` or `PLATFORM_ADMINISTRATOR` + recent MFA | List school metadata. |
+| `GET /platform/schools` | `platform.schools.read` for `PLATFORM_OWNER` or `PLATFORM_ADMINISTRATOR` + recent MFA | List school metadata. Each item also carries `operations` (TD-5): active staff and active student counts, and administrator display names. |
 | `POST /platform/schools` | `PLATFORM_ADMINISTRATOR` + `platform.schools.create` and `platform.subscriptions.assign`, recent MFA, CSRF | Transactionally create a suspended School tenant, DRAFT registration profile, initial checklist, and assignment to a required active plan. |
 | `GET /platform/schools/{schoolId}` | `platform.schools.read` for `PLATFORM_OWNER` or `PLATFORM_ADMINISTRATOR` + recent MFA | Read school metadata. |
 | `GET /platform/schools/{schoolId}/registration` | `platform.schools.read` + recent MFA | Read the latest registration profile, regulatory record, checklist outcomes, and decision history. |
@@ -65,13 +65,16 @@ All routes use `/api/v1`.
 | `PUT /platform/schools/{schoolId}/registration/checklist/{itemKey}` | `PLATFORM_ADMINISTRATOR` + `platform.schools.update`, recent MFA, CSRF | Record an internal checklist outcome during UNDER_REVIEW. |
 | `PUT /platform/schools/{schoolId}/registration/regulatory-verification` | `PLATFORM_ADMINISTRATOR` + `platform.schools.update`, recent MFA, CSRF | Record Elimara's internal verification outcome for supplied regulatory information. |
 | `PATCH /platform/schools/{schoolId}` | `PLATFORM_ADMINISTRATOR` + `platform.schools.update`, recent MFA, CSRF | Update school name and contact metadata; nullable contact fields may be cleared. |
-| `PATCH /platform/schools/{schoolId}/status` | `PLATFORM_ADMINISTRATOR` + `platform.schools.status.change`, recent MFA, CSRF | Allows the existing ACTIVE/SUSPENDED transitions and same-state no-ops. Requests to set CLOSED or change a CLOSED school return `409 INVALID_TRANSITION` without mutation or success audit. |
+| `PATCH /platform/schools/{schoolId}/status` | `PLATFORM_ADMINISTRATOR` + `platform.schools.status.change`, recent MFA, CSRF | Allows the ACTIVE/PAUSED/SUSPENDED transitions listed under School lifecycle and same-state no-ops. Requests to set CLOSED or change a CLOSED school return `409 INVALID_TRANSITION` without mutation or success audit. |
 | `POST /platform/schools/{schoolId}/reopen` | `PLATFORM_ADMINISTRATOR` + `platform.schools.status.change`, recent MFA, CSRF | Retained for compatibility but disabled in Milestone 1; returns `409 INVALID_TRANSITION` without mutation or success audit. |
 | `GET, POST /platform/plans` | Platform admin + recent MFA; CSRF for POST | List or create metadata-only plans. |
 | `GET, PATCH /platform/plans/{id}` | Platform admin + recent MFA; CSRF for PATCH | Read or update plan metadata; deactivate with `active: false`. |
 | `GET /platform/schools/{schoolId}/subscriptions` | Platform admin + recent MFA | List assignment history. |
 | `PUT /platform/schools/{schoolId}/subscription` | Platform admin + recent MFA; CSRF | Assign an active plan; repeat assignment to the current plan is idempotent. |
 | `POST /platform/schools/{schoolId}/subscription/end` | Platform admin + recent MFA; CSRF | End the current metadata assignment; repeated end is idempotent. |
+| `POST /platform/schools/{schoolId}/subscription/renew` | `platform.subscriptions.assign` (Administrator) + recent MFA; CSRF | TD-5: start a new term of the current plan. `409` when there is no current assignment or the plan has no term. |
+| `GET /platform/subscription-policy` | `platform.subscriptions.read` (Owner, Administrator) + recent MFA | TD-5: grace period and reminder schedule; defaults when never saved. |
+| `PUT /platform/subscription-policy` | `platform.plans.update` (Administrator) + recent MFA; CSRF | TD-5: replace the policy; audited as `PLATFORM_SUBSCRIPTION_POLICY_UPDATED`. |
 | `GET /platform/audit-events` | Platform admin + recent MFA | Paginated platform-only audit events. |
 
 All list queries use `limit` (default 25, range 1–100) and `offset` (default
@@ -167,7 +170,10 @@ The current implementation supports these status transitions:
 
 - `ACTIVE -> SUSPENDED`
 - `SUSPENDED -> ACTIVE`
-- `ACTIVE -> ACTIVE` and `SUSPENDED -> SUSPENDED` are no-op requests
+- `ACTIVE -> PAUSED`, `PAUSED -> ACTIVE` and `PAUSED -> SUSPENDED` (TD-5)
+- Requesting the current status is a no-op
+- `SUSPENDED -> PAUSED` returns `409 INVALID_TRANSITION`: a platform
+  suspension is never softened to a pause
 - Any request to set `CLOSED`, any status change from `CLOSED`, and
   `POST /platform/schools/{schoolId}/reopen` return `409 INVALID_TRANSITION`
 
@@ -183,6 +189,31 @@ ID, and timestamp. Rejected transitions do not mutate the school or write a
 success audit event. Status changes update only the school lifecycle metadata.
 Existing `CLOSED` records remain unchanged and continue to block new
 school-scoped API requests.
+
+**School operational summaries (TD-5, project-owner delegated decision, not
+jointly approved).** Each school in `GET /platform/schools` includes
+`operations: { activeStaff, activeStudents, administrators: [{ name }] }`.
+`activeStaff` counts the school's `Staff` rows with status `ACTIVE`;
+`activeStudents` counts `Student` rows with status `ACTIVE`.
+`administrators` lists members with an `ACTIVE` membership and an active
+school-wide grant of the reserved `school_admin` role, oldest grant first;
+`name` is the given and family name from their `ACTIVE` staff profile, or
+`null` when none is linked. No email, user ID, staff ID or other tenant
+record leaves the school. The figures are computed per request with three
+grouped queries for the returned page only. The single-school endpoint does
+not include them.
+
+**PAUSED (TD-5, project-owner delegated decision, not jointly approved).**
+`PAUSED` is a temporary hold, distinct from `SUSPENDED` platform
+enforcement. Every tenant-scoped check requires `status = ACTIVE`, so a
+paused school is denied school sign-in, school-scoped API requests and
+background work exactly like a suspended school; its data is retained. Pausing
+and resuming use the same `platform.schools.status.change` permission,
+recent MFA, CSRF, required reason and transactional audit as other status
+changes. `GET /platform/summary` reports `PAUSED`, and
+`GET /platform/schools` accepts `status=PAUSED`. Migration
+`20261113100000_school_status_paused` adds the enum value and must be
+applied before deploying code that reads or writes `PAUSED`.
 
 School metadata updates are audited transactionally using changed field names
 only; submitted contact values are not copied into audit metadata. An empty
@@ -277,10 +308,83 @@ The record snapshots plan code, name, and entitlements at assignment time, so
 later catalog edits do not rewrite history. Deactivating a plan prevents new
 assignments but does not change existing assignment records or school access.
 
-This API does not model prices, currencies, billing intervals, trials,
-invoices, payments, payment providers, grace periods, subscription expiry, or
-entitlement enforcement. Ending an assignment changes metadata only; it does
-not suspend a school or claim that payment is due or has failed.
+This API does not model prices, currencies, trials, invoices, payments,
+payment providers or entitlement enforcement. Ending an assignment changes
+metadata only; it does not suspend a school or claim that payment is due or
+has failed.
+
+### Subscription terms, grace and reminders (TD-5)
+
+Project-owner delegated decisions, not jointly approved.
+
+- **Term.** `SaasPlan.termLengthDays` (1 to 1,095, or `null` for an
+  open-ended plan) is set with `platform.plans.create`/`update`. At
+  assignment the subscription stores `termEndsAt` (assignment time plus the
+  term) and `graceEndsAt` (`termEndsAt` plus the grace period then in
+  force). Later plan or policy changes never move existing dates. Assignments
+  made before TD-5 stay open-ended.
+- **State.** Subscription responses include a server-computed `state`:
+  `OPEN_ENDED`, `ACTIVE`, `GRACE`, `EXPIRED` or `ENDED`. Grace and expiry
+  describe the subscription only. They never change `School.status`;
+  pausing, suspending and closing remain separate audited actions.
+- **Renewal.** `POST .../subscription/renew` ends the current assignment and
+  creates a new one for the same active plan, starting at the later of now and
+  the current `termEndsAt`. Audited as `PLATFORM_SUBSCRIPTION_RENEWED`.
+- **Policy.** One platform-wide record: `gracePeriodDays` (0 to 90),
+  `reminderDaysBeforeExpiry` and `reminderDaysBeforeGraceEnd` (up to 5 unique
+  values each), `remindOnExpiryDay` and `graceReminderIntervalDays` (1 to 90
+  or `null`). Grace reminders require a grace period. No new permission was
+  added: reading uses Subscriptions read and changing uses plan update.
+- **Processing.** The API process runs a subscription processor every 15
+  minutes. For current subscriptions with a term it queues `IN_APP`
+  notifications through the existing notification queue, keyed
+  `platform-subscription:{subscriptionId}:{kind}:{value}` so repeats are
+  idempotent. Recipients are members with an active membership, an active
+  account and an active school-wide `school_admin` grant. Only `ACTIVE`
+  schools receive reminders. When `graceEndsAt` passes it sets
+  `expiryRecordedAt` once and writes a system `PLATFORM_SUBSCRIPTION_EXPIRED`
+  audit event with no actor. No email or SMS is sent, and reminder text names
+  the plan and dates only, never an amount or payment.
+- **Permissions.** Under TD-5 the runtime map was reconciled with the approved
+  Milestone 1 target policy: `PLATFORM_OWNER` keeps `platform.plans.read` and
+  `platform.subscriptions.read` only, and `PLATFORM_ADMINISTRATOR` gains
+  `platform.plans.deactivate`.
+- **Migration (terms).** `20261113110000_subscription_terms_and_policy` is additive:
+  nullable columns, a single-row policy table and check constraints. It must
+  be applied, after separate approval, before deploying code that reads these
+  columns.
+
+### Payments, revenue, account settings and support contacts (TD-5)
+
+Project-owner delegated decisions, not jointly approved.
+
+| Endpoint | Authorization | Behavior |
+| --- | --- | --- |
+| `GET /platform/payments` | `platform.payments.read` (Owner, Administrator) + recent MFA | Recorded payments, newest received first; `includeVoided=true` adds voided records; optional `schoolId`. |
+| `POST /platform/payments` | `platform.payments.record` (Administrator) + recent MFA; CSRF | Records a payment actually received: `schoolId`, optional `subscriptionId` (must belong to the school), `amountMinor` (1 to 2,000,000,000 minor units), ISO `currency`, `receivedOn` (not in the future) and `reference`. Audited as `PLATFORM_PAYMENT_RECORDED`. |
+| `POST /platform/payments/{paymentId}/void` | `platform.payments.record` + recent MFA; CSRF | Requires a `reason`. Voided records are kept and excluded from revenue; voiding twice returns `409`. Audited as `PLATFORM_PAYMENT_VOIDED`. |
+| `GET /platform/revenue?months=1..36` | `platform.payments.read` + recent MFA | Monthly totals of non-voided payments per currency, by UTC received month. Currencies are never combined or converted. |
+| `GET /platform/me/profile` | `platform.profile.self.read` (Owner, Administrator, Analyst); MFA not required | The caller's own email (read-only), `contactPhone` and `themePreference`. |
+| `PATCH /platform/me/profile` | `platform.profile.self.update` + recent MFA; CSRF | Updates only the caller's own `contactPhone` and `themePreference`. Email changes are not supported. Audited as `PLATFORM_ACCOUNT_PROFILE_UPDATED` with field names only, never the phone number. |
+| `GET /platform/support-contacts` | `platform.settings.support.read` (Owner, Administrator, Analyst) + recent MFA | Platform-wide support email, phone, HTTPS website and hours. |
+| `PUT /platform/support-contacts` | `platform.settings.support.update` (Administrator) + recent MFA; CSRF | Replaces the support contacts. Audited as `PLATFORM_SUPPORT_CONTACTS_UPDATED`. |
+
+Revenue is defined only as the sum of these recorded, non-voided payments.
+Plan details, subscription assignments and school fee records are never
+counted. Personal account settings are stored on the platform assignment and
+are separate from platform support contacts. `PLATFORM_SECURITY_ADMINISTRATOR`
+and `PLATFORM_SUPPORT` hold no new permissions, because their runtime rollout
+is not approved.
+
+**Audit search (TD-5).** `GET /platform/audit-events` also accepts `search`
+(case-insensitive match on event type, with spaces read as underscores, or on
+request ID), `eventType`, `outcome`, `actorUserId`, `from` and `to` (UTC
+calendar days, inclusive). Filters only narrow the role's allowlist: an event
+type outside it returns no rows. Totals and pagination reflect the filtered
+result.
+
+Migration `20261113120000_platform_payments_profile_support` is additive and
+must be applied, after separate approval, before deploying this code.
 
 ## Audit
 

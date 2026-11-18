@@ -187,6 +187,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
     post:
       operationId: createPlatformSchool
+      description: Requires platform.schools.create and platform.subscriptions.assign, recent MFA, and CSRF. Transactionally creates a suspended School tenant with a DRAFT registration profile and assigns the given active plan. The registration object is optional and may be partial.
       parameters:
         - $ref: "#/components/parameters/CsrfToken"
       requestBody:
@@ -196,11 +197,13 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [name]
+              required: [name, planId]
               properties:
                 name: { type: string, minLength: 1, maxLength: 200 }
                 contactEmail: { type: string, format: email, maxLength: 320 }
                 contactPhone: { type: string, minLength: 7, maxLength: 40 }
+                planId: { type: string, format: uuid }
+                registration: { $ref: "#/components/schemas/SchoolRegistrationFields" }
       responses:
         "201":
           description: Created suspended tenant record.
@@ -211,7 +214,159 @@ paths:
                 properties:
                   data: { $ref: "#/components/schemas/PlatformSchool" }
         "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: PLAN_NOT_FOUND.
+          $ref: "#/components/responses/Error"
+        "409":
+          description: PLAN_INACTIVE when the plan cannot be assigned.
+          $ref: "#/components/responses/Error"
+  /platform/schools/{schoolId}/registration:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+    get:
+      operationId: getPlatformSchoolRegistration
+      description: Requires platform.schools.read and TOTP verified in the current session within the preceding 12 hours. Returns the latest registration profile with its regulatory record, checklist outcomes and decision history.
+      responses:
+        "200": { $ref: "#/components/responses/SchoolRegistration" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: updatePlatformSchoolRegistrationDraft
+      description: Requires platform.schools.update, recent MFA, and CSRF. Saves an incomplete DRAFT or CHANGES_REQUESTED registration profile and the existing School contact fields. The registration object may be partial; at least one field must be provided. Audited as PLATFORM_SCHOOL_REGISTRATION_DRAFT_UPDATED.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+                contactEmail: { type: [string, "null"], format: email, maxLength: 320 }
+                contactPhone: { type: [string, "null"], minLength: 7, maxLength: 40 }
+                registration: { $ref: "#/components/schemas/SchoolRegistrationFields" }
+      responses:
+        "200": { $ref: "#/components/responses/SchoolRegistration" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: SCHOOL_REGISTRATION_NOT_FOUND when no editable draft exists.
+          $ref: "#/components/responses/Error"
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /platform/schools/{schoolId}/registration/submit:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+    post:
+      operationId: submitPlatformSchoolRegistration
+      description: Requires platform.schools.update, recent MFA, and CSRF. Validates required profile fields and moves an open draft to SUBMITTED. Audited as PLATFORM_SCHOOL_REGISTRATION_SUBMITTED.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200": { $ref: "#/components/responses/SchoolRegistration" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: INVALID_TRANSITION or CONCURRENT_CHANGE.
+          $ref: "#/components/responses/Error"
+        "422":
+          description: VALIDATION_FAILED when required profile fields are missing.
+          $ref: "#/components/responses/Error"
+  /platform/schools/{schoolId}/registration/review:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+    post:
+      operationId: reviewPlatformSchoolRegistration
+      description: Requires platform.schools.update, recent MFA, and CSRF. Starts review, requests changes, approves, or rejects, with an append-only decision record. Approval requires every applicable required checklist item to be verified and an internal regulatory verification outcome. Audited as PLATFORM_SCHOOL_REGISTRATION_REVIEWED.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: { type: string, enum: [START_REVIEW, REQUEST_CHANGES, APPROVE, REJECT] }
+                comments: { type: string, maxLength: 4000 }
+                reason: { type: string, maxLength: 4000 }
+      responses:
+        "200": { $ref: "#/components/responses/SchoolRegistration" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /platform/schools/{schoolId}/registration/checklist/{itemKey}:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+      - $ref: "#/components/parameters/ChecklistItemKey"
+    put:
+      operationId: updatePlatformSchoolRegistrationChecklistItem
+      description: Requires platform.schools.update, recent MFA, and CSRF. Records an internal checklist outcome during UNDER_REVIEW. Audited as PLATFORM_SCHOOL_REGISTRATION_CHECKLIST_REVIEWED.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [outcome]
+              properties:
+                outcome: { $ref: "#/components/schemas/ChecklistOutcome" }
+                comments: { type: string, maxLength: 4000 }
+                reason: { type: string, maxLength: 4000 }
+      responses:
+        "200": { $ref: "#/components/responses/SchoolRegistration" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: SCHOOL_REGISTRATION_NOT_FOUND or CHECKLIST_ITEM_NOT_FOUND.
+          $ref: "#/components/responses/Error"
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /platform/schools/{schoolId}/registration/regulatory-verification:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+    put:
+      operationId: updatePlatformSchoolRegulatoryVerification
+      description: Requires platform.schools.update, recent MFA, and CSRF. Records Elimara's internal verification outcome for the supplied regulatory information; it does not represent Ministry or County Education Board approval. Audited as PLATFORM_SCHOOL_REGULATORY_INFORMATION_REVIEWED.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [outcome]
+              properties:
+                outcome: { type: string, enum: [VERIFIED, DISCREPANCY] }
+                comments: { type: [string, "null"], maxLength: 4000 }
+      responses:
+        "200": { $ref: "#/components/responses/SchoolRegistration" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: SCHOOL_REGISTRATION_NOT_FOUND or REGULATORY_RECORD_NOT_FOUND.
+          $ref: "#/components/responses/Error"
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /platform/schools/{schoolId}:
     parameters:
       - $ref: "#/components/parameters/SchoolId"
@@ -262,8 +417,10 @@ paths:
     patch:
       operationId: changePlatformSchoolStatus
       description: >-
-        ACTIVE and SUSPENDED may transition to each other; repeating either
-        current status is a no-op. Requests to set CLOSED or transition from
+        ACTIVE and SUSPENDED may transition to each other; ACTIVE and PAUSED
+        may transition to each other; PAUSED may be escalated to SUSPENDED, but
+        SUSPENDED may not change to PAUSED. Repeating the current status is a
+        no-op. Requests to set CLOSED or transition from
         CLOSED return 409 INVALID_TRANSITION without mutation or success
         auditing. Closure and transitions to or from CLOSED remain unresolved
         and excluded from Milestone 1.
@@ -433,14 +590,338 @@ paths:
       responses:
         "204": { description: Assignment ended or no current assignment existed. }
         "404": { $ref: "#/components/responses/Error" }
-  /platform/audit-events:
+  /platform/schools/{schoolId}/subscription/renew:
+    parameters:
+      - $ref: "#/components/parameters/SchoolId"
+    post:
+      operationId: renewSchoolSubscription
+      description: TD-5. Requires platform.subscriptions.assign, recent MFA, and CSRF. Ends the current assignment and creates a new one for the same active plan, starting at the later of now and the current termEndsAt. Audited as PLATFORM_SUBSCRIPTION_RENEWED. Never changes School.status.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      responses:
+        "200":
+          description: The new current assignment, with its server-computed state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/SchoolSubscription" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: SCHOOL_NOT_FOUND.
+          $ref: "#/components/responses/Error"
+        "409":
+          description: NO_CURRENT_SUBSCRIPTION when there is no current assignment, or a conflict when the plan has no term.
+          $ref: "#/components/responses/Error"
+  /platform/subscription-policy:
     get:
-      operationId: listPlatformAuditEvents
+      operationId: getPlatformSubscriptionPolicy
+      description: TD-5. Requires platform.subscriptions.read and recent MFA. Returns the single platform-wide grace and reminder policy; defaults apply, with null updatedAt, until it is first saved.
+      responses:
+        "200":
+          description: The subscription policy.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/SubscriptionPolicy" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: replacePlatformSubscriptionPolicy
+      description: TD-5. Requires platform.plans.update, recent MFA, and CSRF. Replaces the policy. Grace reminders need a grace period, and reminders before the grace period ends must fall within it. Audited as PLATFORM_SUBSCRIPTION_POLICY_UPDATED.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SubscriptionPolicyInput" }
+      responses:
+        "200":
+          description: The saved policy.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/SubscriptionPolicy" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /platform/me/profile:
+    get:
+      operationId: getPlatformAccountProfile
+      description: TD-5. Requires platform.profile.self.read. Recent MFA is not required. Returns only the authenticated user's own email (read-only), contactPhone and themePreference.
+      responses:
+        "200":
+          description: The caller's own account settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/PlatformAccountProfile" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: updatePlatformAccountProfile
+      description: TD-5. Requires platform.profile.self.update, recent MFA, and CSRF. Updates only the caller's own contactPhone and themePreference; email changes are not supported. At least one field must be provided. Audited as PLATFORM_ACCOUNT_PROFILE_UPDATED with field names only, never the phone number.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                contactPhone:
+                  type: [string, "null"]
+                  minLength: 7
+                  maxLength: 40
+                  pattern: '^\+?[0-9 ()-]+$'
+                themePreference:
+                  type: [string, "null"]
+                  enum: [LIGHT, DARK, SYSTEM, null]
+      responses:
+        "200":
+          description: The updated account settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/PlatformAccountProfile" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /platform/support-contacts:
+    get:
+      operationId: getPlatformSupportContacts
+      description: TD-5. Requires platform.settings.support.read and recent MFA. Returns the platform-wide support email, phone, HTTPS website and hours.
+      responses:
+        "200":
+          description: The support contacts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/SupportContacts" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: replacePlatformSupportContacts
+      description: TD-5. Requires platform.settings.support.update, recent MFA, and CSRF. Replaces all four fields; send null to clear one. Audited as PLATFORM_SUPPORT_CONTACTS_UPDATED.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [supportEmail, supportPhone, supportUrl, supportHours]
+              properties:
+                supportEmail: { type: [string, "null"], format: email, maxLength: 320 }
+                supportPhone:
+                  type: [string, "null"]
+                  minLength: 7
+                  maxLength: 40
+                  pattern: '^\+?[0-9 ()-]+$'
+                supportUrl:
+                  type: [string, "null"]
+                  format: uri
+                  maxLength: 500
+                  pattern: '^https://'
+                supportHours: { type: [string, "null"], minLength: 1, maxLength: 200 }
+      responses:
+        "200":
+          description: The saved support contacts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/SupportContacts" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /platform/payments:
+    get:
+      operationId: listPlatformPayments
+      description: TD-5. Requires platform.payments.read and recent MFA. Recorded payments, newest received first. Voided records are excluded unless includeVoided=true. Unknown query parameters are rejected.
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
+        - name: schoolId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: includeVoided
+          in: query
+          schema: { type: string, enum: ["true", "false"], default: "false" }
+      responses:
+        "200":
+          description: Paginated payment records.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PageOfPayments" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: recordPlatformPayment
+      description: TD-5. Requires platform.payments.record, recent MFA, and CSRF. Records a payment actually received; it is the only source of platform revenue. A subscriptionId must belong to the school. Audited as PLATFORM_PAYMENT_RECORDED.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [schoolId, amountMinor, currency, receivedOn, reference]
+              properties:
+                schoolId: { type: string, format: uuid }
+                subscriptionId: { type: [string, "null"], format: uuid }
+                amountMinor: { type: integer, minimum: 1, maximum: 2000000000 }
+                currency: { type: string, pattern: '^[A-Z]{3}$' }
+                receivedOn:
+                  type: string
+                  pattern: '^\d{4}-\d{2}-\d{2}$'
+                  description: Calendar date the payment was received (YYYY-MM-DD); must not be in the future.
+                reference: { type: string, minLength: 1, maxLength: 120 }
+      responses:
+        "201":
+          description: The recorded payment.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/PlatformPayment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: CONFLICT when the school is unknown or the subscription does not belong to it.
+          $ref: "#/components/responses/Error"
+  /platform/payments/{paymentId}/void:
+    parameters:
+      - $ref: "#/components/parameters/PaymentId"
+    post:
+      operationId: voidPlatformPayment
+      description: TD-5. Requires platform.payments.record, recent MFA, and CSRF. Voids a payment with a reason. Payment records are never deleted; voided records are kept and excluded from revenue. Audited as PLATFORM_PAYMENT_VOIDED.
+      parameters:
+        - $ref: "#/components/parameters/CsrfToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "200":
+          description: The voided payment.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/PlatformPayment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: PAYMENT_NOT_FOUND.
+          $ref: "#/components/responses/Error"
+        "409":
+          description: CONFLICT when the payment has already been voided.
+          $ref: "#/components/responses/Error"
+  /platform/revenue:
+    get:
+      operationId: getPlatformRevenue
+      description: TD-5. Requires platform.payments.read and recent MFA. Monthly totals of non-voided recorded payments per currency, by UTC received month. Currencies are never combined or converted; plan details and assignments are never counted.
+      parameters:
+        - name: months
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 36, default: 12 }
+      responses:
+        "200":
+          description: Revenue by month and currency.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/RevenueMonth" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /platform/audit-events:
+    get:
+      operationId: listPlatformAuditEvents
+      description: >-
+        Requires recent MFA and a role-mapped permission: platform.audit.read for
+        Owner, platform.audit.read.operations for Administrator, and
+        platform.audit.read.security for Security Administrator; Analyst and
+        Support are denied. Each role sees only its allowlisted event types, and
+        filters only narrow that allowlist; an event type outside it returns no
+        rows. Totals and pagination reflect the filtered result. Unknown query
+        parameters are rejected.
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - name: search
+          in: query
+          description: TD-5. Case-insensitive match on event type (spaces read as underscores) or on request ID.
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: eventType
+          in: query
+          schema: { type: string, pattern: '^[A-Z][A-Z0-9_]{0,99}$' }
+        - name: outcome
+          in: query
+          schema: { type: string, pattern: '^[A-Z_]{1,40}$' }
+        - name: actorUserId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: from
+          in: query
+          description: TD-5. First UTC calendar day included (YYYY-MM-DD).
+          schema: { type: string, pattern: '^\d{4}-\d{2}-\d{2}$' }
+        - name: to
+          in: query
+          description: TD-5. Last UTC calendar day included (YYYY-MM-DD).
+          schema: { type: string, pattern: '^\d{4}-\d{2}-\d{2}$' }
       responses:
         "200": { $ref: "#/components/responses/AuditPage" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
@@ -467,6 +948,16 @@ components:
       name: offset
       in: query
       schema: { type: integer, minimum: 0, maximum: 1000000, default: 0 }
+    PaymentId:
+      name: paymentId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ChecklistItemKey:
+      name: itemKey
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 80 }
     CsrfToken:
       name: X-CSRF-Token
       in: header
@@ -509,6 +1000,15 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/PageOfAuditEvents" }
+    SchoolRegistration:
+      description: School metadata and its latest registration profile.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data: { $ref: "#/components/schemas/SchoolRegistrationAggregate" }
     PlatformAdminPage:
       description: Paginated Platform Users directory results.
       content:
@@ -537,7 +1037,7 @@ components:
                   message: { type: string }
     SchoolStatus:
       type: string
-      enum: [ACTIVE, SUSPENDED, CLOSED]
+      enum: [ACTIVE, PAUSED, SUSPENDED, CLOSED]
       description: >-
         CLOSED remains a readable historical status. Requests to enter or exit
         CLOSED are rejected in Milestone 1; this enum does not imply a
@@ -553,6 +1053,22 @@ components:
         status: { $ref: "#/components/schemas/SchoolStatus" }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+        operations:
+          description: >-
+            Present on list responses only (TD-5). Aggregate counts and
+            administrator display names; no tenant identifiers or contact data.
+          type: object
+          required: [activeStaff, activeStudents, administrators]
+          properties:
+            activeStaff: { type: integer, minimum: 0 }
+            activeStudents: { type: integer, minimum: 0 }
+            administrators:
+              type: array
+              items:
+                type: object
+                required: [name]
+                properties:
+                  name: { type: [string, "null"] }
     Entitlements:
       type: object
       maxProperties: 100
@@ -570,6 +1086,9 @@ components:
         name: { type: string }
         description: { type: [string, "null"] }
         entitlements: { $ref: "#/components/schemas/Entitlements" }
+        termLengthDays:
+          type: [integer, "null"]
+          description: TD-5 subscription term in whole days; null means an open-ended plan.
         active: { type: boolean }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
@@ -582,6 +1101,7 @@ components:
         name: { type: string, minLength: 1, maxLength: 160 }
         description: { type: string, maxLength: 1000 }
         entitlements: { $ref: "#/components/schemas/Entitlements" }
+        termLengthDays: { type: [integer, "null"], minimum: 1, maximum: 1095 }
     PlanUpdate:
       type: object
       minProperties: 1
@@ -591,6 +1111,7 @@ components:
         name: { type: string, minLength: 1, maxLength: 160 }
         description: { type: [string, "null"], maxLength: 1000 }
         entitlements: { $ref: "#/components/schemas/Entitlements" }
+        termLengthDays: { type: [integer, "null"], minimum: 1, maximum: 1095 }
         active: { type: boolean }
     SchoolSubscription:
       type: object
@@ -606,15 +1127,25 @@ components:
         assignedByUserId: { type: string, format: uuid }
         assignedAt: { type: string, format: date-time }
         endedAt: { type: [string, "null"], format: date-time }
+        termEndsAt:
+          type: [string, "null"]
+          format: date-time
+          description: TD-5; null for open-ended assignments.
+        graceEndsAt: { type: [string, "null"], format: date-time }
+        state:
+          type: string
+          enum: [OPEN_ENDED, ACTIVE, GRACE, EXPIRED, ENDED]
+          description: Server-computed term state. Grace and expiry never change School.status.
     PlatformSummary:
       type: object
       required: [schools, activePlans, activeSubscriptions]
       properties:
         schools:
           type: object
-          required: [ACTIVE, SUSPENDED, CLOSED]
+          required: [ACTIVE, PAUSED, SUSPENDED, CLOSED]
           properties:
             ACTIVE: { type: integer }
+            PAUSED: { type: integer }
             SUSPENDED: { type: integer }
             CLOSED: { type: integer }
         activePlans: { type: integer }
@@ -701,6 +1232,212 @@ components:
           type: array
           items: { $ref: "#/components/schemas/PlatformAdminDirectoryEntry" }
         meta: { $ref: "#/components/schemas/PageMeta" }
+    PlatformAccountProfile:
+      type: object
+      required: [userId, email, contactPhone, themePreference]
+      properties:
+        userId: { type: string, format: uuid }
+        email: { type: string, format: email }
+        contactPhone: { type: [string, "null"] }
+        themePreference: { type: [string, "null"], enum: [LIGHT, DARK, SYSTEM, null] }
+    SupportContacts:
+      type: object
+      required: [supportEmail, supportPhone, supportUrl, supportHours, updatedAt, updatedByUserId]
+      properties:
+        supportEmail: { type: [string, "null"], format: email }
+        supportPhone: { type: [string, "null"] }
+        supportUrl: { type: [string, "null"], format: uri }
+        supportHours: { type: [string, "null"] }
+        updatedAt: { type: [string, "null"], format: date-time }
+        updatedByUserId: { type: [string, "null"], format: uuid }
+    SubscriptionPolicyInput:
+      type: object
+      additionalProperties: false
+      required: [gracePeriodDays, reminderDaysBeforeExpiry, remindOnExpiryDay, graceReminderIntervalDays, reminderDaysBeforeGraceEnd]
+      properties:
+        gracePeriodDays: { type: integer, minimum: 0, maximum: 90 }
+        reminderDaysBeforeExpiry:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items: { type: integer, minimum: 1, maximum: 365 }
+        remindOnExpiryDay: { type: boolean }
+        graceReminderIntervalDays:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 90
+          description: Must be null when gracePeriodDays is 0.
+        reminderDaysBeforeGraceEnd:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items: { type: integer, minimum: 1, maximum: 90 }
+          description: Must be empty when gracePeriodDays is 0; every value must be less than gracePeriodDays.
+    SubscriptionPolicy:
+      type: object
+      required: [gracePeriodDays, reminderDaysBeforeExpiry, remindOnExpiryDay, graceReminderIntervalDays, reminderDaysBeforeGraceEnd, updatedAt, updatedByUserId]
+      properties:
+        gracePeriodDays: { type: integer }
+        reminderDaysBeforeExpiry: { type: array, items: { type: integer } }
+        remindOnExpiryDay: { type: boolean }
+        graceReminderIntervalDays: { type: [integer, "null"] }
+        reminderDaysBeforeGraceEnd: { type: array, items: { type: integer } }
+        updatedAt:
+          type: [string, "null"]
+          format: date-time
+          description: Null until the policy is first saved.
+        updatedByUserId: { type: [string, "null"], format: uuid }
+    PlatformPayment:
+      type: object
+      required: [id, schoolId, schoolName, subscriptionId, amountMinor, currency, receivedOn, reference, recordedByUserId, recordedAt, voidedAt, voidedByUserId, voidReason]
+      properties:
+        id: { type: string, format: uuid }
+        schoolId: { type: string, format: uuid }
+        schoolName: { type: string }
+        subscriptionId: { type: [string, "null"], format: uuid }
+        amountMinor: { type: integer, minimum: 1 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        receivedOn: { type: string, format: date, description: "YYYY-MM-DD." }
+        reference: { type: string }
+        recordedByUserId: { type: string, format: uuid }
+        recordedAt: { type: string, format: date-time }
+        voidedAt: { type: [string, "null"], format: date-time }
+        voidedByUserId: { type: [string, "null"], format: uuid }
+        voidReason: { type: [string, "null"] }
+    PageOfPayments:
+      type: object
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/PlatformPayment" } }
+        meta: { $ref: "#/components/schemas/PageMeta" }
+    RevenueMonth:
+      type: object
+      required: [month, currency, amountMinor, payments]
+      properties:
+        month: { type: string, pattern: '^\d{4}-\d{2}$', description: "UTC received month, YYYY-MM." }
+        currency: { type: string }
+        amountMinor: { type: integer, minimum: 0 }
+        payments: { type: integer, minimum: 0 }
+    RegistrationWorkflowStatus:
+      type: string
+      enum: [DRAFT, SUBMITTED, UNDER_REVIEW, CHANGES_REQUESTED, APPROVED, REJECTED]
+      description: Independent of both regulatory status and SchoolStatus.
+    ChecklistOutcome:
+      type: string
+      enum: [PENDING, VERIFIED, NOT_VERIFIED, NOT_APPLICABLE]
+    SchoolRegistrationFields:
+      type: object
+      additionalProperties: false
+      description: Every field is optional and nullable in a draft update.
+      properties:
+        ownership: { type: [string, "null"], enum: [PUBLIC, PRIVATE, null] }
+        schoolType: { type: [string, "null"], enum: [DAY, BOARDING, MIXED, null] }
+        county: { type: [string, "null"], minLength: 1, maxLength: 100 }
+        subCounty: { type: [string, "null"], minLength: 1, maxLength: 100 }
+        physicalLocation: { type: [string, "null"], minLength: 1, maxLength: 500 }
+        ownerOrSponsor: { type: [string, "null"], minLength: 1, maxLength: 200 }
+        headteacherFullName: { type: [string, "null"], minLength: 1, maxLength: 200 }
+        headteacherPhone: { type: [string, "null"], minLength: 7, maxLength: 40 }
+        headteacherEmail: { type: [string, "null"], format: email, maxLength: 320 }
+        curriculum: { type: [string, "null"], minLength: 1, maxLength: 120 }
+        approximateLearnerCount: { type: [integer, "null"], minimum: 0 }
+        approximateTeacherCount: { type: [integer, "null"], minimum: 0 }
+        approximateNonTeachingCount: { type: [integer, "null"], minimum: 0 }
+        primaryContactPerson: { type: [string, "null"], minLength: 1, maxLength: 200 }
+        primaryContactPhone: { type: [string, "null"], minLength: 7, maxLength: 40 }
+        regulatory:
+          type: object
+          additionalProperties: false
+          description: certificateExpiryDate cannot be before certificateIssueDate.
+          properties:
+            registrationNumber: { type: [string, "null"], minLength: 1, maxLength: 120 }
+            status: { type: [string, "null"], enum: [REGISTERED, PENDING, NOT_REGISTERED, null] }
+            issuingAuthority: { type: [string, "null"], minLength: 1, maxLength: 160 }
+            certificateType: { type: [string, "null"], minLength: 1, maxLength: 120 }
+            certificateIssueDate: { type: [string, "null"], format: date }
+            certificateExpiryDate: { type: [string, "null"], format: date }
+    SchoolRegistrationAggregate:
+      type: object
+      required: [school, registration]
+      properties:
+        school: { $ref: "#/components/schemas/PlatformSchool" }
+        registration: { $ref: "#/components/schemas/SchoolRegistrationProfile" }
+    SchoolRegistrationProfile:
+      type: object
+      required: [id, schoolId, cycleNumber, workflowStatus, educationLevel, createdAt, updatedAt, regulatoryRecord, checklist, decisions]
+      properties:
+        id: { type: string, format: uuid }
+        schoolId: { type: string, format: uuid }
+        cycleNumber: { type: integer, minimum: 1 }
+        workflowStatus: { $ref: "#/components/schemas/RegistrationWorkflowStatus" }
+        ownership: { type: [string, "null"], enum: [PUBLIC, PRIVATE, null] }
+        schoolType: { type: [string, "null"], enum: [DAY, BOARDING, MIXED, null] }
+        county: { type: [string, "null"] }
+        subCounty: { type: [string, "null"] }
+        physicalLocation: { type: [string, "null"] }
+        ownerOrSponsor: { type: [string, "null"] }
+        headteacherFullName: { type: [string, "null"] }
+        headteacherPhone: { type: [string, "null"] }
+        headteacherEmail: { type: [string, "null"] }
+        educationLevel: { type: string, const: PRIMARY }
+        curriculum: { type: [string, "null"] }
+        approximateLearnerCount: { type: [integer, "null"] }
+        approximateTeacherCount: { type: [integer, "null"] }
+        approximateNonTeachingCount: { type: [integer, "null"] }
+        primaryContactPerson: { type: [string, "null"] }
+        primaryContactPhone: { type: [string, "null"] }
+        submittedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        regulatoryRecord:
+          oneOf:
+            - { $ref: "#/components/schemas/SchoolRegulatoryRecord" }
+            - { type: "null" }
+        checklist: { type: array, items: { $ref: "#/components/schemas/SchoolRegistrationChecklistEntry" } }
+        decisions: { type: array, items: { $ref: "#/components/schemas/SchoolRegistrationDecision" } }
+    SchoolRegulatoryRecord:
+      type: object
+      required: [id, verificationOutcome]
+      properties:
+        id: { type: string, format: uuid }
+        registrationNumber: { type: [string, "null"] }
+        status: { type: [string, "null"], enum: [REGISTERED, PENDING, NOT_REGISTERED, null] }
+        issuingAuthority: { type: [string, "null"] }
+        certificateType: { type: [string, "null"] }
+        certificateIssueDate: { type: [string, "null"], format: date-time }
+        certificateExpiryDate: { type: [string, "null"], format: date-time }
+        verificationOutcome: { type: string, enum: [NOT_REVIEWED, VERIFIED, DISCREPANCY] }
+        verificationReviewerUserId: { type: [string, "null"], format: uuid }
+        verificationReviewedAt: { type: [string, "null"], format: date-time }
+        verificationComments: { type: [string, "null"] }
+    SchoolRegistrationChecklistEntry:
+      type: object
+      required: [id, key, title, required, outcome]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        title: { type: string }
+        required: { type: boolean }
+        sourceReference: { type: [string, "null"] }
+        ownershipApplies: { type: [string, "null"], enum: [PUBLIC, PRIVATE, null] }
+        outcome: { $ref: "#/components/schemas/ChecklistOutcome" }
+        reviewerUserId: { type: [string, "null"], format: uuid }
+        reviewedAt: { type: [string, "null"], format: date-time }
+        comments: { type: [string, "null"] }
+        reason: { type: [string, "null"] }
+    SchoolRegistrationDecision:
+      type: object
+      required: [id, toStatus, actorUserId, occurredAt]
+      properties:
+        id: { type: string, format: uuid }
+        fromStatus:
+          oneOf:
+            - { $ref: "#/components/schemas/RegistrationWorkflowStatus" }
+            - { type: "null" }
+        toStatus: { $ref: "#/components/schemas/RegistrationWorkflowStatus" }
+        actorUserId: { type: string, format: uuid }
+        occurredAt: { type: string, format: date-time }
+        comments: { type: [string, "null"] }
+        reason: { type: [string, "null"] }
     PlatformAuditEvent:
       type: object
       properties:

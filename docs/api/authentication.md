@@ -156,10 +156,12 @@ joint approval, and Developer A reviews it when available.
 - `school` is unchanged: the union of permissions from the user's active
   school-wide grants.
 - `roles` is always present and may be empty. It lists only
-  `school_owner_director` and `principal_headteacher`, held through active
+  `school_owner_director`, `principal_headteacher` and `deputy_headteacher`
+  (added 2026-11-18 under the TD-1 scope amendment), held through active
   school-wide grants (`branch_id IS NULL`, active role) of the authenticated
   user's active membership in this school. It is derived from the same grants
-  as `school.permissions`, has no duplicates, and is ordered Owner first.
+  as `school.permissions`, has no duplicates, and is ordered Owner, then
+  Principal/Headteacher, then Deputy Headteacher.
   Branch-limited grants and other role keys are never returned.
 - `presentation.primaryRoleKey` is the first entry of `roles`, or `null`. It
   is presentation only: no authorization check reads it, and the endpoint

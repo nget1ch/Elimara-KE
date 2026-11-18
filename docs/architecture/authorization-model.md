@@ -93,6 +93,12 @@ not a complete permission matrix.
 | Kitchen/Meal Manager | School/branch scope to be defined | Meal operations. |
 | Accountant/Auditor | School | Financial review/reporting and controlled audit access. |
 
+**Principal/Headteacher intended scope (2026-11-18).** The project owner, as
+delegated maintainer under TD-3, approved a read-only, school-wide scope of 12
+existing keys for the Headteacher. It is recorded in
+[`../decisions/2026-11-18-headteacher-permission-matrix-and-dashboard-finance.md`](../decisions/2026-11-18-headteacher-permission-matrix-and-dashboard-finance.md).
+It is not joint approval, and it is not active: no role or grant exists.
+
 The blueprint does not resolve whether these are immutable system roles,
 customizable school roles, or role templates, nor does it spell out individual
 read/write/export/approval permissions. Do not seed roles or grant broad access

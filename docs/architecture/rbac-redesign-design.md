@@ -6,6 +6,15 @@
 > [TD-3](../workflows/collaboration.md#td-3-nine-role-rbac-redesign). Developer
 > A is unavailable and has not reviewed or approved anything in this document.
 > Recording it changes no code, schema, seed, grant, or runtime behaviour.
+>
+> **Reassessed 2026-11-17.** The project owner decided that School Owner is a
+> distinct school-level role, absent from the nine roles below. The original
+> text is preserved; see [§12](#12-reassessment-2026-11-17-school-owner-role)
+> and the [decision record](../decisions/2026-11-17-school-owner-role-and-summary-oversight.md).
+> Developer A's review is pending.
+>
+> **Headteacher baseline confirmed 2026-11-18.** See
+> [§13](#13-2026-11-18-headteacher-baseline-t1-and-dashboard-finance-t3).
 
 **No written role specification was available when this design was prepared.**
 It is built from the owner's written requirements, the blueprint summaries in
@@ -255,3 +264,73 @@ existing rows are unchanged.
    `database-integrity-and-tenant-isolation.test.ts:682` and
    `admissions-router.test.ts:465`.
 3. Designate the disposable PostgreSQL environment.
+
+## 12. Reassessment 2026-11-17: School Owner role
+
+Recorded 2026-11-17 by explicit instruction from the Elimara project owner.
+This is a project-owner architectural decision recorded in
+[`2026-11-17-school-owner-role-and-summary-oversight.md`](../decisions/2026-11-17-school-owner-role-and-summary-oversight.md).
+It is not Developer A's review or approval, which remains pending for TD-3
+and for this reassessment. Sections 1–11 are preserved unchanged as the
+2026-11-09 decision history.
+
+**Omission.** The nine approved roles (§1) have no School Owner. §8 maps
+legacy School Owner/Director holders to School Admin or Headteacher, and
+retirement makes the Owner dashboard unavailable. That conflicts with the
+operational-records-first direction, in which Owner oversight is a core
+function, and with the restored intent of M1.
+
+**Decision (direction only).** School Owner is a distinct school-level
+institutional leadership role. It is not School Admin and not Headteacher; it
+provides institutional oversight and handles exceptional matters. Ownership
+confers no operational management permissions; Owner access is summary-only.
+Existing Owner/Director holders are **not** reassigned automatically.
+
+**Effect on this design until reviewed.**
+
+- The §8 row for School Owner/Director ("move to School Admin or
+  Headteacher") must not be applied. Owner/Director holders stay as they are
+  and remain listed for individual review.
+- The retirement step in §8 must not deactivate `school_owner_director`.
+- Nothing here activates the Owner role, adds a key, or changes a grant.
+
+**Items requiring future review.**
+
+| Item | Affected section |
+|---|---|
+| Add School Owner to the approved school roles; confirm the key (`school_owner_director`) and display name | §1, M2 |
+| Owner permission baseline: summary-only keys replacing T1's record-level `assessments.read` and `attendance.register.read`; new summary-read catalog keys | §2, permission baseline; catalog |
+| Account assignment matrix under `school.accounts.manage`: who may assign or remove School Owner; no self-assignment; first-Owner provisioning (M11, excluded from TD-3) | §7, M11 |
+| Legacy handling: replace the Owner/Director mapping with per-holder review that keeps the Owner role | §8, M10 |
+| Retirement script: keep `school_owner_director` active | §8 |
+| Leadership role context (TD-1): Owner-first precedence and `/access` behaviour once the role is formalized | TD-1 contract |
+| Headteacher operational permissions, assessed separately and reconciled with Deputy Headteacher and School Admin | §2; decision record §5 |
+| Tests: Owner allowed on summary endpoints and denied on record-level routes; branch-only grants denied; no automatic reassignment | §9 |
+
+## 13. 2026-11-18: Headteacher baseline (T1) and dashboard finance (T3)
+
+Recorded 2026-11-18 by the project owner as delegated maintainer, in
+[`2026-11-18-headteacher-permission-matrix-and-dashboard-finance.md`](../decisions/2026-11-18-headteacher-permission-matrix-and-dashboard-finance.md).
+Not joint approval; Developer A's review is pending. Sections 1–12 are
+unchanged.
+
+- **Headteacher row of §2 confirmed.** "The 12 keys in §2.3 of the leadership
+  proposal" are confirmed key by key as the Headteacher's intended, read-only,
+  school-wide scope under TD-3: `academics.configuration.read`,
+  `students.profile.read`, `staff.profile.read`, `staff.assignment.read`,
+  `attendance.register.read`, `timetable.read`, `assessments.read`,
+  `reports.dashboard.read`, `reports.students.read`,
+  `reports.attendance.read`, `reports.academics.read`, `reports.staff.read`.
+  No other key is in scope.
+- **T3: frontend-only.** The sentence in §2 that `reports.dashboard.read`
+  "cannot work for the Headteacher until T3 removes its finance-report
+  dependency" now reads: T3 keeps the dependency. The key stays in the
+  approved scope but has no runtime effect for the Headteacher, whose
+  dashboard loads independent per-report sections.
+- **C1.** Headteacher operational authority (2026-11-17 decision §5) is a
+  separate, deferred assessment. The Deputy Headteacher baseline in §2, which
+  includes operational keys the Headteacher lacks, is an input to it and is
+  not changed here.
+- **Nothing activated.** No role, role permission, grant, catalog or schema
+  change. Provisioning is proposed in
+  [`headteacher-role-provisioning-proposal.md`](headteacher-role-provisioning-proposal.md).

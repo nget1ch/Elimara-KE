@@ -51,6 +51,40 @@ choices are relied on:
 This list is a record of unresolved topics, not an authorization to implement
 them.
 
+## Project-owner-approved policy decisions (not joint technical approval)
+
+- [`2026-11-13-management-reports-v1-owner-decisions.md`](2026-11-13-management-reports-v1-owner-decisions.md):
+  Project-owner-approved Management Reports v1 product and policy decisions.
+  The record does not approve the shared API contract, technical design,
+  permission activation, schema, or implementation by itself; see the scoped,
+  conditional TD-6 interim delegation in `docs/workflows/collaboration.md`.
+  On 2026-11-17 the direction was revised to operational-records-first Owner
+  oversight with optional Headteacher commentary; the record's reassessment
+  section marks each decision as retained, revised, or superseded.
+- [`2026-11-17-school-owner-role-and-summary-oversight.md`](2026-11-17-school-owner-role-and-summary-oversight.md):
+  Project-owner architectural decision (2026-11-17): School Owner is a
+  distinct school-level role; Owner oversight is summary-only. Direction only:
+  Developer A's review is pending, and no role, permission, endpoint, or
+  schema change is authorized.
+- [`2026-11-18-headteacher-permission-matrix-and-dashboard-finance.md`](2026-11-18-headteacher-permission-matrix-and-dashboard-finance.md):
+  Maintainer decisions (2026-11-18): the Headteacher's 12-key read-only
+  permission scope (T1, Headteacher column, under TD-3) and a frontend-only
+  resolution of the dashboard finance dependency (T3). Not joint approval;
+  Developer A's review is pending. Activates no permission, role or grant.
+
+## Proposals awaiting approval
+
+- [`../architecture/headteacher-role-provisioning-proposal.md`](../architecture/headteacher-role-provisioning-proposal.md):
+  **Proposal — not approved.** TD-3 Headteacher role provisioning and
+  revocation: grant end-dating, `school.accounts.manage`, reserved-role
+  provisioning, assignment API, first School Admin, seed safety and the
+  disposable PostgreSQL environment. Nothing is implemented.
+- [`2026-11-17-td-8-automatic-school-oversight-delegation-proposal.md`](2026-11-17-td-8-automatic-school-oversight-delegation-proposal.md):
+  **Proposed — not active.** Interim project-owner delegation (TD-8) for
+  Automatic School Oversight M2, M3, and M4a–f. Awaiting explicit
+  project-owner approval and reviewer appointments. Developer A has not
+  reviewed or approved it.
+
 ## Approved decisions
 
 - [`2026-11-06-registrar-student-transfers.md`](2026-11-06-registrar-student-transfers.md):

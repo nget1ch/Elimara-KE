@@ -19,6 +19,18 @@
 > runtime permission rollout. Role-specific field visibility is separately
 > approved as recorded in section 4.2.
 >
+> **Runtime reconciliation under TD-5 (2026-11-13, project-owner delegation,
+> not jointly approved):** the runtime Plans and Subscriptions mappings now
+> match the target policy above. `PLATFORM_OWNER` holds only
+> `platform.plans.read` and `platform.subscriptions.read`; `PLATFORM_ADMINISTRATOR`
+> also holds `platform.plans.deactivate`. TD-5 also adds new permissions, not
+> part of the original target policy: `platform.payments.read` (Owner,
+> Administrator), `platform.payments.record` and
+> `platform.settings.support.update` (Administrator),
+> `platform.settings.support.read`, `platform.profile.self.read` and
+> `platform.profile.self.update` (Owner, Administrator, Analyst). See
+> `docs/api/platform-admin.md`. No other mapping changed.
+>
 > **Limited subsequent runtime authorization under TD-4 (2026-11-12):** the
 > active temporary delegation in `docs/workflows/collaboration.md` authorizes
 > only the existing School permission mapping to match the approved target

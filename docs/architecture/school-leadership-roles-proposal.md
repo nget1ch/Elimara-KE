@@ -84,9 +84,9 @@ need a reviewed technical design before implementation:
 
 | # | Item | Section |
 |---|---|---|
-| T1 | Confirm the per-key permission baseline in §2.3. It applies M3 but has not been confirmed key by key. | §2.3 |
+| T1 | Confirm the per-key permission baseline in §2.3. It applies M3 but has not been confirmed key by key. **Headteacher column confirmed 2026-11-18** by the project owner as delegated maintainer under TD-3 (§0.6); not joint approval. The Owner column is not confirmed. | §2.3 |
 | T2 | Resolve each **separate decision** permission in §2.6. All stay denied until then. | §2.6 |
-| T3 | Dashboard separation (M8): the API change that removes the finance-report requirement from general dashboard information, and the matching frontend change. | §4.5 |
+| T3 | Dashboard separation (M8): the API change that removes the finance-report requirement from general dashboard information, and the matching frontend change. **Decided 2026-11-18: frontend-only** (§0.6, §4.5). No API change; the server-side alternatives are not selected. | §4.5 |
 | T4 | Reserved role keys, how reserved roles are made read-only, and how each school's reserved roles are created and kept in sync. | §3.2 |
 | T5 | The role-context response: where it is served, its exact fields, and the landing-role precedence. Minimal contract in §4.2, approved under TD-1 on 2026-11-06 (not joint approval); implementation status in §4.2.9. | §4.2 |
 | T6 | The read-only duplicate-grant audit query and where it may be run. | §4.6 |
@@ -121,6 +121,31 @@ recorded in `collaboration.md` as the only exception to approval from both
 developers, so TD-1 may be relied on within its scope. The system owner
 approved the §4.2 contract under TD-1 on 2026-11-06 (§4.2.7). That is not
 joint approval, and Developer A has not reviewed it.
+
+### 0.6 Maintainer decisions (2026-11-18): T1 and T3
+
+Recorded in
+[`2026-11-18-headteacher-permission-matrix-and-dashboard-finance.md`](../decisions/2026-11-18-headteacher-permission-matrix-and-dashboard-finance.md).
+The project owner made them as delegated maintainer. They are **not joint
+approval**, and Developer A has not reviewed them.
+
+- **T1 (Headteacher column).** The Principal/Headteacher intended scope is
+  exactly the 12 read-only keys marked **Grant** in the Headteacher column of
+  §2.3. Authority: TD-3, which delegates the per-role baseline. The Owner
+  column is **not** confirmed; it is superseded in direction by the 2026-11-17
+  Owner decision.
+- **C1 resolved.** The 2026-11-17 Owner decision §5 says the Headteacher must
+  be able to perform daily operations. That is kept as direction for a
+  separate, deferred operational permission assessment. Until such an
+  assessment is approved, the Headteacher scope is read-only.
+- **T3: frontend-only.** `GET /reports/dashboard` and its contract are
+  unchanged and keep requiring `finance.reports.read`. Users without it load
+  independent dashboard sections from the per-report endpoints. Options (i)
+  and (ii) in §4.5 are not selected and are deferred. Consequence:
+  `reports.dashboard.read` has no runtime effect for the Headteacher.
+- **Nothing is activated.** No permission is registered or granted and no
+  role is created. Provisioning is proposed separately in
+  [`headteacher-role-provisioning-proposal.md`](headteacher-role-provisioning-proposal.md).
 
 ## 1. Existing behaviour
 
@@ -166,6 +191,11 @@ joint approval, and Developer A has not reviewed it.
 - **Conflict handling.** There are no deny grants. Access is union-only: deny
   by default, allow if any qualifying grant contains the key.
 
+> **Correction (2026-11-18).** Two statements above are out of date. The
+> student-transfer routes now use `requireBranchPermission`, and student
+> placements and transfers carry a branch. No other domain record has a
+> branch. None of the 12 Headteacher keys is branch-checked.
+
 ### 1.3 What the client is told (Existing)
 
 - `GET /api/v1/auth/schools` returns
@@ -182,6 +212,11 @@ joint approval, and Developer A has not reviewed it.
 
 There are 61 keys. The catalogue matches the keys inserted by the migrations.
 §2.3 has one row for each key.
+
+> **Correction (2026-11-18).** The catalog now has 69 keys: the eight
+> `students.transfer.*` keys were added later and are not rows in §2.3. The
+> three keys TD-3 adds (`portal.self.read`, `portal.children.read`,
+> `school.accounts.manage`) are not in the catalog yet.
 
 | Domain | Keys |
 |---|---|
@@ -271,11 +306,16 @@ M3 was applied to each of the 61 keys:
 5. **No count target.** The resulting counts follow from the rules; they are
    not goals.
 
-### 2.3 Per-key baseline (pending maintainer confirmation, T1)
+### 2.3 Per-key baseline (Headteacher column confirmed 2026-11-18; Owner column not confirmed)
 
 **Grant** = baseline grant. **Deny** = not granted. **Deny ★** = denied,
-separate decision needed (§2.6). This table creates no grant. Until T1 is
-confirmed it is a derived baseline, not a provisioned permission set.
+separate decision needed (§2.6). This table creates no grant.
+
+**Status (2026-11-18).** The **Principal/Headteacher** column is the
+maintainer-approved intended scope (§0.6): its 12 **Grant** rows, and nothing
+else. It is still not a provisioned permission set: no role or grant exists.
+The **Owner/Director** column is not confirmed and is superseded in direction
+by the 2026-11-17 Owner decision.
 
 | # | Permission | Owner/Director | Principal/Headteacher | Basis |
 |--:|---|:-:|:-:|---|
@@ -343,7 +383,7 @@ confirmed it is a derived baseline, not a provisioned permission set.
 
 **Result.** Owner/Director: 13 grants (#1, 2, 3, 16, 22, 28, 35, 45, 55, 57,
 58, 59, 60). Principal/Headteacher: 12 grants (#3, 9, 16, 20, 22, 25, 28, 55,
-56, 57, 58, 60). Both baselines are read-only, apart from the Owner's
+56, 57, 58, 60), confirmed 2026-11-18. Both baselines are read-only, apart from the Owner's
 `school.profile.update`.
 
 ### 2.4 Changes from the earlier draft
@@ -512,7 +552,10 @@ may read their own access context.
 TypeScript-compatible definition of the `200` body after the change:
 
 ```ts
-type SchoolLeadershipRoleKey = "school_owner_director" | "principal_headteacher";
+type SchoolLeadershipRoleKey =
+  | "school_owner_director"
+  | "principal_headteacher"
+  | "deputy_headteacher"; // added 2026-11-18, TD-1 scope amendment
 
 type SchoolAccessResponse = {
   data: {
@@ -554,11 +597,11 @@ A member without a leadership role receives `"roles": []` and
 | Field | Required | Null allowed | Rule |
 |---|---|---|---|
 | `data.school` | Yes | No | Unchanged: `id`, `name` and `permissions`, exactly as today. |
-| `data.roles` | Yes | No | An array, possibly empty. It contains **only** the reserved leadership keys, at most one entry per key, in the order `school_owner_director`, `principal_headteacher`. |
-| `data.roles[].key` | Yes | No | Exactly `school_owner_director` or `principal_headteacher`. No other role keys are disclosed. |
+| `data.roles` | Yes | No | An array, possibly empty. It contains **only** the reserved leadership keys, at most one entry per key, in the order `school_owner_director`, `principal_headteacher`, `deputy_headteacher`. |
+| `data.roles[].key` | Yes | No | Exactly `school_owner_director`, `principal_headteacher` or `deputy_headteacher`. No other role keys are disclosed. |
 | `data.roles[].scope` | Yes | No | Always `{ "type": "school" }` in this version. Branch-limited grants are **not emitted**. |
 | `data.presentation` | Yes | No | An object. |
-| `data.presentation.primaryRoleKey` | Yes | **Yes** | `null` when `roles` is empty. Otherwise the first held key in the precedence order `school_owner_director`, then `principal_headteacher`. It is always one of the keys present in `roles`. |
+| `data.presentation.primaryRoleKey` | Yes | **Yes** | `null` when `roles` is empty. Otherwise the first held key in the precedence order `school_owner_director`, then `principal_headteacher`, then `deputy_headteacher`. It is always one of the keys present in `roles`. |
 
 Why `roles` is limited to the reserved keys: the frontend only needs
 leadership identity, and returning a school's custom role keys would disclose
@@ -584,9 +627,9 @@ tests:
    from the same school-wide grants (`branch_id IS NULL`), as
    `data.school.permissions`. A role cannot appear without the grant that
    supplies its permissions.
-4. **Reserved, distinct keys.** `school_owner_director` and
-   `principal_headteacher` are separate keys. Holding one never implies the
-   other.
+4. **Reserved, distinct keys.** `school_owner_director`,
+   `principal_headteacher` and `deputy_headteacher` are separate keys.
+   Holding one never implies another.
 5. **School-wide only.** A grant with a non-null `branch_id` never produces a
    `roles` entry and never qualifies a user for a school-wide leadership
    dashboard. Branch authorization (`getBranchAccess`) is unchanged (M7).
@@ -683,6 +726,12 @@ Status:
   Developer A reviews it, and the work done under it, when Developer A
   becomes available (TD-1 review condition).
 - This contract: **approved under TD-1, not jointly approved**.
+- **Amendment (2026-11-18):** `deputy_headteacher` added as a third
+  leadership key, last in the landing precedence, under the TD-1 scope
+  amendment recorded by the system owner in `collaboration.md`. The key had
+  been implemented in commit `bd44563` (2026-11-12) without a recorded
+  approval; this approves it after the fact. Branch-limited Deputy grants are
+  never emitted. Not joint approval; Developer A reviews it under TD-1.
 
 #### 4.2.8 Work that can start immediately after approval
 
@@ -824,7 +873,13 @@ Design options (no new permission keys):
   `reports.finance.read` and `finance.reports.read`. This changes the
   response for current callers.
 
-**Recommendation: (i).** It is compatible with existing callers and needs no
+**Decision (2026-11-18): frontend-only; neither (i) nor (ii) is selected.**
+The endpoint and its contract are unchanged. The dashboard page keeps loading
+independent sections from `/reports/attendance`, `/reports/academics` and
+`/reports/finance` for users who lack any of the four keys, each authorized
+by the server. Options (i) and (ii) are deferred. See §0.6.
+
+**Earlier recommendation (not selected): (i).** It is compatible with existing callers and needs no
 new key. Required tests: a caller without `finance.reports.read` receives no
 finance field or value; a caller with it receives exactly today's finance
 summary; the other three requirements are still enforced.
@@ -973,8 +1028,8 @@ disposable PostgreSQL service (§1.6). Needed:
 | Earlier # | Topic | Status |
 |---|---|---|
 | 1.1 | Distinct roles | **Maintainer decision M1.** |
-| 1.2 | Permission matrix | **Derived baseline (§2.3)** under M3; pending maintainer confirmation (T1). ★ items are separate decisions (T2). |
-| 1.3 | Dashboard finance dependency | **Maintainer decision M8.** API design pending (T3); option (i) recommended. |
+| 1.2 | Permission matrix | **Derived baseline (§2.3)** under M3. Headteacher column confirmed 2026-11-18 (§0.6); Owner column not confirmed. ★ items are separate decisions (T2). |
+| 1.3 | Dashboard finance dependency | **Maintainer decision M8.** T3 decided 2026-11-18: frontend-only; no API change (§0.6, §4.5). |
 | 1.4 | Owner operator finance keys | **Denied** under M3/M9; separate decision if ever proposed. |
 | 1.5 | Approvals and announcements out of scope | **Maintainer decision M9.** |
 | 2.1 | Fixed or template roles | **Maintainer decision M2** (fixed, reserved, per school; no custom role administration). |
@@ -998,11 +1053,15 @@ disposable PostgreSQL service (§1.6). Needed:
 | Developer A | **Unavailable — review pending** | — | No approval, rejection or comment recorded. |
 | Joint approval (Developer A and Developer B) | **Not given** | — | Required by `collaboration.md` for treating this as an approved architecture decision, and by `AGENTS.md` for shared-contract changes, except where delegation TD-1 applies. |
 | Delegation TD-1 | **Recorded; temporary** | 2026-11-06 | Authorized by the system owner, not jointly approved. Covers only the §4.2 contract and its §4.2.8 implementation. Reviewed when Developer A becomes available. See `docs/workflows/collaboration.md`. |
+| §4.2 amendment: `deputy_headteacher` | **Approved under the TD-1 scope amendment** | 2026-11-18 | Third leadership key, landing last. Approved after the fact (implemented in `bd44563`). Not joint approval; Developer A has not reviewed it. |
+| T1 Headteacher column and T3 | **Decided by the project owner as delegated maintainer** (T1 under TD-3) | 2026-11-18 | §0.6. Not joint approval. Developer A has not reviewed it. Activates nothing. |
 | §4.2 contract under TD-1 | **Approved under TD-1** | 2026-11-06 | Approved by the Elimara system owner as delegated maintainer: §4.2.1–§4.2.6 as written, with the §4.2.8 implementation authorized within TD-1's conditions. Not joint approval. Developer A has not reviewed or approved it. |
 
 Still open after this document:
 
-- T1–T8 (§0.4); only T5 and the T4 key names fall under TD-1;
+- T1 for the Owner column, T2, and T4–T8 (§0.4); only T5 and the T4 key
+  names fall under TD-1. T1 for the Headteacher column and T3 were decided on
+  2026-11-18 (§0.6);
 - every ★ separate decision (§2.6);
 - the credential-bootstrap blocker (§5.4);
 - Developer A's review of §4.2 and of the work done under TD-1 (TD-1 review
