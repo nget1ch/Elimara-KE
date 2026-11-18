@@ -1,4 +1,12 @@
-import { Prisma, type PrismaClient, SchoolStatus, UserStatus } from "@prisma/client";
+import {
+  MembershipStatus,
+  Prisma,
+  type PrismaClient,
+  SchoolStatus,
+  StaffStatus,
+  StudentStatus,
+  UserStatus,
+} from "@prisma/client";
 import type {
   ChangePlatformSchoolStatusInput,
   CreatePlatformSchoolInput,
@@ -28,7 +36,28 @@ import type {
   UpdateSchoolRegistrationDraftInput,
   UpdateSchoolRegulatoryVerificationInput,
 } from "./platform-contracts.js";
-import { PlatformAdminStoreError } from "./platform-contracts.js";
+import {
+  isAllowedPlatformSchoolTransition,
+  type PlatformAccountProfileRecord,
+  PlatformAdminStoreError,
+  type PlatformAuditEventQuery,
+  type PlatformPaymentQuery,
+  type PlatformPaymentRecordView,
+  type PlatformRevenueMonth,
+  type PlatformSchoolOperations,
+  type PlatformSupportContactsInput,
+  type PlatformSupportContactsRecord,
+  type PlatformThemePreference,
+  type RecordPlatformPaymentInput,
+  SCHOOL_ADMIN_ROLE_KEY,
+  type SubscriptionProcessingRecord,
+} from "./platform-contracts.js";
+import {
+  computeSubscriptionTerm,
+  DEFAULT_SUBSCRIPTION_POLICY,
+  type PlatformSubscriptionPolicyInput,
+  type PlatformSubscriptionPolicyRecord,
+} from "./subscription-terms.js";
 import {
   resolveTransactionOptions,
   type TransactionTimeoutOptions,
@@ -74,6 +103,69 @@ export class PrismaPlatformAdminStore implements PlatformAdminStore {
       this.prisma.school.count({ where }),
     ]);
     return { items, total };
+  }
+
+  async summarizeSchoolOperations(
+    schoolIds: readonly string[],
+  ): Promise<Map<string, PlatformSchoolOperations>> {
+    const ids = [...new Set(schoolIds)];
+    const summaries = new Map<string, PlatformSchoolOperations>(
+      ids.map((id) => [id, { activeStaff: 0, activeStudents: 0, administrators: [] }]),
+    );
+    if (ids.length === 0) return summaries;
+    const [staff, students, adminGrants] = await Promise.all([
+      this.prisma.staff.groupBy({
+        by: ["schoolId"],
+        where: { schoolId: { in: ids }, status: StaffStatus.ACTIVE },
+        _count: { _all: true },
+      }),
+      this.prisma.student.groupBy({
+        by: ["schoolId"],
+        where: { schoolId: { in: ids }, status: StudentStatus.ACTIVE },
+        _count: { _all: true },
+      }),
+      this.prisma.membershipRoleGrant.findMany({
+        where: {
+          schoolId: { in: ids },
+          branchId: null,
+          role: { key: SCHOOL_ADMIN_ROLE_KEY, active: true },
+          membership: { status: MembershipStatus.ACTIVE },
+        },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: {
+          schoolId: true,
+          membershipId: true,
+          membership: {
+            select: {
+              staffProfiles: {
+                where: { status: StaffStatus.ACTIVE },
+                orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+                take: 1,
+                select: { givenName: true, familyName: true },
+              },
+            },
+          },
+        },
+      }),
+    ]);
+    for (const row of staff) {
+      const summary = summaries.get(row.schoolId);
+      if (summary) summary.activeStaff = row._count._all;
+    }
+    for (const row of students) {
+      const summary = summaries.get(row.schoolId);
+      if (summary) summary.activeStudents = row._count._all;
+    }
+    const seen = new Set<string>();
+    for (const grant of adminGrants) {
+      if (seen.has(grant.membershipId)) continue;
+      seen.add(grant.membershipId);
+      const profile = grant.membership.staffProfiles[0];
+      summaries.get(grant.schoolId)?.administrators.push({
+        name: profile ? `${profile.givenName} ${profile.familyName}`.trim() : null,
+      });
+    }
+    return summaries;
   }
 
   getSchool(schoolId: string): Promise<PlatformSchoolRecord | null> {
@@ -529,6 +621,7 @@ export class PrismaPlatformAdminStore implements PlatformAdminStore {
             name: input.name,
             description: input.description,
             entitlements: input.entitlements,
+            termLengthDays: input.termLengthDays ?? null,
           },
         });
         await writeAudit(transaction, input, "PLATFORM_PLAN_CREATED", {
@@ -559,6 +652,7 @@ export class PrismaPlatformAdminStore implements PlatformAdminStore {
             name: input.name,
             description: input.description,
             entitlements: input.entitlements,
+            termLengthDays: input.termLengthDays,
             active: input.active,
           },
         });
@@ -644,16 +738,406 @@ export class PrismaPlatformAdminStore implements PlatformAdminStore {
     });
   }
 
-  async getSummary(): Promise<PlatformSummary> {
-    const [active, suspended, closed, activePlans, activeSubscriptions] = await Promise.all([
-      this.prisma.school.count({ where: { status: SchoolStatus.ACTIVE } }),
-      this.prisma.school.count({ where: { status: SchoolStatus.SUSPENDED } }),
-      this.prisma.school.count({ where: { status: SchoolStatus.CLOSED } }),
-      this.prisma.saasPlan.count({ where: { active: true } }),
-      this.prisma.schoolSubscription.count({ where: { endedAt: null } }),
-    ]);
+  async renewSubscription(input: {
+    actorUserId: string;
+    requestId: string;
+    schoolId: string;
+  }): Promise<SchoolSubscriptionRecord | null> {
+    return serializable(
+      this.prisma,
+      async (transaction) => {
+        const locked = await lockSchool(transaction, input.schoolId);
+        if (!locked) return null;
+        const current = await transaction.schoolSubscription.findFirst({
+          where: { schoolId: input.schoolId, endedAt: null },
+        });
+        if (!current) return null;
+        const plan = await findAndLockActivePlan(transaction, current.planId);
+        if (!plan) {
+          throw new PlatformAdminStoreError(
+            "CONFLICT",
+            "The current plan is no longer active, so it cannot be renewed. Assign an active plan instead.",
+          );
+        }
+        if (plan.termLengthDays === null) {
+          throw new PlatformAdminStoreError(
+            "CONFLICT",
+            "The current plan has no subscription term, so there is nothing to renew.",
+          );
+        }
+        const now = new Date();
+        const policy = await readSubscriptionPolicy(transaction);
+        const start = current.termEndsAt && current.termEndsAt > now ? current.termEndsAt : now;
+        const term = computeSubscriptionTerm(start, plan.termLengthDays, policy.gracePeriodDays);
+        await transaction.schoolSubscription.update({
+          where: { id: current.id },
+          data: { endedAt: now },
+        });
+        const subscription = await transaction.schoolSubscription.create({
+          data: {
+            schoolId: input.schoolId,
+            planId: plan.id,
+            planCode: plan.code,
+            planName: plan.name,
+            entitlements: toPrismaJsonObject(asEntitlements(plan.entitlements)),
+            assignedByUserId: input.actorUserId,
+            assignedAt: now,
+            termEndsAt: term.termEndsAt,
+            graceEndsAt: term.graceEndsAt,
+          },
+        });
+        await writeAudit(transaction, input, "PLATFORM_SUBSCRIPTION_RENEWED", {
+          schoolId: input.schoolId,
+          subscriptionId: subscription.id,
+          replacedSubscriptionId: current.id,
+          planId: plan.id,
+        });
+        return mapSubscription(subscription, locked.name);
+      },
+      this.txOptions,
+    );
+  }
+
+  async getSubscriptionPolicy(): Promise<PlatformSubscriptionPolicyRecord> {
+    return readSubscriptionPolicy(this.prisma);
+  }
+
+  async updateSubscriptionPolicy(
+    input: { actorUserId: string; requestId: string } & PlatformSubscriptionPolicyInput,
+  ): Promise<PlatformSubscriptionPolicyRecord> {
+    return this.transaction(async (transaction) => {
+      const previous = await readSubscriptionPolicy(transaction);
+      const values = {
+        gracePeriodDays: input.gracePeriodDays,
+        reminderDaysBeforeExpiry: input.reminderDaysBeforeExpiry,
+        remindOnExpiryDay: input.remindOnExpiryDay,
+        graceReminderIntervalDays: input.graceReminderIntervalDays,
+        reminderDaysBeforeGraceEnd: input.reminderDaysBeforeGraceEnd,
+        updatedByUserId: input.actorUserId,
+      };
+      const saved = await transaction.platformSubscriptionPolicy.upsert({
+        where: { id: 1 },
+        create: { id: 1, ...values },
+        update: values,
+      });
+      await writeAudit(transaction, input, "PLATFORM_SUBSCRIPTION_POLICY_UPDATED", {
+        changedFields: (
+          [
+            "gracePeriodDays",
+            "reminderDaysBeforeExpiry",
+            "remindOnExpiryDay",
+            "graceReminderIntervalDays",
+            "reminderDaysBeforeGraceEnd",
+          ] as const
+        ).filter((key) => JSON.stringify(previous[key]) !== JSON.stringify(input[key])),
+      });
+      return mapPolicy(saved);
+    });
+  }
+
+  async listSubscriptionsForProcessing(limit: number): Promise<SubscriptionProcessingRecord[]> {
+    const rows = await this.prisma.schoolSubscription.findMany({
+      where: { endedAt: null, termEndsAt: { not: null }, expiryRecordedAt: null },
+      orderBy: [{ termEndsAt: "asc" }, { id: "asc" }],
+      take: limit,
+      select: {
+        id: true,
+        schoolId: true,
+        planName: true,
+        termEndsAt: true,
+        graceEndsAt: true,
+        expiryRecordedAt: true,
+        school: { select: { status: true } },
+      },
+    });
+    const schoolIds = [...new Set(rows.map((row) => row.schoolId))];
+    const grants =
+      schoolIds.length === 0
+        ? []
+        : await this.prisma.membershipRoleGrant.findMany({
+            where: {
+              schoolId: { in: schoolIds },
+              branchId: null,
+              role: { key: SCHOOL_ADMIN_ROLE_KEY, active: true },
+              membership: { status: MembershipStatus.ACTIVE, user: { status: UserStatus.ACTIVE } },
+            },
+            select: { schoolId: true, membership: { select: { userId: true } } },
+          });
+    const recipients = new Map<string, Set<string>>();
+    for (const grant of grants) {
+      const set = recipients.get(grant.schoolId) ?? new Set<string>();
+      set.add(grant.membership.userId);
+      recipients.set(grant.schoolId, set);
+    }
+    return rows.flatMap((row) =>
+      row.termEndsAt && row.graceEndsAt
+        ? [
+            {
+              id: row.id,
+              schoolId: row.schoolId,
+              schoolStatus: row.school.status,
+              planName: row.planName,
+              termEndsAt: row.termEndsAt,
+              graceEndsAt: row.graceEndsAt,
+              expiryRecordedAt: row.expiryRecordedAt,
+              recipientUserIds: [...(recipients.get(row.schoolId) ?? [])].sort(),
+            },
+          ]
+        : [],
+    );
+  }
+
+  async recordSubscriptionExpiry(subscriptionId: string, now: Date): Promise<boolean> {
+    return this.transaction(async (transaction) => {
+      const updated = await transaction.schoolSubscription.updateMany({
+        where: {
+          id: subscriptionId,
+          endedAt: null,
+          expiryRecordedAt: null,
+          graceEndsAt: { lte: now },
+        },
+        data: { expiryRecordedAt: now },
+      });
+      if (updated.count !== 1) return false;
+      const subscription = await transaction.schoolSubscription.findUniqueOrThrow({
+        where: { id: subscriptionId },
+        select: { schoolId: true, planId: true },
+      });
+      await transaction.securityAuditEvent.create({
+        data: {
+          actorUserId: null,
+          eventType: "PLATFORM_SUBSCRIPTION_EXPIRED",
+          outcome: "SUCCESS",
+          requestId: null,
+          metadata: {
+            schoolId: subscription.schoolId,
+            subscriptionId,
+            planId: subscription.planId,
+          },
+        },
+      });
+      return true;
+    });
+  }
+
+  async getAccountProfile(userId: string): Promise<PlatformAccountProfileRecord | null> {
+    const row = await this.prisma.platformAdminAssignment.findUnique({
+      where: { userId },
+      select: {
+        userId: true,
+        active: true,
+        revokedAt: true,
+        contactPhone: true,
+        themePreference: true,
+        user: { select: { email: true } },
+      },
+    });
+    if (!row?.active || row.revokedAt) return null;
     return {
-      schools: { ACTIVE: active, SUSPENDED: suspended, CLOSED: closed },
+      userId: row.userId,
+      email: row.user.email,
+      contactPhone: row.contactPhone,
+      themePreference: row.themePreference,
+    };
+  }
+
+  async updateAccountProfile(input: {
+    actorUserId: string;
+    requestId: string;
+    contactPhone?: string | null;
+    themePreference?: PlatformThemePreference | null;
+  }): Promise<PlatformAccountProfileRecord | null> {
+    return this.transaction(async (transaction) => {
+      const current = await transaction.platformAdminAssignment.findUnique({
+        where: { userId: input.actorUserId },
+        select: { active: true, revokedAt: true, contactPhone: true, themePreference: true },
+      });
+      if (!current?.active || current.revokedAt) return null;
+      const changedFields = (["contactPhone", "themePreference"] as const).filter(
+        (key) => input[key] !== undefined && input[key] !== current[key],
+      );
+      const row = await transaction.platformAdminAssignment.update({
+        where: { userId: input.actorUserId },
+        data: { contactPhone: input.contactPhone, themePreference: input.themePreference },
+        select: {
+          userId: true,
+          contactPhone: true,
+          themePreference: true,
+          user: { select: { email: true } },
+        },
+      });
+      // Only field names are audited: the phone number is personal data.
+      if (changedFields.length > 0) {
+        await writeAudit(transaction, input, "PLATFORM_ACCOUNT_PROFILE_UPDATED", {
+          changedFields,
+        });
+      }
+      return {
+        userId: row.userId,
+        email: row.user.email,
+        contactPhone: row.contactPhone,
+        themePreference: row.themePreference,
+      };
+    });
+  }
+
+  async getSupportContacts(): Promise<PlatformSupportContactsRecord> {
+    return readSupportContacts(this.prisma);
+  }
+
+  async updateSupportContacts(
+    input: { actorUserId: string; requestId: string } & PlatformSupportContactsInput,
+  ): Promise<PlatformSupportContactsRecord> {
+    return this.transaction(async (transaction) => {
+      const previous = await readSupportContacts(transaction);
+      const values = {
+        supportEmail: input.supportEmail,
+        supportPhone: input.supportPhone,
+        supportUrl: input.supportUrl,
+        supportHours: input.supportHours,
+        updatedByUserId: input.actorUserId,
+      };
+      const saved = await transaction.platformSupportContacts.upsert({
+        where: { id: 1 },
+        create: { id: 1, ...values },
+        update: values,
+      });
+      await writeAudit(transaction, input, "PLATFORM_SUPPORT_CONTACTS_UPDATED", {
+        changedFields: (
+          ["supportEmail", "supportPhone", "supportUrl", "supportHours"] as const
+        ).filter((key) => previous[key] !== input[key]),
+      });
+      return mapSupportContacts(saved);
+    });
+  }
+
+  async listPayments(
+    query: PlatformPaymentQuery,
+  ): Promise<PlatformPage<PlatformPaymentRecordView>> {
+    const where: Prisma.PlatformPaymentRecordWhereInput = {
+      ...(query.schoolId ? { schoolId: query.schoolId } : {}),
+      ...(query.includeVoided ? {} : { voidedAt: null }),
+    };
+    const [items, total] = await Promise.all([
+      this.prisma.platformPaymentRecord.findMany({
+        where,
+        orderBy: [{ receivedOn: "desc" }, { recordedAt: "desc" }, { id: "desc" }],
+        skip: query.offset,
+        take: query.limit,
+        include: { school: { select: { name: true } } },
+      }),
+      this.prisma.platformPaymentRecord.count({ where }),
+    ]);
+    return { items: items.map(mapPayment), total };
+  }
+
+  async recordPayment(input: RecordPlatformPaymentInput): Promise<PlatformPaymentRecordView> {
+    return this.transaction(async (transaction) => {
+      const school = await transaction.school.findUnique({
+        where: { id: input.schoolId },
+        select: { id: true },
+      });
+      if (!school) throw new PlatformAdminStoreError("CONFLICT", "School not found.");
+      if (input.subscriptionId) {
+        const subscription = await transaction.schoolSubscription.findUnique({
+          where: { id: input.subscriptionId },
+          select: { schoolId: true },
+        });
+        if (subscription?.schoolId !== input.schoolId) {
+          throw new PlatformAdminStoreError(
+            "CONFLICT",
+            "The subscription does not belong to this school.",
+          );
+        }
+      }
+      const payment = await transaction.platformPaymentRecord.create({
+        data: {
+          schoolId: input.schoolId,
+          subscriptionId: input.subscriptionId,
+          amountMinor: input.amountMinor,
+          currency: input.currency,
+          receivedOn: new Date(`${input.receivedOn}T00:00:00.000Z`),
+          reference: input.reference,
+          recordedByUserId: input.actorUserId,
+        },
+        include: { school: { select: { name: true } } },
+      });
+      await writeAudit(transaction, input, "PLATFORM_PAYMENT_RECORDED", {
+        schoolId: input.schoolId,
+        paymentId: payment.id,
+        subscriptionId: input.subscriptionId,
+      });
+      return mapPayment(payment);
+    });
+  }
+
+  async voidPayment(input: {
+    actorUserId: string;
+    requestId: string;
+    paymentId: string;
+    reason: string;
+  }): Promise<PlatformPaymentRecordView | null> {
+    return this.transaction(async (transaction) => {
+      const current = await transaction.platformPaymentRecord.findUnique({
+        where: { id: input.paymentId },
+        select: { voidedAt: true, schoolId: true },
+      });
+      if (!current) return null;
+      if (current.voidedAt) {
+        throw new PlatformAdminStoreError("CONFLICT", "This payment has already been voided.");
+      }
+      const payment = await transaction.platformPaymentRecord.update({
+        where: { id: input.paymentId },
+        data: {
+          voidedAt: new Date(),
+          voidedByUserId: input.actorUserId,
+          voidReason: input.reason,
+        },
+        include: { school: { select: { name: true } } },
+      });
+      await writeAudit(transaction, input, "PLATFORM_PAYMENT_VOIDED", {
+        schoolId: current.schoolId,
+        paymentId: input.paymentId,
+        reason: input.reason,
+      });
+      return mapPayment(payment);
+    });
+  }
+
+  async getRevenueByMonth(fromMonth: string): Promise<PlatformRevenueMonth[]> {
+    const rows = await this.prisma.$queryRaw<
+      Array<{ month: string; currency: string; amount: bigint; payments: bigint }>
+    >`
+      SELECT to_char(date_trunc('month', "received_on"), 'YYYY-MM') AS "month",
+             "currency",
+             SUM("amount_minor")::bigint AS "amount",
+             COUNT(*)::bigint AS "payments"
+      FROM "platform_payment_records"
+      WHERE "voided_at" IS NULL AND "received_on" >= ${fromMonth}::date
+      GROUP BY 1, 2
+      ORDER BY 1, 2
+    `;
+    return rows.map((row) => ({
+      month: row.month,
+      currency: row.currency,
+      amountMinor: Number(row.amount),
+      payments: Number(row.payments),
+    }));
+  }
+
+  async getSummary(): Promise<PlatformSummary> {
+    const [active, paused, suspended, closed, activePlans, activeSubscriptions] = await Promise.all(
+      [
+        this.prisma.school.count({ where: { status: SchoolStatus.ACTIVE } }),
+        this.prisma.school.count({ where: { status: SchoolStatus.PAUSED } }),
+        this.prisma.school.count({ where: { status: SchoolStatus.SUSPENDED } }),
+        this.prisma.school.count({ where: { status: SchoolStatus.CLOSED } }),
+        this.prisma.saasPlan.count({ where: { active: true } }),
+        this.prisma.schoolSubscription.count({ where: { endedAt: null } }),
+      ],
+    );
+    return {
+      schools: { ACTIVE: active, PAUSED: paused, SUSPENDED: suspended, CLOSED: closed },
       activePlans,
       activeSubscriptions,
     };
@@ -710,12 +1194,40 @@ export class PrismaPlatformAdminStore implements PlatformAdminStore {
   }
 
   async listAuditEvents(
-    query: PlatformAuditQuery,
+    query: PlatformAuditEventQuery,
     allowedEventTypes: readonly string[],
   ): Promise<PlatformPage<PlatformAuditRecord>> {
+    // Filters only ever narrow the role's allowlist; a type outside it matches nothing.
+    const eventTypes = query.eventType
+      ? allowedEventTypes.filter((type) => type === query.eventType)
+      : [...allowedEventTypes];
     const where: Prisma.SecurityAuditEventWhereInput = {
       schoolId: null,
-      eventType: { in: [...allowedEventTypes] },
+      eventType: { in: eventTypes },
+      ...(query.outcome ? { outcome: query.outcome } : {}),
+      ...(query.actorUserId ? { actorUserId: query.actorUserId } : {}),
+      ...(query.occurredFrom || query.occurredBefore
+        ? {
+            occurredAt: {
+              ...(query.occurredFrom ? { gte: query.occurredFrom } : {}),
+              ...(query.occurredBefore ? { lt: query.occurredBefore } : {}),
+            },
+          }
+        : {}),
+      ...(query.search
+        ? {
+            OR: [
+              { eventType: { contains: query.search, mode: "insensitive" } },
+              {
+                eventType: {
+                  contains: query.search.trim().replace(/\s+/g, "_"),
+                  mode: "insensitive",
+                },
+              },
+              { requestId: { contains: query.search, mode: "insensitive" } },
+            ],
+          }
+        : {}),
     };
     const [items, total] = await Promise.all([
       this.prisma.securityAuditEvent.findMany({
@@ -1154,6 +1666,7 @@ async function assignPlanInTransaction(
     code: string;
     name: string;
     entitlements: Prisma.JsonValue;
+    termLengthDays: number | null;
   },
 ): Promise<SchoolSubscriptionRecord> {
   const current = await transaction.schoolSubscription.findFirst({
@@ -1171,6 +1684,8 @@ async function assignPlanInTransaction(
       assignedByUserId: current.assignedByUserId,
       assignedAt: current.assignedAt,
       endedAt: current.endedAt,
+      termEndsAt: current.termEndsAt,
+      graceEndsAt: current.graceEndsAt,
     };
   }
   const now = new Date();
@@ -1180,6 +1695,8 @@ async function assignPlanInTransaction(
       data: { endedAt: now },
     });
   }
+  const policy = await readSubscriptionPolicy(transaction);
+  const term = computeSubscriptionTerm(now, plan.termLengthDays, policy.gracePeriodDays);
   const subscription = await transaction.schoolSubscription.create({
     data: {
       schoolId: school.id,
@@ -1189,6 +1706,8 @@ async function assignPlanInTransaction(
       entitlements: toPrismaJsonObject(asEntitlements(plan.entitlements)),
       assignedByUserId: input.actorUserId,
       assignedAt: now,
+      termEndsAt: term.termEndsAt,
+      graceEndsAt: term.graceEndsAt,
     },
   });
   await writeAudit(transaction, input, "PLATFORM_SUBSCRIPTION_ASSIGNED", {
@@ -1215,10 +1734,7 @@ async function lockSchool(
 }
 
 function isAllowedSchoolTransition(from: SchoolStatus, to: SchoolStatus): boolean {
-  return (
-    (from === SchoolStatus.ACTIVE && to === SchoolStatus.SUSPENDED) ||
-    (from === SchoolStatus.SUSPENDED && to === SchoolStatus.ACTIVE)
-  );
+  return isAllowedPlatformSchoolTransition(from, to);
 }
 
 function mapPlan(plan: {
@@ -1227,6 +1743,7 @@ function mapPlan(plan: {
   name: string;
   description: string | null;
   entitlements: Prisma.JsonValue;
+  termLengthDays: number | null;
   active: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -1245,6 +1762,8 @@ function mapSubscription(
     assignedByUserId: string;
     assignedAt: Date;
     endedAt: Date | null;
+    termEndsAt: Date | null;
+    graceEndsAt: Date | null;
   },
   schoolName: string,
 ): SchoolSubscriptionRecord {
@@ -1259,7 +1778,85 @@ function mapSubscription(
     assignedByUserId: subscription.assignedByUserId,
     assignedAt: subscription.assignedAt,
     endedAt: subscription.endedAt,
+    termEndsAt: subscription.termEndsAt,
+    graceEndsAt: subscription.graceEndsAt,
   };
+}
+
+type PolicyRow = {
+  gracePeriodDays: number;
+  reminderDaysBeforeExpiry: number[];
+  remindOnExpiryDay: boolean;
+  graceReminderIntervalDays: number | null;
+  reminderDaysBeforeGraceEnd: number[];
+  updatedAt: Date;
+  updatedByUserId: string | null;
+};
+
+function mapPolicy(row: PolicyRow): PlatformSubscriptionPolicyRecord {
+  return {
+    gracePeriodDays: row.gracePeriodDays,
+    reminderDaysBeforeExpiry: [...row.reminderDaysBeforeExpiry].sort((a, b) => b - a),
+    remindOnExpiryDay: row.remindOnExpiryDay,
+    graceReminderIntervalDays: row.graceReminderIntervalDays,
+    reminderDaysBeforeGraceEnd: [...row.reminderDaysBeforeGraceEnd].sort((a, b) => b - a),
+    updatedAt: row.updatedAt,
+    updatedByUserId: row.updatedByUserId,
+  };
+}
+
+function mapSupportContacts(row: {
+  supportEmail: string | null;
+  supportPhone: string | null;
+  supportUrl: string | null;
+  supportHours: string | null;
+  updatedAt: Date;
+  updatedByUserId: string | null;
+}): PlatformSupportContactsRecord {
+  return { ...row };
+}
+
+async function readSupportContacts(
+  client: Pick<Transaction, "platformSupportContacts">,
+): Promise<PlatformSupportContactsRecord> {
+  const row = await client.platformSupportContacts.findUnique({ where: { id: 1 } });
+  return row
+    ? mapSupportContacts(row)
+    : {
+        supportEmail: null,
+        supportPhone: null,
+        supportUrl: null,
+        supportHours: null,
+        updatedAt: null,
+        updatedByUserId: null,
+      };
+}
+
+function mapPayment(payment: {
+  id: string;
+  schoolId: string;
+  subscriptionId: string | null;
+  amountMinor: number;
+  currency: string;
+  receivedOn: Date;
+  reference: string;
+  recordedByUserId: string;
+  recordedAt: Date;
+  voidedAt: Date | null;
+  voidedByUserId: string | null;
+  voidReason: string | null;
+  school: { name: string };
+}): PlatformPaymentRecordView {
+  const { school, receivedOn, ...rest } = payment;
+  return { ...rest, schoolName: school.name, receivedOn: receivedOn.toISOString().slice(0, 10) };
+}
+
+/** The saved policy, or the documented defaults when none has been saved yet. */
+async function readSubscriptionPolicy(
+  client: Pick<Transaction, "platformSubscriptionPolicy">,
+): Promise<PlatformSubscriptionPolicyRecord> {
+  const row = await client.platformSubscriptionPolicy.findUnique({ where: { id: 1 } });
+  return row ? mapPolicy(row) : { ...DEFAULT_SUBSCRIPTION_POLICY };
 }
 
 function asEntitlements(value: Prisma.JsonValue): SaasPlanEntitlements {

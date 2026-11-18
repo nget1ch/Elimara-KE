@@ -19,6 +19,7 @@ enum SchoolStatus {
   ACTIVE
   SUSPENDED
   CLOSED
+  PAUSED
 }
 
 enum SchoolRegistrationWorkflowStatus {
@@ -212,6 +213,10 @@ model User {
   auditEvents                   SecurityAuditEvent[]              @relation("AuditActor")
   grantedPlatform               PlatformAdminAssignment[]         @relation("PlatformGrantor")
   assignedSchoolSubscriptions    SchoolSubscription[]
+  subscriptionPolicyEdits        PlatformSubscriptionPolicy[]       @relation("PlatformSubscriptionPolicyEditor")
+  supportContactEdits            PlatformSupportContacts[]          @relation("PlatformSupportContactsEditor")
+  recordedPlatformPayments       PlatformPaymentRecord[]            @relation("PlatformPaymentRecorder")
+  voidedPlatformPayments         PlatformPaymentRecord[]            @relation("PlatformPaymentVoider")
   createdAdmissionApplications  AdmissionApplication[]            @relation("AdmissionApplicationCreator")
   assignedStudentPlacements     StudentPlacement[]                @relation("StudentPlacementAssigner")
   admissionApplicationEvents    AdmissionApplicationStatusEvent[]
@@ -268,6 +273,7 @@ model School {
   roles                      SchoolRole[]
   auditEvents                SecurityAuditEvent[]
   subscriptions              SchoolSubscription[]
+  platformPayments           PlatformPaymentRecord[]
   academicYears              AcademicYear[]
   classes                    AcademicClass[]
   subjects                   Subject[]
@@ -1485,6 +1491,10 @@ model PlatformAdminAssignment {
   totpSecretEncrypted       String?   @map("totp_secret_encrypted") @db.VarChar(512)
   totpEnabledAt             DateTime? @map("totp_enabled_at") @db.Timestamptz(6)
   totpLastUsedStep          Int?      @map("totp_last_used_step")
+  /// TD-5: the platform user's own contact phone (personal, not a support contact).
+  contactPhone              String?   @map("contact_phone") @db.VarChar(40)
+  /// TD-5: account-level theme preference; null means not set.
+  themePreference           PlatformThemePreference? @map("theme_preference")
   user                      User      @relation(fields: [userId], references: [id], onDelete: Restrict)
   grantedBy                 User?     @relation("PlatformGrantor", fields: [grantedByUserId], references: [id], onDelete: Restrict)
 
@@ -1545,6 +1555,8 @@ model SaasPlan {
   name         String               @db.VarChar(160)
   description  String?              @db.VarChar(1000)
   entitlements Json                 @default("{}") @db.JsonB
+  /// TD-5: subscription term in days (1-1095). Null means an open-ended plan with no expiry.
+  termLengthDays Int?               @map("term_length_days")
   active       Boolean              @default(true)
   createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -1564,13 +1576,81 @@ model SchoolSubscription {
   assignedByUserId  String    @map("assigned_by_user_id") @db.Uuid
   assignedAt        DateTime  @default(now()) @map("assigned_at") @db.Timestamptz(6)
   endedAt           DateTime? @map("ended_at") @db.Timestamptz(6)
+  /// TD-5: snapshotted at assignment from the plan term; null for open-ended assignments.
+  termEndsAt        DateTime? @map("term_ends_at") @db.Timestamptz(6)
+  /// TD-5: termEndsAt plus the grace period in force at assignment.
+  graceEndsAt       DateTime? @map("grace_ends_at") @db.Timestamptz(6)
+  /// TD-5: set once by the subscription processor when the grace period has passed.
+  expiryRecordedAt  DateTime? @map("expiry_recorded_at") @db.Timestamptz(6)
+  platformPayments  PlatformPaymentRecord[]
   school            School    @relation(fields: [schoolId], references: [id], onDelete: Restrict, map: "school_subscriptions_school_fkey")
   plan              SaasPlan  @relation(fields: [planId], references: [id], onDelete: Restrict, map: "school_subscriptions_plan_fkey")
   assignedBy        User      @relation(fields: [assignedByUserId], references: [id], onDelete: Restrict, map: "school_subscriptions_assigner_fkey")
 
   @@index([schoolId, assignedAt, id], map: "school_subscriptions_school_assigned_idx")
   @@index([planId, assignedAt], map: "school_subscriptions_plan_assigned_idx")
+  @@index([endedAt, termEndsAt], map: "school_subscriptions_open_term_idx")
   @@map("school_subscriptions")
+}
+
+enum PlatformThemePreference {
+  LIGHT
+  DARK
+  SYSTEM
+}
+
+/// TD-5: platform-wide customer support contacts shown to schools (id is always 1).
+model PlatformSupportContacts {
+  id              Int      @id @default(1) @db.SmallInt
+  supportEmail    String?  @map("support_email") @db.VarChar(320)
+  supportPhone    String?  @map("support_phone") @db.VarChar(40)
+  supportUrl      String?  @map("support_url") @db.VarChar(500)
+  supportHours    String?  @map("support_hours") @db.VarChar(200)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedByUserId String?  @map("updated_by_user_id") @db.Uuid
+  updatedBy       User?    @relation("PlatformSupportContactsEditor", fields: [updatedByUserId], references: [id], onDelete: Restrict, map: "platform_support_contacts_editor_fkey")
+
+  @@map("platform_support_contacts")
+}
+
+/// TD-5: a payment actually received from a school, recorded manually by a platform
+/// administrator. The authoritative source for platform revenue. Never deleted; voided instead.
+model PlatformPaymentRecord {
+  id               String              @id @default(uuid()) @db.Uuid
+  schoolId         String              @map("school_id") @db.Uuid
+  subscriptionId   String?             @map("subscription_id") @db.Uuid
+  amountMinor      Int                 @map("amount_minor")
+  currency         String              @db.Char(3)
+  receivedOn       DateTime            @map("received_on") @db.Date
+  reference        String              @db.VarChar(120)
+  recordedByUserId String              @map("recorded_by_user_id") @db.Uuid
+  recordedAt       DateTime            @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  voidedAt         DateTime?           @map("voided_at") @db.Timestamptz(6)
+  voidedByUserId   String?             @map("voided_by_user_id") @db.Uuid
+  voidReason       String?             @map("void_reason") @db.VarChar(500)
+  school           School              @relation(fields: [schoolId], references: [id], onDelete: Restrict, map: "platform_payment_records_school_fkey")
+  subscription     SchoolSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: Restrict, map: "platform_payment_records_subscription_fkey")
+  recordedBy       User                @relation("PlatformPaymentRecorder", fields: [recordedByUserId], references: [id], onDelete: Restrict, map: "platform_payment_records_recorder_fkey")
+  voidedBy         User?               @relation("PlatformPaymentVoider", fields: [voidedByUserId], references: [id], onDelete: Restrict, map: "platform_payment_records_voider_fkey")
+
+  @@index([receivedOn, id], map: "platform_payment_records_received_idx")
+  @@index([schoolId, receivedOn], map: "platform_payment_records_school_received_idx")
+  @@map("platform_payment_records")
+}
+
+/// TD-5: the single platform-wide subscription policy row (id is always 1).
+model PlatformSubscriptionPolicy {
+  id                         Int       @id @default(1) @db.SmallInt
+  gracePeriodDays            Int       @default(0) @map("grace_period_days")
+  reminderDaysBeforeExpiry   Int[]     @default([]) @map("reminder_days_before_expiry")
+  remindOnExpiryDay          Boolean   @default(false) @map("remind_on_expiry_day")
+  graceReminderIntervalDays  Int?      @map("grace_reminder_interval_days")
+  reminderDaysBeforeGraceEnd Int[]     @default([]) @map("reminder_days_before_grace_end")
+  updatedAt                  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedByUserId            String?   @map("updated_by_user_id") @db.Uuid
+  updatedBy                  User?     @relation("PlatformSubscriptionPolicyEditor", fields: [updatedByUserId], references: [id], onDelete: Restrict, map: "platform_subscription_policies_editor_fkey")
+
+  @@map("platform_subscription_policies")
 }
 
 model LibraryCategory {

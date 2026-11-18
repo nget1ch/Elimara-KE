@@ -11,6 +11,7 @@ import {
   PrismaSchoolOperationsStore,
   PrismaStaffStore,
 } from "@elimara/database";
+
 import pino from "pino";
 import { ZodError } from "zod";
 import { createApp } from "./app.js";
@@ -20,18 +21,19 @@ import { executeWithTimeout } from "./http/utils/timeout.js";
 import { AdmissionsService } from "./modules/admissions/admissions-service.js";
 import { AssessmentService } from "./modules/assessments/assessment-service.js";
 import { AttendanceService } from "./modules/attendance/attendance-service.js";
-import { FinanceService } from "./modules/finance/finance-service.js";
 import { NotificationService } from "./modules/communication/notification-service.js";
 import { NotificationTemplateRegistry } from "./modules/communication/notification-templates.js";
 import {
   InAppNotificationProvider,
   NotificationWorker,
 } from "./modules/communication/notification-worker.js";
-import { ReportsService } from "./modules/reports/reports-service.js";
+import { FinanceService } from "./modules/finance/finance-service.js";
 import { AuthService } from "./modules/identity/auth-service.js";
+import { argon2PasswordHasher } from "./modules/identity/password-hasher.js";
 import { LibraryService } from "./modules/library/library-service.js";
 import { PlatformAdminService } from "./modules/platform-admin/platform-admin-service.js";
-import { argon2PasswordHasher } from "./modules/identity/password-hasher.js";
+import { SubscriptionProcessor } from "./modules/platform-admin/subscription-processor.js";
+import { ReportsService } from "./modules/reports/reports-service.js";
 import { SchoolConfigurationService } from "./modules/schools/school-configuration-service.js";
 import { StaffService } from "./modules/staff/staff-service.js";
 import { TimetableService } from "./modules/timetable/timetable-service.js";
@@ -87,6 +89,11 @@ async function startServer() {
     },
   );
   notificationWorker.start();
+  // TD-5: in-app subscription reminders and expiry audit; never changes school status.
+  const subscriptionProcessor = new SubscriptionProcessor(platformAdminStore, notificationStore, {
+    onError: (errorName) => logger.error({ errorName }, "Subscription processor failure"),
+  });
+  subscriptionProcessor.start();
   const app = createApp(config, {
     checkDatabase: async () => {
       try {
@@ -129,6 +136,7 @@ async function startServer() {
   const shutdown = async (signal: NodeJS.Signals) => {
     logger.info({ signal }, "Shutting down");
     await notificationWorker.stop();
+    await subscriptionProcessor.stop();
     server.close(async (error) => {
       await database.$disconnect();
       if (error) {

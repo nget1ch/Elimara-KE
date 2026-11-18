@@ -13,7 +13,16 @@ import type {
   UpdatePlatformSchoolInput,
   UpdateSaasPlanInput,
 } from "@elimara/database";
-import { PlatformAdminStoreError } from "@elimara/database";
+import {
+  PlatformAdminStoreError,
+  type PlatformAuditEventQuery,
+  type PlatformSubscriptionPolicyInput,
+  type PlatformSupportContactsInput,
+  type PlatformThemePreference,
+  type RecordPlatformPaymentInput,
+  type SchoolSubscriptionRecord,
+  subscriptionTermState,
+} from "@elimara/database";
 import type { AppConfig } from "../../config/env.js";
 import { ApiError } from "../../http/errors/api-error.js";
 import {
@@ -77,7 +86,21 @@ export class PlatformAdminService {
 
   async listSchools(context: PlatformAdminRequestContext, query: PlatformSchoolListQuery) {
     await this.requirePermission(context, "platform.schools.read");
-    return this.store.listSchools(query);
+    const page = await this.store.listSchools(query);
+    const operations = await this.store.summarizeSchoolOperations(
+      page.items.map((school) => school.id),
+    );
+    return {
+      ...page,
+      items: page.items.map((school) => ({
+        ...school,
+        operations: operations.get(school.id) ?? {
+          activeStaff: 0,
+          activeStudents: 0,
+          administrators: [],
+        },
+      })),
+    };
   }
 
   async getSchool(context: PlatformAdminRequestContext, schoolId: string) {
@@ -308,7 +331,8 @@ export class PlatformAdminService {
     if (!(await this.store.getSchool(schoolId))) {
       throw notFound("SCHOOL_NOT_FOUND", "The school was not found.");
     }
-    return this.store.listSubscriptions(schoolId, query);
+    const page = await this.store.listSubscriptions(schoolId, query);
+    return { ...page, items: page.items.map((item) => withTermState(item)) };
   }
 
   async assignPlan(
@@ -327,12 +351,14 @@ export class PlatformAdminService {
     if (!plan.active) {
       throw new ApiError(409, "PLAN_INACTIVE", "An inactive plan cannot be assigned.");
     }
-    return this.run(() =>
-      this.store.assignPlan({
-        ...input,
-        actorUserId: session.user.id,
-        requestId: context.requestId,
-      }),
+    return withTermState(
+      await this.run(() =>
+        this.store.assignPlan({
+          ...input,
+          actorUserId: session.user.id,
+          requestId: context.requestId,
+        }),
+      ),
     );
   }
 
@@ -349,6 +375,50 @@ export class PlatformAdminService {
       if (!school) throw notFound("SCHOOL_NOT_FOUND", "The school was not found.");
     }
     return subscription;
+  }
+
+  /** TD-5: starts a new term of the school's current plan. Uses the assignment permission. */
+  async renewSubscription(context: PlatformAdminRequestContext, input: { schoolId: string }) {
+    const { session } = await this.requirePermission(context, "platform.subscriptions.assign");
+    if (!(await this.store.getSchool(input.schoolId))) {
+      throw notFound("SCHOOL_NOT_FOUND", "The school was not found.");
+    }
+    const subscription = await this.run(() =>
+      this.store.renewSubscription({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      }),
+    );
+    if (!subscription) {
+      throw new ApiError(
+        409,
+        "NO_CURRENT_SUBSCRIPTION",
+        "The school has no current plan assignment to renew.",
+      );
+    }
+    return withTermState(subscription);
+  }
+
+  /** TD-5: read with Subscriptions read access (Owner and Administrator). */
+  async getSubscriptionPolicy(context: PlatformAdminRequestContext) {
+    await this.requirePermission(context, "platform.subscriptions.read");
+    return this.store.getSubscriptionPolicy();
+  }
+
+  /** TD-5: changing the policy uses the plan-management permission (Administrator). */
+  async updateSubscriptionPolicy(
+    context: PlatformAdminRequestContext,
+    input: PlatformSubscriptionPolicyInput,
+  ) {
+    const { session } = await this.requirePermission(context, "platform.plans.update");
+    return this.run(() =>
+      this.store.updateSubscriptionPolicy({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      }),
+    );
   }
 
   async getSummary(context: PlatformAdminRequestContext) {
@@ -392,7 +462,100 @@ export class PlatformAdminService {
     };
   }
 
-  async listAuditEvents(context: PlatformAdminRequestContext, query: PlatformAuditQuery) {
+  /** TD-5: the caller's own account settings; read without recent MFA, like MFA status. */
+  async getAccountProfile(context: PlatformAdminRequestContext) {
+    const { session } = await this.requirePermission(context, "platform.profile.self.read", false);
+    const profile = await this.store.getAccountProfile(session.user.id);
+    if (!profile) throw forbidden();
+    return profile;
+  }
+
+  async updateAccountProfile(
+    context: PlatformAdminRequestContext,
+    input: { contactPhone?: string | null; themePreference?: PlatformThemePreference | null },
+  ) {
+    const { session } = await this.requirePermission(context, "platform.profile.self.update");
+    const profile = await this.run(() =>
+      this.store.updateAccountProfile({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      }),
+    );
+    if (!profile) throw forbidden();
+    return profile;
+  }
+
+  async getSupportContacts(context: PlatformAdminRequestContext) {
+    await this.requirePermission(context, "platform.settings.support.read");
+    return this.store.getSupportContacts();
+  }
+
+  async updateSupportContacts(
+    context: PlatformAdminRequestContext,
+    input: PlatformSupportContactsInput,
+  ) {
+    const { session } = await this.requirePermission(context, "platform.settings.support.update");
+    return this.run(() =>
+      this.store.updateSupportContacts({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      }),
+    );
+  }
+
+  async listPayments(
+    context: PlatformAdminRequestContext,
+    query: { limit: number; offset: number; schoolId?: string; includeVoided: boolean },
+  ) {
+    await this.requirePermission(context, "platform.payments.read");
+    return this.store.listPayments(query);
+  }
+
+  async recordPayment(
+    context: PlatformAdminRequestContext,
+    input: Omit<RecordPlatformPaymentInput, "actorUserId" | "requestId" | "subscriptionId"> & {
+      subscriptionId?: string | null;
+    },
+  ) {
+    const { session } = await this.requirePermission(context, "platform.payments.record");
+    return this.run(() =>
+      this.store.recordPayment({
+        ...input,
+        subscriptionId: input.subscriptionId ?? null,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      }),
+    );
+  }
+
+  async voidPayment(
+    context: PlatformAdminRequestContext,
+    input: { paymentId: string; reason: string },
+  ) {
+    const { session } = await this.requirePermission(context, "platform.payments.record");
+    const payment = await this.run(() =>
+      this.store.voidPayment({
+        ...input,
+        actorUserId: session.user.id,
+        requestId: context.requestId,
+      }),
+    );
+    if (!payment) throw notFound("PAYMENT_NOT_FOUND", "The payment record was not found.");
+    return payment;
+  }
+
+  /** Revenue = non-voided recorded payments, grouped by received month and currency (UTC). */
+  async getRevenueByMonth(context: PlatformAdminRequestContext, months: number) {
+    await this.requirePermission(context, "platform.payments.read");
+    const now = new Date();
+    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1), 1));
+    const fromMonth = start.toISOString().slice(0, 10);
+    return { fromMonth, months: await this.store.getRevenueByMonth(fromMonth) };
+  }
+
+  async listAuditEvents(context: PlatformAdminRequestContext, query: PlatformAuditEventQuery) {
     const role = await this.requireRolePermission(context, {
       PLATFORM_OWNER: "platform.audit.read",
       PLATFORM_ADMINISTRATOR: "platform.audit.read.operations",
@@ -648,4 +811,9 @@ function mapPlatformAdminDirectoryRecord(
 
 function notFound(code: string, message: string): ApiError {
   return new ApiError(404, code, message);
+}
+
+/** Adds the server-authoritative term state (TD-5) to a subscription record. */
+function withTermState<T extends SchoolSubscriptionRecord>(subscription: T) {
+  return { ...subscription, state: subscriptionTermState(subscription, new Date()) };
 }

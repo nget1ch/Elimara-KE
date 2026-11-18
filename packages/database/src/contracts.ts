@@ -116,7 +116,7 @@ export type SchoolProfileRecord = {
   name: string;
   contactEmail: string | null;
   contactPhone: string | null;
-  status: "ACTIVE" | "SUSPENDED" | "CLOSED";
+  status: "ACTIVE" | "PAUSED" | "SUSPENDED" | "CLOSED";
   updatedAt: Date;
 };
 

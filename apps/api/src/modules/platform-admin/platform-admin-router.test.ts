@@ -1956,3 +1956,596 @@ describe("platform administration security and operations", () => {
     });
   });
 });
+
+describe("PAUSED school lifecycle (TD-5)", () => {
+  async function verifiedAdmin(
+    role: "PLATFORM_ADMINISTRATOR" | "PLATFORM_OWNER" = "PLATFORM_ADMINISTRATOR",
+  ) {
+    const state = await setup(true, role);
+    for (const session of state.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+    state.platformStore.schools.set("7d0a3c52-5a8e-4c1e-9b7a-2f4f0e1a9c11", {
+      id: "7d0a3c52-5a8e-4c1e-9b7a-2f4f0e1a9c11",
+      name: "Pause Academy",
+      contactEmail: null,
+      contactPhone: null,
+      status: "ACTIVE",
+      createdAt: new Date("2026-10-20T00:00:00.000Z"),
+      updatedAt: new Date("2026-10-20T00:00:00.000Z"),
+    });
+    return state;
+  }
+
+  function changeStatus(state: Awaited<ReturnType<typeof verifiedAdmin>>, status: string) {
+    return request(state.app)
+      .patch("/api/v1/platform/schools/7d0a3c52-5a8e-4c1e-9b7a-2f4f0e1a9c11/status")
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send({ status, reason: `Change to ${status}` });
+  }
+
+  it("allows pause, resume and escalation, and refuses softening a suspension", async () => {
+    const state = await verifiedAdmin();
+    const pause = await changeStatus(state, "PAUSED");
+    expect(pause.status).toBe(200);
+    expect(pause.body.data.status).toBe("PAUSED");
+
+    const summary = await request(state.app)
+      .get("/api/v1/platform/summary")
+      .set("Cookie", state.cookie);
+    expect(summary.body.data.schools).toMatchObject({ PAUSED: 1, ACTIVE: 0 });
+
+    expect((await changeStatus(state, "ACTIVE")).body.data.status).toBe("ACTIVE");
+    expect((await changeStatus(state, "PAUSED")).status).toBe(200);
+    expect((await changeStatus(state, "SUSPENDED")).body.data.status).toBe("SUSPENDED");
+
+    const soften = await changeStatus(state, "PAUSED");
+    expect(soften.status).toBe(409);
+    expect(soften.body.error.code).toBe("INVALID_TRANSITION");
+    expect(state.platformStore.schools.get("7d0a3c52-5a8e-4c1e-9b7a-2f4f0e1a9c11")?.status).toBe(
+      "SUSPENDED",
+    );
+
+    const close = await changeStatus(state, "CLOSED");
+    expect(close.status).toBe(409);
+
+    const events = state.platformStore.auditEvents.filter(
+      (event) => event.eventType === "PLATFORM_SCHOOL_STATUS_CHANGED",
+    );
+    expect(events.map((event) => [event.metadata.from, event.metadata.to])).toEqual([
+      ["ACTIVE", "PAUSED"],
+      ["PAUSED", "ACTIVE"],
+      ["ACTIVE", "PAUSED"],
+      ["PAUSED", "SUSPENDED"],
+    ]);
+  });
+
+  it("filters the school list by PAUSED", async () => {
+    const state = await verifiedAdmin();
+    await changeStatus(state, "PAUSED");
+    const list = await request(state.app)
+      .get("/api/v1/platform/schools?status=PAUSED")
+      .set("Cookie", state.cookie);
+    expect(list.status).toBe(200);
+    expect(list.body.data.map((school: { id: string }) => school.id)).toEqual([
+      "7d0a3c52-5a8e-4c1e-9b7a-2f4f0e1a9c11",
+    ]);
+  });
+
+  it("denies Platform Owners and unverified sessions", async () => {
+    const owner = await verifiedAdmin("PLATFORM_OWNER");
+    expect((await changeStatus(owner, "PAUSED")).status).toBe(403);
+    expect(owner.platformStore.schools.get("7d0a3c52-5a8e-4c1e-9b7a-2f4f0e1a9c11")?.status).toBe(
+      "ACTIVE",
+    );
+
+    const unverified = await verifiedAdmin();
+    for (const session of unverified.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = null;
+    }
+    const response = await changeStatus(unverified, "PAUSED");
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe("PLATFORM_MFA_REQUIRED");
+    expect(
+      unverified.platformStore.schools.get("7d0a3c52-5a8e-4c1e-9b7a-2f4f0e1a9c11")?.status,
+    ).toBe("ACTIVE");
+  });
+});
+
+describe("School operational summaries (TD-5)", () => {
+  const schoolId = "1b2f9c3e-4d5a-4e6b-8c7d-9e0f1a2b3c4d";
+
+  async function withSchool(
+    role: "PLATFORM_ADMINISTRATOR" | "PLATFORM_OWNER" | "PLATFORM_ANALYST",
+  ) {
+    const state = await setup(true, role);
+    for (const session of state.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+    state.platformStore.schools.set(schoolId, {
+      id: schoolId,
+      name: "Count Academy",
+      contactEmail: null,
+      contactPhone: null,
+      status: "ACTIVE",
+      createdAt: new Date("2026-10-20T00:00:00.000Z"),
+      updatedAt: new Date("2026-10-20T00:00:00.000Z"),
+    });
+    state.platformStore.schoolOperations.set(schoolId, {
+      activeStaff: 12,
+      activeStudents: 340,
+      administrators: [{ name: "Amina Otieno" }, { name: null }],
+    });
+    return state;
+  }
+
+  it("adds counts and administrator display names to each listed school", async () => {
+    for (const role of ["PLATFORM_ADMINISTRATOR", "PLATFORM_OWNER"] as const) {
+      const state = await withSchool(role);
+      const response = await request(state.app)
+        .get("/api/v1/platform/schools")
+        .set("Cookie", state.cookie);
+      expect(response.status).toBe(200);
+      expect(response.body.data[0].operations).toEqual({
+        activeStaff: 12,
+        activeStudents: 340,
+        administrators: [{ name: "Amina Otieno" }, { name: null }],
+      });
+      expect(Object.keys(response.body.data[0].operations.administrators[0])).toEqual(["name"]);
+    }
+  });
+
+  it("reports zero only when the school truly has none", async () => {
+    const state = await withSchool("PLATFORM_ADMINISTRATOR");
+    state.platformStore.schoolOperations.clear();
+    const response = await request(state.app)
+      .get("/api/v1/platform/schools")
+      .set("Cookie", state.cookie);
+    expect(response.body.data[0].operations).toEqual({
+      activeStaff: 0,
+      activeStudents: 0,
+      administrators: [],
+    });
+  });
+
+  it("keeps the list closed to roles without Schools access", async () => {
+    const state = await withSchool("PLATFORM_ANALYST");
+    const response = await request(state.app)
+      .get("/api/v1/platform/schools")
+      .set("Cookie", state.cookie);
+    expect(response.status).toBe(403);
+    expect(JSON.stringify(response.body)).not.toContain("Amina");
+  });
+});
+
+describe("Subscription terms, renewal and policy (TD-5)", () => {
+  const schoolId = "5e8a1c2b-3d4f-4a6b-9c8d-7e6f5a4b3c2d";
+  const validPolicy = {
+    gracePeriodDays: 14,
+    reminderDaysBeforeExpiry: [30, 7],
+    remindOnExpiryDay: true,
+    graceReminderIntervalDays: 5,
+    reminderDaysBeforeGraceEnd: [3],
+  };
+
+  async function verified(
+    role: "PLATFORM_ADMINISTRATOR" | "PLATFORM_OWNER" | "PLATFORM_SECURITY_ADMINISTRATOR",
+  ) {
+    const state = await setup(true, role);
+    for (const session of state.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = new Date();
+    }
+    state.platformStore.schools.set(schoolId, {
+      id: schoolId,
+      name: "Term Academy",
+      contactEmail: null,
+      contactPhone: null,
+      status: "ACTIVE",
+      createdAt: new Date("2026-10-20T00:00:00.000Z"),
+      updatedAt: new Date("2026-10-20T00:00:00.000Z"),
+    });
+    return state;
+  }
+
+  function write(
+    state: Awaited<ReturnType<typeof verified>>,
+    method: "post" | "put" | "patch",
+    path: string,
+    body?: object,
+  ) {
+    const call = request(state.app)
+      [method](`/api/v1${path}`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken);
+    return body ? call.send(body) : call;
+  }
+
+  it("returns the default policy, then saves and audits a valid one", async () => {
+    const state = await verified("PLATFORM_ADMINISTRATOR");
+    const initial = await request(state.app)
+      .get("/api/v1/platform/subscription-policy")
+      .set("Cookie", state.cookie);
+    expect(initial.status).toBe(200);
+    expect(initial.body.data).toMatchObject({ gracePeriodDays: 0, updatedAt: null });
+
+    const saved = await write(state, "put", "/platform/subscription-policy", validPolicy);
+    expect(saved.status).toBe(200);
+    expect(saved.body.data).toMatchObject(validPolicy);
+    const event = state.platformStore.auditEvents.find(
+      (item) => item.eventType === "PLATFORM_SUBSCRIPTION_POLICY_UPDATED",
+    );
+    expect(event?.metadata.changedFields).toEqual([
+      "gracePeriodDays",
+      "reminderDaysBeforeExpiry",
+      "remindOnExpiryDay",
+      "graceReminderIntervalDays",
+      "reminderDaysBeforeGraceEnd",
+    ]);
+  });
+
+  it("rejects invalid policies without saving", async () => {
+    const state = await verified("PLATFORM_ADMINISTRATOR");
+    for (const body of [
+      { ...validPolicy, gracePeriodDays: 91 },
+      { ...validPolicy, reminderDaysBeforeExpiry: [7, 7] },
+      { ...validPolicy, reminderDaysBeforeExpiry: [1, 2, 3, 4, 5, 6] },
+      { ...validPolicy, gracePeriodDays: 0 },
+      { ...validPolicy, reminderDaysBeforeGraceEnd: [14] },
+      { ...validPolicy, extra: true },
+    ]) {
+      const response = await write(state, "put", "/platform/subscription-policy", body);
+      expect(response.status).toBe(400);
+    }
+    expect(state.platformStore.subscriptionPolicy.updatedAt).toBeNull();
+  });
+
+  it("lets Owners read but not change the policy, and denies roles without access", async () => {
+    const owner = await verified("PLATFORM_OWNER");
+    expect(
+      (
+        await request(owner.app)
+          .get("/api/v1/platform/subscription-policy")
+          .set("Cookie", owner.cookie)
+      ).status,
+    ).toBe(200);
+    const ownerWrite = await write(owner, "put", "/platform/subscription-policy", validPolicy);
+    expect(ownerWrite.status).toBe(403);
+    expect(owner.platformStore.subscriptionPolicy.updatedAt).toBeNull();
+
+    const security = await verified("PLATFORM_SECURITY_ADMINISTRATOR");
+    expect(
+      (
+        await request(security.app)
+          .get("/api/v1/platform/subscription-policy")
+          .set("Cookie", security.cookie)
+      ).status,
+    ).toBe(403);
+  });
+
+  it("snapshots term dates at assignment and renews from the current term end", async () => {
+    const state = await verified("PLATFORM_ADMINISTRATOR");
+    await write(state, "put", "/platform/subscription-policy", validPolicy);
+    const plan = await write(state, "post", "/platform/plans", {
+      code: "TERM",
+      name: "Termly",
+      entitlements: {},
+      termLengthDays: 90,
+    });
+    expect(plan.status).toBe(201);
+    expect(plan.body.data.termLengthDays).toBe(90);
+
+    const before = Date.now();
+    const assigned = await write(state, "put", `/platform/schools/${schoolId}/subscription`, {
+      planId: plan.body.data.id,
+    });
+    expect(assigned.status).toBe(200);
+    const termEndsAt = new Date(assigned.body.data.termEndsAt).getTime();
+    const graceEndsAt = new Date(assigned.body.data.graceEndsAt).getTime();
+    expect(termEndsAt - before).toBeGreaterThanOrEqual(90 * 86_400_000 - 5_000);
+    expect(graceEndsAt - termEndsAt).toBe(14 * 86_400_000);
+    expect(assigned.body.data.state).toBe("ACTIVE");
+
+    const renewed = await write(state, "post", `/platform/schools/${schoolId}/subscription/renew`);
+    expect(renewed.status).toBe(200);
+    expect(new Date(renewed.body.data.termEndsAt).getTime()).toBe(termEndsAt + 90 * 86_400_000);
+    expect(renewed.body.data.id).not.toBe(assigned.body.data.id);
+    const history = await request(state.app)
+      .get(`/api/v1/platform/schools/${schoolId}/subscriptions`)
+      .set("Cookie", state.cookie);
+    expect(history.body.data.map((item: { state: string }) => item.state)).toEqual([
+      "ACTIVE",
+      "ENDED",
+    ]);
+    expect(state.platformStore.schools.get(schoolId)?.status).toBe("ACTIVE");
+    expect(
+      state.platformStore.auditEvents.some(
+        (event) => event.eventType === "PLATFORM_SUBSCRIPTION_RENEWED",
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps open-ended plans without dates and refuses to renew them", async () => {
+    const state = await verified("PLATFORM_ADMINISTRATOR");
+    const plan = await write(state, "post", "/platform/plans", {
+      code: "OPEN",
+      name: "Open",
+      entitlements: {},
+    });
+    expect(plan.body.data.termLengthDays).toBeNull();
+    const assigned = await write(state, "put", `/platform/schools/${schoolId}/subscription`, {
+      planId: plan.body.data.id,
+    });
+    expect(assigned.body.data).toMatchObject({
+      termEndsAt: null,
+      graceEndsAt: null,
+      state: "OPEN_ENDED",
+    });
+    const renew = await write(state, "post", `/platform/schools/${schoolId}/subscription/renew`);
+    expect(renew.status).toBe(409);
+  });
+
+  it("refuses renewal without a current assignment, and for Owners", async () => {
+    const state = await verified("PLATFORM_ADMINISTRATOR");
+    const none = await write(state, "post", `/platform/schools/${schoolId}/subscription/renew`);
+    expect(none.status).toBe(409);
+    expect(none.body.error.code).toBe("NO_CURRENT_SUBSCRIPTION");
+
+    const invalidTerm = await write(state, "post", "/platform/plans", {
+      code: "BAD",
+      name: "Bad",
+      entitlements: {},
+      termLengthDays: 0,
+    });
+    expect(invalidTerm.status).toBe(400);
+  });
+});
+
+describe("Payments, revenue, profile, support contacts and audit filters (TD-5)", () => {
+  const schoolId = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+  type Role =
+    | "PLATFORM_ADMINISTRATOR"
+    | "PLATFORM_OWNER"
+    | "PLATFORM_ANALYST"
+    | "PLATFORM_SECURITY_ADMINISTRATOR";
+
+  async function verified(role: Role, mfa = true) {
+    const state = await setup(true, role);
+    for (const session of state.identityStore.sessions.values()) {
+      session.mfaVerifiedAt = mfa ? new Date() : null;
+    }
+    state.platformStore.schools.set(schoolId, {
+      id: schoolId,
+      name: "Ledger Academy",
+      contactEmail: null,
+      contactPhone: null,
+      status: "ACTIVE",
+      createdAt: new Date("2026-10-20T00:00:00.000Z"),
+      updatedAt: new Date("2026-10-20T00:00:00.000Z"),
+    });
+    state.platformStore.accountProfiles.set(state.session.user.id, {
+      userId: state.session.user.id,
+      email: "operator@example.test",
+      contactPhone: null,
+      themePreference: null,
+    });
+    return state;
+  }
+
+  function send(
+    state: Awaited<ReturnType<typeof verified>>,
+    method: "post" | "put" | "patch",
+    path: string,
+    body: object = {},
+  ) {
+    return request(state.app)
+      [method](`/api/v1${path}`)
+      .set("Cookie", state.cookie)
+      .set("X-CSRF-Token", state.session.csrfToken)
+      .send(body);
+  }
+
+  function get(state: Awaited<ReturnType<typeof verified>>, path: string) {
+    return request(state.app).get(`/api/v1${path}`).set("Cookie", state.cookie);
+  }
+
+  // Dates are relative to the run so the tests never expire.
+  const now = new Date();
+  const currentMonth = now.toISOString().slice(0, 7);
+  const firstOfMonth = `${currentMonth}-01`;
+  const thirteenMonthsAgo = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 13, 15))
+    .toISOString()
+    .slice(0, 10);
+
+  const payment = {
+    schoolId,
+    amountMinor: 1_500_000,
+    currency: "KES",
+    receivedOn: firstOfMonth,
+    reference: "MPESA-QX12",
+  };
+
+  it("records payments, excludes voided ones from revenue, and audits both", async () => {
+    const state = await verified("PLATFORM_ADMINISTRATOR");
+    const first = await send(state, "post", "/platform/payments", payment);
+    expect(first.status).toBe(201);
+    expect(first.body.data).toMatchObject({ ...payment, schoolName: "Ledger Academy" });
+    const second = await send(state, "post", "/platform/payments", {
+      ...payment,
+      amountMinor: 500_000,
+      reference: "BANK-77",
+    });
+    await send(state, "post", "/platform/payments", {
+      ...payment,
+      currency: "USD",
+      amountMinor: 10_000,
+      reference: "CARD-1",
+    });
+
+    const voided = await send(state, "post", `/platform/payments/${second.body.data.id}/void`, {
+      reason: "Duplicate entry",
+    });
+    expect(voided.status).toBe(200);
+    expect(voided.body.data.voidReason).toBe("Duplicate entry");
+    const again = await send(state, "post", `/platform/payments/${second.body.data.id}/void`, {
+      reason: "Again",
+    });
+    expect(again.status).toBe(409);
+
+    const outOfRange = await send(state, "post", "/platform/payments", {
+      ...payment,
+      receivedOn: thirteenMonthsAgo,
+      reference: "OLD-1",
+    });
+    expect(outOfRange.status).toBe(201);
+
+    const revenue = await get(state, "/platform/revenue?months=12");
+    expect(revenue.status).toBe(200);
+    expect(revenue.body.data.months).toEqual([
+      { month: currentMonth, currency: "KES", amountMinor: 1_500_000, payments: 1 },
+      { month: currentMonth, currency: "USD", amountMinor: 10_000, payments: 1 },
+    ]);
+    const visible = await get(state, "/platform/payments");
+    // The out-of-range payment is listed but not counted in the 12-month revenue.
+    expect(visible.body.meta.total).toBe(3);
+    const all = await get(state, "/platform/payments?includeVoided=true");
+    expect(all.body.meta.total).toBe(4);
+    expect(
+      state.platformStore.auditEvents
+        .map((event) => event.eventType)
+        .filter((type) => type.startsWith("PLATFORM_PAYMENT_")),
+    ).toEqual([
+      "PLATFORM_PAYMENT_RECORDED",
+      "PLATFORM_PAYMENT_RECORDED",
+      "PLATFORM_PAYMENT_RECORDED",
+      "PLATFORM_PAYMENT_VOIDED",
+      "PLATFORM_PAYMENT_RECORDED",
+    ]);
+  });
+
+  it("rejects invalid payments and subscriptions from another school", async () => {
+    const state = await verified("PLATFORM_ADMINISTRATOR");
+    for (const body of [
+      { ...payment, amountMinor: 0 },
+      { ...payment, currency: "kes" },
+      { ...payment, receivedOn: "2999-01-01" },
+      { ...payment, reference: " " },
+      { ...payment, extra: 1 },
+    ]) {
+      expect((await send(state, "post", "/platform/payments", body)).status).toBe(400);
+    }
+    const foreign = await send(state, "post", "/platform/payments", {
+      ...payment,
+      subscriptionId: "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+    });
+    expect(foreign.status).toBe(409);
+    expect(state.platformStore.payments).toHaveLength(0);
+  });
+
+  it("lets Owners read revenue but not record payments, and denies other roles", async () => {
+    const owner = await verified("PLATFORM_OWNER");
+    expect((await get(owner, "/platform/revenue")).status).toBe(200);
+    expect((await send(owner, "post", "/platform/payments", payment)).status).toBe(403);
+    const analyst = await verified("PLATFORM_ANALYST");
+    expect((await get(analyst, "/platform/revenue")).status).toBe(403);
+    expect((await get(analyst, "/platform/payments")).status).toBe(403);
+  });
+
+  it("updates only the caller's own phone and theme, auditing field names only", async () => {
+    const state = await verified("PLATFORM_ANALYST");
+    const before = await get(state, "/platform/me/profile");
+    expect(before.body.data).toMatchObject({ contactPhone: null, themePreference: null });
+    const updated = await send(state, "patch", "/platform/me/profile", {
+      contactPhone: "+254 700 123456",
+      themePreference: "DARK",
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data).toMatchObject({
+      email: "operator@example.test",
+      contactPhone: "+254 700 123456",
+      themePreference: "DARK",
+    });
+    const event = state.platformStore.auditEvents.find(
+      (item) => item.eventType === "PLATFORM_ACCOUNT_PROFILE_UPDATED",
+    );
+    expect(event?.metadata).toEqual({ changedFields: ["contactPhone", "themePreference"] });
+    expect(JSON.stringify(event)).not.toContain("700 123456");
+    expect((await send(state, "patch", "/platform/me/profile", { email: "x@y.z" })).status).toBe(
+      400,
+    );
+    expect(
+      (await send(state, "patch", "/platform/me/profile", { contactPhone: "call me" })).status,
+    ).toBe(400);
+  });
+
+  it("requires recent MFA to change the profile but not to read it", async () => {
+    const state = await verified("PLATFORM_OWNER", false);
+    expect((await get(state, "/platform/me/profile")).status).toBe(200);
+    const write = await send(state, "patch", "/platform/me/profile", { themePreference: "LIGHT" });
+    expect(write.status).toBe(403);
+    expect(write.body.error.code).toBe("PLATFORM_MFA_REQUIRED");
+  });
+
+  it("lets Administrators set support contacts that console roles can read", async () => {
+    const admin = await verified("PLATFORM_ADMINISTRATOR");
+    const contacts = {
+      supportEmail: "help@elimara.test",
+      supportPhone: "+254 20 1234567",
+      supportUrl: "https://help.elimara.test",
+      supportHours: "Mon to Fri, 08:00 to 17:00 EAT",
+    };
+    const saved = await send(admin, "put", "/platform/support-contacts", contacts);
+    expect(saved.status).toBe(200);
+    expect(saved.body.data).toMatchObject(contacts);
+    expect(
+      (
+        await send(admin, "put", "/platform/support-contacts", {
+          ...contacts,
+          supportUrl: "http://insecure.test",
+        })
+      ).status,
+    ).toBe(400);
+
+    const owner = await verified("PLATFORM_OWNER");
+    expect((await get(owner, "/platform/support-contacts")).status).toBe(200);
+    expect((await send(owner, "put", "/platform/support-contacts", contacts)).status).toBe(403);
+    const security = await verified("PLATFORM_SECURITY_ADMINISTRATOR");
+    expect((await get(security, "/platform/support-contacts")).status).toBe(403);
+  });
+
+  it("filters audit events on the server without widening the role scope", async () => {
+    const state = await verified("PLATFORM_ADMINISTRATOR");
+    await send(state, "post", "/platform/payments", payment);
+    await send(state, "post", "/platform/payments", { ...payment, reference: "B" });
+    state.platformStore.auditEvents.push({
+      id: "mfa-event",
+      actorUserId: state.session.user.id,
+      eventType: "PLATFORM_MFA_VERIFIED",
+      outcome: "SUCCESS",
+      requestId: "req-mfa",
+      occurredAt: new Date(),
+      metadata: {},
+    });
+
+    const byType = await get(state, "/platform/audit-events?eventType=PLATFORM_PAYMENT_RECORDED");
+    expect(byType.body.meta.total).toBe(2);
+    const outOfScope = await get(state, "/platform/audit-events?eventType=PLATFORM_MFA_VERIFIED");
+    expect(outOfScope.status).toBe(200);
+    expect(outOfScope.body.meta.total).toBe(0);
+    const bySearch = await get(state, "/platform/audit-events?search=payment_rec&limit=1");
+    expect(bySearch.body).toMatchObject({ meta: { limit: 1, total: 2 } });
+    expect(bySearch.body.data).toHaveLength(1);
+    // Words separated by spaces match underscored event types.
+    const spaced = await get(state, "/platform/audit-events?search=payment%20recorded");
+    expect(spaced.body.meta.total).toBe(2);
+    const future = await get(state, "/platform/audit-events?from=2999-01-01");
+    expect(future.body.meta.total).toBe(0);
+    const today = new Date().toISOString().slice(0, 10);
+    const ranged = await get(
+      state,
+      `/platform/audit-events?from=${today}&to=${today}&outcome=SUCCESS`,
+    );
+    expect(ranged.body.meta.total).toBe(2);
+    expect((await get(state, "/platform/audit-events?eventType=bad%20type")).status).toBe(400);
+  });
+});

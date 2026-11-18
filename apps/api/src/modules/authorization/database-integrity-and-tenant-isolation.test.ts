@@ -672,14 +672,18 @@ describe("Database Integrity & Tenant Isolation Verification", () => {
       expect(content).toContain("@@id([schoolId, academicYearId])");
     });
 
-    it("verifies migration chronology and integrity across all 14 forward migrations", () => {
+    it("verifies migration chronology and integrity across all 22 forward migrations", () => {
       const migrationsDir = path.resolve(repoRoot, "packages/database/prisma/migrations");
       const migrationFolders = fs
         .readdirSync(migrationsDir)
         .filter((f) => fs.statSync(path.join(migrationsDir, f)).isDirectory())
         .sort();
 
-      expect(migrationFolders.length).toBe(14);
+      expect(migrationFolders.length).toBe(22);
+      expect(migrationFolders).toContain("20261113120000_platform_payments_profile_support");
+      expect(migrationFolders).toContain("20261112120000_school_registration_foundation");
+      expect(migrationFolders).toContain("20261113100000_school_status_paused");
+      expect(migrationFolders).toContain("20261113110000_subscription_terms_and_policy");
       expect(migrationFolders).toContain("20261103090000_platform_assignment_roles");
       expect(migrationFolders).toContain(
         "20261026100000_library_class_tenant_isolation_and_permissions",

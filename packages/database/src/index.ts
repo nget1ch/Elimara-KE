@@ -198,7 +198,18 @@ export type {
   PlatformPage,
   PlatformSchoolListQuery,
   PlatformSchoolRecord,
+  PlatformAccountProfileRecord,
+  PlatformAuditEventQuery,
+  PlatformPaymentQuery,
+  PlatformPaymentRecordView,
+  PlatformRevenueMonth,
+  PlatformSchoolOperations,
+  PlatformSupportContactsInput,
+  PlatformSupportContactsRecord,
+  PlatformThemePreference,
+  RecordPlatformPaymentInput,
   PlatformSchoolStatus,
+  SubscriptionProcessingRecord,
   PlatformSummary,
   ReopenClosedPlatformSchoolInput,
   SaasPlanEntitlements,
@@ -208,7 +219,12 @@ export type {
   UpdatePlatformSchoolInput,
   UpdateSaasPlanInput,
 } from "./platform-contracts.js";
-export { PlatformAdminStoreError } from "./platform-contracts.js";
+export {
+  isAllowedPlatformSchoolTransition,
+  PlatformAdminStoreError,
+  platformSchoolTransitions,
+  SCHOOL_ADMIN_ROLE_KEY,
+} from "./platform-contracts.js";
 export { PrismaPlatformAdminStore } from "./platform-store.js";
 export {
   PrismaSchoolConfigurationStore,
@@ -264,3 +280,4 @@ export * from "./backup/crypto.js";
 export * from "./backup/storage.js";
 export * from "./backup/dump-engine.js";
 export * from "./backup/backup-service.js";
+export * from "./subscription-terms.js";

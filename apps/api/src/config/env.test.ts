@@ -1,4 +1,6 @@
-import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadEnvironment, parseEnvironment, resolveEnvironmentFiles } from "./env.js";
 
@@ -57,18 +59,41 @@ describe("parseEnvironment", () => {
 });
 
 describe("resolveEnvironmentFiles and loadEnvironment", () => {
+  // Hermetic: a throwaway workspace layout with comment-only .env files, so the result does not
+  // depend on a developer's own .env (CI has none) and no real values are ever read.
+  function temporaryWorkspace(withEnvFiles: boolean) {
+    const root = mkdtempSync(join(tmpdir(), "elimara-env-test-"));
+    const apiRoot = join(root, "apps", "api");
+    for (const dir of ["src/config", "dist/config"])
+      mkdirSync(join(apiRoot, dir), { recursive: true });
+    const elsewhere = join(root, "elsewhere");
+    mkdirSync(elsewhere);
+    if (withEnvFiles) {
+      writeFileSync(join(root, ".env"), "# test-only placeholder\n");
+      writeFileSync(join(apiRoot, ".env"), "# test-only placeholder\n");
+    }
+    return { root, apiRoot, elsewhere };
+  }
+
   it("resolves existing .env files independent of the current working directory", () => {
-    const srcConfigDir = resolve(process.cwd(), "src/config");
-    const distConfigDir = resolve(process.cwd(), "dist/config");
-    const foreignCwd = resolve(process.cwd(), "../..");
+    const { root, apiRoot, elsewhere } = temporaryWorkspace(true);
+    try {
+      const expected = [resolve(root, ".env"), resolve(apiRoot, ".env")];
+      expect(resolveEnvironmentFiles(join(apiRoot, "src/config"), elsewhere)).toEqual(expected);
+      expect(resolveEnvironmentFiles(join(apiRoot, "dist/config"), elsewhere)).toEqual(expected);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
-    const fromSrc = resolveEnvironmentFiles(srcConfigDir, foreignCwd);
-    const fromDist = resolveEnvironmentFiles(distConfigDir, foreignCwd);
-
-    expect(fromSrc.length).toBeGreaterThanOrEqual(1);
-    expect(fromDist.length).toBeGreaterThanOrEqual(1);
-    expect(fromSrc.some((path) => path.endsWith(".env"))).toBe(true);
-    expect(fromDist.some((path) => path.endsWith(".env"))).toBe(true);
+  it("returns no files, without failing, when no .env file exists (as in CI)", () => {
+    const { root, apiRoot, elsewhere } = temporaryWorkspace(false);
+    try {
+      expect(resolveEnvironmentFiles(join(apiRoot, "src/config"), elsewhere)).toEqual([]);
+      expect(loadEnvironment(join(apiRoot, "src/config"), elsewhere)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("supports running from both workspace root and apps/api directory", () => {

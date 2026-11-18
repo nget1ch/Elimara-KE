@@ -1,4 +1,32 @@
-export type PlatformSchoolStatus = "ACTIVE" | "SUSPENDED" | "CLOSED";
+import type {
+  PlatformSubscriptionPolicyInput,
+  PlatformSubscriptionPolicyRecord,
+} from "./subscription-terms.js";
+
+export type PlatformSchoolStatus = "ACTIVE" | "PAUSED" | "SUSPENDED" | "CLOSED";
+
+/**
+ * Supported school lifecycle transitions (TD-5, project-owner delegated decision). PAUSED is a
+ * temporary hold and SUSPENDED is platform enforcement; both deny school access because tenant
+ * checks require ACTIVE. A pause may be escalated to a suspension, but a suspension is never
+ * softened to a pause. Closing and reopening remain unavailable.
+ */
+export const platformSchoolTransitions: ReadonlyArray<
+  readonly [PlatformSchoolStatus, PlatformSchoolStatus]
+> = [
+  ["ACTIVE", "PAUSED"],
+  ["PAUSED", "ACTIVE"],
+  ["ACTIVE", "SUSPENDED"],
+  ["SUSPENDED", "ACTIVE"],
+  ["PAUSED", "SUSPENDED"],
+];
+
+export function isAllowedPlatformSchoolTransition(
+  from: PlatformSchoolStatus,
+  to: PlatformSchoolStatus,
+): boolean {
+  return platformSchoolTransitions.some(([source, target]) => source === from && target === to);
+}
 
 export type PlatformSchoolRecord = {
   id: string;
@@ -9,6 +37,23 @@ export type PlatformSchoolRecord = {
   createdAt: Date;
   updatedAt: Date;
 };
+
+/**
+ * Aggregate operational facts for one school (TD-5, project-owner delegated decision). Only
+ * counts and administrator display names leave the tenant: no emails, identifiers or records.
+ * - activeStaff: Staff rows with status ACTIVE.
+ * - activeStudents: Student rows with status ACTIVE.
+ * - administrators: members with an ACTIVE membership and an active school-wide grant of the
+ *   reserved `school_admin` role; `name` comes from their ACTIVE staff profile, or is null when
+ *   none is linked.
+ */
+export type PlatformSchoolOperations = {
+  activeStaff: number;
+  activeStudents: number;
+  administrators: Array<{ name: string | null }>;
+};
+
+export const SCHOOL_ADMIN_ROLE_KEY = "school_admin";
 
 export type PlatformSchoolListQuery = {
   limit: number;
@@ -208,6 +253,8 @@ export type SaasPlanRecord = {
   name: string;
   description: string | null;
   entitlements: SaasPlanEntitlements;
+  /** TD-5: term in days, or null for an open-ended plan. */
+  termLengthDays: number | null;
   active: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -225,6 +272,7 @@ export type CreateSaasPlanInput = PlatformSchoolWrite & {
   name: string;
   description?: string;
   entitlements: SaasPlanEntitlements;
+  termLengthDays?: number | null;
 };
 
 export type UpdateSaasPlanInput = PlatformSchoolWrite & {
@@ -233,6 +281,7 @@ export type UpdateSaasPlanInput = PlatformSchoolWrite & {
   name?: string;
   description?: string | null;
   entitlements?: SaasPlanEntitlements;
+  termLengthDays?: number | null;
   active?: boolean;
 };
 
@@ -247,6 +296,22 @@ export type SchoolSubscriptionRecord = {
   assignedByUserId: string;
   assignedAt: Date;
   endedAt: Date | null;
+  /** TD-5: null for open-ended assignments. */
+  termEndsAt: Date | null;
+  graceEndsAt: Date | null;
+};
+
+/** A current subscription with a term, as read by the subscription processor (TD-5). */
+export type SubscriptionProcessingRecord = {
+  id: string;
+  schoolId: string;
+  schoolStatus: PlatformSchoolStatus;
+  planName: string;
+  termEndsAt: Date;
+  graceEndsAt: Date;
+  expiryRecordedAt: Date | null;
+  /** Active members holding an active school-wide school_admin grant, with active accounts. */
+  recipientUserIds: string[];
 };
 
 export type PlatformAuditRecord = {
@@ -281,6 +346,83 @@ export type PlatformAuditQuery = {
   offset: number;
 };
 
+/** TD-5: server-side audit search and filters. Always intersected with the role's allowlist. */
+export type PlatformAuditEventQuery = PlatformAuditQuery & {
+  /** Case-insensitive match on event type or request ID. */
+  search?: string;
+  eventType?: string;
+  outcome?: string;
+  actorUserId?: string;
+  occurredFrom?: Date;
+  /** Exclusive upper bound. */
+  occurredBefore?: Date;
+};
+
+export type PlatformThemePreference = "LIGHT" | "DARK" | "SYSTEM";
+
+/** TD-5: a platform user's own account settings. Personal, not platform-wide. */
+export type PlatformAccountProfileRecord = {
+  userId: string;
+  email: string;
+  contactPhone: string | null;
+  themePreference: PlatformThemePreference | null;
+};
+
+/** TD-5: platform-wide customer support contacts shown to schools. */
+export type PlatformSupportContactsRecord = {
+  supportEmail: string | null;
+  supportPhone: string | null;
+  supportUrl: string | null;
+  supportHours: string | null;
+  updatedAt: Date | null;
+  updatedByUserId: string | null;
+};
+
+export type PlatformSupportContactsInput = Omit<
+  PlatformSupportContactsRecord,
+  "updatedAt" | "updatedByUserId"
+>;
+
+/** TD-5: a payment actually received from a school, recorded by a platform administrator. */
+export type PlatformPaymentRecordView = {
+  id: string;
+  schoolId: string;
+  schoolName: string;
+  subscriptionId: string | null;
+  amountMinor: number;
+  currency: string;
+  /** Calendar date the payment was received, YYYY-MM-DD. */
+  receivedOn: string;
+  reference: string;
+  recordedByUserId: string;
+  recordedAt: Date;
+  voidedAt: Date | null;
+  voidedByUserId: string | null;
+  voidReason: string | null;
+};
+
+export type PlatformPaymentQuery = PlatformAuditQuery & {
+  schoolId?: string;
+  includeVoided: boolean;
+};
+
+export type RecordPlatformPaymentInput = PlatformSchoolWrite & {
+  schoolId: string;
+  subscriptionId: string | null;
+  amountMinor: number;
+  currency: string;
+  receivedOn: string;
+  reference: string;
+};
+
+/** Revenue for one calendar month and currency, from non-voided recorded payments. */
+export type PlatformRevenueMonth = {
+  month: string;
+  currency: string;
+  amountMinor: number;
+  payments: number;
+};
+
 export type PlatformAdminDirectoryQuery = {
   limit: number;
   offset: number;
@@ -302,6 +444,9 @@ export type PlatformAdminDirectoryRecord = {
 
 export interface PlatformAdminStore {
   listSchools(query: PlatformSchoolListQuery): Promise<PlatformPage<PlatformSchoolRecord>>;
+  summarizeSchoolOperations(
+    schoolIds: readonly string[],
+  ): Promise<Map<string, PlatformSchoolOperations>>;
   getSchool(schoolId: string): Promise<PlatformSchoolRecord | null>;
   createSchool(input: CreatePlatformSchoolInput): Promise<PlatformSchoolRecord>;
   updateSchool(input: UpdatePlatformSchoolInput): Promise<PlatformSchoolRecord | null>;
@@ -337,12 +482,43 @@ export interface PlatformAdminStore {
   endSubscription(
     input: PlatformSchoolWrite & { schoolId: string },
   ): Promise<SchoolSubscriptionRecord | null>;
+  /** Starts a new term of the current plan; null when the school has no current assignment. */
+  renewSubscription(
+    input: PlatformSchoolWrite & { schoolId: string },
+  ): Promise<SchoolSubscriptionRecord | null>;
+  getSubscriptionPolicy(): Promise<PlatformSubscriptionPolicyRecord>;
+  updateSubscriptionPolicy(
+    input: PlatformSchoolWrite & PlatformSubscriptionPolicyInput,
+  ): Promise<PlatformSubscriptionPolicyRecord>;
+  /** Current subscriptions with a term whose expiry has not yet been recorded. */
+  listSubscriptionsForProcessing(limit: number): Promise<SubscriptionProcessingRecord[]>;
+  /** Records expiry once, with a system audit event; false if already recorded or not due. */
+  recordSubscriptionExpiry(subscriptionId: string, now: Date): Promise<boolean>;
   getSummary(): Promise<PlatformSummary>;
   listPlatformAdmins(
     query: PlatformAdminDirectoryQuery,
   ): Promise<PlatformPage<PlatformAdminDirectoryRecord>>;
+  getAccountProfile(userId: string): Promise<PlatformAccountProfileRecord | null>;
+  updateAccountProfile(
+    input: PlatformSchoolWrite & {
+      contactPhone?: string | null;
+      themePreference?: PlatformThemePreference | null;
+    },
+  ): Promise<PlatformAccountProfileRecord | null>;
+  getSupportContacts(): Promise<PlatformSupportContactsRecord>;
+  updateSupportContacts(
+    input: PlatformSchoolWrite & PlatformSupportContactsInput,
+  ): Promise<PlatformSupportContactsRecord>;
+  listPayments(query: PlatformPaymentQuery): Promise<PlatformPage<PlatformPaymentRecordView>>;
+  recordPayment(input: RecordPlatformPaymentInput): Promise<PlatformPaymentRecordView>;
+  /** Null when the payment does not exist; CONFLICT when it is already voided. */
+  voidPayment(
+    input: PlatformSchoolWrite & { paymentId: string; reason: string },
+  ): Promise<PlatformPaymentRecordView | null>;
+  /** Monthly totals of non-voided payments received on or after `fromMonth` (YYYY-MM-01). */
+  getRevenueByMonth(fromMonth: string): Promise<PlatformRevenueMonth[]>;
   listAuditEvents(
-    query: PlatformAuditQuery,
+    query: PlatformAuditEventQuery,
     allowedEventTypes: readonly string[],
   ): Promise<PlatformPage<PlatformAuditRecord>>;
   getPlatformMfa(userId: string): Promise<PlatformMfaRecord | null>;

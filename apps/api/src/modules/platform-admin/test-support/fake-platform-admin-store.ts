@@ -10,6 +10,7 @@ import type {
   PlatformMfaRecord,
   PlatformPage,
   PlatformSchoolListQuery,
+  PlatformSchoolOperations,
   PlatformSchoolRecord,
   PlatformSummary,
   ReopenClosedPlatformSchoolInput,
@@ -19,7 +20,24 @@ import type {
   UpdatePlatformSchoolInput,
   UpdateSaasPlanInput,
 } from "@elimara/database";
-import { PlatformAdminStoreError } from "@elimara/database";
+import {
+  computeSubscriptionTerm,
+  DEFAULT_SUBSCRIPTION_POLICY,
+  isAllowedPlatformSchoolTransition,
+  type PlatformAccountProfileRecord,
+  PlatformAdminStoreError,
+  type PlatformAuditEventQuery,
+  type PlatformPaymentQuery,
+  type PlatformPaymentRecordView,
+  type PlatformRevenueMonth,
+  type PlatformSubscriptionPolicyInput,
+  type PlatformSubscriptionPolicyRecord,
+  type PlatformSupportContactsInput,
+  type PlatformSupportContactsRecord,
+  type PlatformThemePreference,
+  type RecordPlatformPaymentInput,
+  type SubscriptionProcessingRecord,
+} from "@elimara/database";
 
 type SchoolRegistrationAggregate = NonNullable<
   Awaited<ReturnType<PlatformAdminStore["getSchoolRegistration"]>>
@@ -74,6 +92,20 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
       items: filtered.slice(query.offset, query.offset + query.limit),
       total: filtered.length,
     };
+  }
+
+  /** Test-only operational facts keyed by school ID; schools not listed have none. */
+  readonly schoolOperations = new Map<string, PlatformSchoolOperations>();
+
+  async summarizeSchoolOperations(
+    schoolIds: readonly string[],
+  ): Promise<Map<string, PlatformSchoolOperations>> {
+    return new Map(
+      schoolIds.map((id) => [
+        id,
+        this.schoolOperations.get(id) ?? { activeStaff: 0, activeStudents: 0, administrators: [] },
+      ]),
+    );
   }
 
   async getSchool(schoolId: string): Promise<PlatformSchoolRecord | null> {
@@ -186,6 +218,7 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
       assignedByUserId: input.actorUserId,
       assignedAt: now,
       endedAt: null,
+      ...computeSubscriptionTerm(now, plan.termLengthDays, this.subscriptionPolicy.gracePeriodDays),
     };
     if (this.failPlanAssignment) {
       throw new PlatformAdminStoreError("CONFLICT", "Subscription assignment failed.");
@@ -522,9 +555,7 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
       );
     }
     if (school.status === input.status) return school;
-    const allowed =
-      (school.status === "ACTIVE" && input.status === "SUSPENDED") ||
-      (school.status === "SUSPENDED" && input.status === "ACTIVE");
+    const allowed = isAllowedPlatformSchoolTransition(school.status, input.status);
     if (!allowed) {
       throw new PlatformAdminStoreError(
         "INVALID_TRANSITION",
@@ -584,6 +615,7 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
       name: input.name,
       description: input.description ?? null,
       entitlements: input.entitlements,
+      termLengthDays: input.termLengthDays ?? null,
       active: true,
       createdAt: now,
       updatedAt: now,
@@ -648,6 +680,7 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
       assignedByUserId: input.actorUserId,
       assignedAt: now,
       endedAt: null,
+      ...computeSubscriptionTerm(now, plan.termLengthDays, this.subscriptionPolicy.gracePeriodDays),
     };
     this.subscriptions.push(subscription);
     this.audit(input, "PLATFORM_SUBSCRIPTION_ASSIGNED", {
@@ -676,8 +709,140 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
     return current;
   }
 
+  subscriptionPolicy: PlatformSubscriptionPolicyRecord = { ...DEFAULT_SUBSCRIPTION_POLICY };
+  /** Test-only recipients per school, standing in for active school_admin grants. */
+  readonly schoolAdminRecipients = new Map<string, string[]>();
+  readonly expiryRecorded = new Map<string, Date>();
+
+  async renewSubscription(input: {
+    actorUserId: string;
+    requestId: string;
+    schoolId: string;
+  }): Promise<SchoolSubscriptionRecord | null> {
+    const current = this.subscriptions.find(
+      (subscription) => subscription.schoolId === input.schoolId && subscription.endedAt === null,
+    );
+    if (!current) return null;
+    const plan = this.plans.get(current.planId);
+    if (!plan?.active) {
+      throw new PlatformAdminStoreError(
+        "CONFLICT",
+        "The current plan is no longer active, so it cannot be renewed. Assign an active plan instead.",
+      );
+    }
+    if (plan.termLengthDays === null) {
+      throw new PlatformAdminStoreError(
+        "CONFLICT",
+        "The current plan has no subscription term, so there is nothing to renew.",
+      );
+    }
+    const now = new Date();
+    const start = current.termEndsAt && current.termEndsAt > now ? current.termEndsAt : now;
+    current.endedAt = now;
+    const subscription: SchoolSubscriptionRecord = {
+      ...current,
+      id: this.id(),
+      planCode: plan.code,
+      planName: plan.name,
+      entitlements: plan.entitlements,
+      assignedByUserId: input.actorUserId,
+      assignedAt: now,
+      endedAt: null,
+      ...computeSubscriptionTerm(
+        start,
+        plan.termLengthDays,
+        this.subscriptionPolicy.gracePeriodDays,
+      ),
+    };
+    this.subscriptions.push(subscription);
+    this.audit(input, "PLATFORM_SUBSCRIPTION_RENEWED", {
+      schoolId: input.schoolId,
+      subscriptionId: subscription.id,
+      replacedSubscriptionId: current.id,
+      planId: plan.id,
+    });
+    return subscription;
+  }
+
+  async getSubscriptionPolicy(): Promise<PlatformSubscriptionPolicyRecord> {
+    return { ...this.subscriptionPolicy };
+  }
+
+  async updateSubscriptionPolicy(
+    input: { actorUserId: string; requestId: string } & PlatformSubscriptionPolicyInput,
+  ): Promise<PlatformSubscriptionPolicyRecord> {
+    const previous = this.subscriptionPolicy;
+    this.subscriptionPolicy = {
+      gracePeriodDays: input.gracePeriodDays,
+      reminderDaysBeforeExpiry: [...input.reminderDaysBeforeExpiry].sort((a, b) => b - a),
+      remindOnExpiryDay: input.remindOnExpiryDay,
+      graceReminderIntervalDays: input.graceReminderIntervalDays,
+      reminderDaysBeforeGraceEnd: [...input.reminderDaysBeforeGraceEnd].sort((a, b) => b - a),
+      updatedAt: new Date(),
+      updatedByUserId: input.actorUserId,
+    };
+    this.audit(input, "PLATFORM_SUBSCRIPTION_POLICY_UPDATED", {
+      changedFields: (
+        [
+          "gracePeriodDays",
+          "reminderDaysBeforeExpiry",
+          "remindOnExpiryDay",
+          "graceReminderIntervalDays",
+          "reminderDaysBeforeGraceEnd",
+        ] as const
+      ).filter((key) => JSON.stringify(previous[key]) !== JSON.stringify(input[key])),
+    });
+    return { ...this.subscriptionPolicy };
+  }
+
+  async listSubscriptionsForProcessing(limit: number): Promise<SubscriptionProcessingRecord[]> {
+    return this.subscriptions
+      .filter(
+        (subscription) =>
+          subscription.endedAt === null &&
+          subscription.termEndsAt !== null &&
+          subscription.graceEndsAt !== null &&
+          !this.expiryRecorded.has(subscription.id),
+      )
+      .slice(0, limit)
+      .map((subscription) => ({
+        id: subscription.id,
+        schoolId: subscription.schoolId,
+        schoolStatus: this.schools.get(subscription.schoolId)?.status ?? "CLOSED",
+        planName: subscription.planName,
+        termEndsAt: subscription.termEndsAt as Date,
+        graceEndsAt: subscription.graceEndsAt as Date,
+        expiryRecordedAt: null,
+        recipientUserIds: [...(this.schoolAdminRecipients.get(subscription.schoolId) ?? [])],
+      }));
+  }
+
+  async recordSubscriptionExpiry(subscriptionId: string, now: Date): Promise<boolean> {
+    const subscription = this.subscriptions.find((item) => item.id === subscriptionId);
+    if (
+      !subscription ||
+      subscription.endedAt !== null ||
+      !subscription.graceEndsAt ||
+      subscription.graceEndsAt > now ||
+      this.expiryRecorded.has(subscriptionId)
+    ) {
+      return false;
+    }
+    this.expiryRecorded.set(subscriptionId, now);
+    this.auditEvents.push({
+      id: this.id(),
+      actorUserId: null,
+      eventType: "PLATFORM_SUBSCRIPTION_EXPIRED",
+      outcome: "SUCCESS",
+      requestId: null,
+      occurredAt: now,
+      metadata: { schoolId: subscription.schoolId, subscriptionId, planId: subscription.planId },
+    });
+    return true;
+  }
+
   async getSummary(): Promise<PlatformSummary> {
-    const schools = { ACTIVE: 0, SUSPENDED: 0, CLOSED: 0 };
+    const schools = { ACTIVE: 0, PAUSED: 0, SUSPENDED: 0, CLOSED: 0 };
     for (const school of this.schools.values()) schools[school.status] += 1;
     return {
       schools,
@@ -722,12 +887,183 @@ export class FakePlatformAdminStore implements PlatformAdminStore {
     return { items, total: filtered.length };
   }
 
+  /** Test-only account settings keyed by user ID; absent means no active assignment. */
+  readonly accountProfiles = new Map<string, PlatformAccountProfileRecord>();
+  supportContacts: PlatformSupportContactsRecord = {
+    supportEmail: null,
+    supportPhone: null,
+    supportUrl: null,
+    supportHours: null,
+    updatedAt: null,
+    updatedByUserId: null,
+  };
+  readonly payments: PlatformPaymentRecordView[] = [];
+
+  async getAccountProfile(userId: string): Promise<PlatformAccountProfileRecord | null> {
+    const profile = this.accountProfiles.get(userId);
+    return profile ? { ...profile } : null;
+  }
+
+  async updateAccountProfile(input: {
+    actorUserId: string;
+    requestId: string;
+    contactPhone?: string | null;
+    themePreference?: PlatformThemePreference | null;
+  }): Promise<PlatformAccountProfileRecord | null> {
+    const current = this.accountProfiles.get(input.actorUserId);
+    if (!current) return null;
+    const changedFields = (["contactPhone", "themePreference"] as const).filter(
+      (key) => input[key] !== undefined && input[key] !== current[key],
+    );
+    const updated = {
+      ...current,
+      ...(input.contactPhone !== undefined ? { contactPhone: input.contactPhone } : {}),
+      ...(input.themePreference !== undefined ? { themePreference: input.themePreference } : {}),
+    };
+    this.accountProfiles.set(input.actorUserId, updated);
+    if (changedFields.length > 0) {
+      this.audit(input, "PLATFORM_ACCOUNT_PROFILE_UPDATED", { changedFields });
+    }
+    return { ...updated };
+  }
+
+  async getSupportContacts(): Promise<PlatformSupportContactsRecord> {
+    return { ...this.supportContacts };
+  }
+
+  async updateSupportContacts(
+    input: { actorUserId: string; requestId: string } & PlatformSupportContactsInput,
+  ): Promise<PlatformSupportContactsRecord> {
+    const previous = this.supportContacts;
+    this.supportContacts = {
+      supportEmail: input.supportEmail,
+      supportPhone: input.supportPhone,
+      supportUrl: input.supportUrl,
+      supportHours: input.supportHours,
+      updatedAt: new Date(),
+      updatedByUserId: input.actorUserId,
+    };
+    this.audit(input, "PLATFORM_SUPPORT_CONTACTS_UPDATED", {
+      changedFields: (
+        ["supportEmail", "supportPhone", "supportUrl", "supportHours"] as const
+      ).filter((key) => previous[key] !== input[key]),
+    });
+    return { ...this.supportContacts };
+  }
+
+  async listPayments(
+    query: PlatformPaymentQuery,
+  ): Promise<PlatformPage<PlatformPaymentRecordView>> {
+    const items = this.payments
+      .filter((payment) => !query.schoolId || payment.schoolId === query.schoolId)
+      .filter((payment) => query.includeVoided || payment.voidedAt === null)
+      .sort(
+        (left, right) =>
+          right.receivedOn.localeCompare(left.receivedOn) ||
+          right.recordedAt.getTime() - left.recordedAt.getTime(),
+      );
+    return { items: items.slice(query.offset, query.offset + query.limit), total: items.length };
+  }
+
+  async recordPayment(input: RecordPlatformPaymentInput): Promise<PlatformPaymentRecordView> {
+    const school = this.schools.get(input.schoolId);
+    if (!school) throw new PlatformAdminStoreError("CONFLICT", "School not found.");
+    if (input.subscriptionId) {
+      const subscription = this.subscriptions.find((item) => item.id === input.subscriptionId);
+      if (subscription?.schoolId !== input.schoolId) {
+        throw new PlatformAdminStoreError(
+          "CONFLICT",
+          "The subscription does not belong to this school.",
+        );
+      }
+    }
+    const payment: PlatformPaymentRecordView = {
+      id: this.id(),
+      schoolId: school.id,
+      schoolName: school.name,
+      subscriptionId: input.subscriptionId,
+      amountMinor: input.amountMinor,
+      currency: input.currency,
+      receivedOn: input.receivedOn,
+      reference: input.reference,
+      recordedByUserId: input.actorUserId,
+      recordedAt: new Date(),
+      voidedAt: null,
+      voidedByUserId: null,
+      voidReason: null,
+    };
+    this.payments.push(payment);
+    this.audit(input, "PLATFORM_PAYMENT_RECORDED", {
+      schoolId: school.id,
+      paymentId: payment.id,
+      subscriptionId: input.subscriptionId,
+    });
+    return { ...payment };
+  }
+
+  async voidPayment(input: {
+    actorUserId: string;
+    requestId: string;
+    paymentId: string;
+    reason: string;
+  }): Promise<PlatformPaymentRecordView | null> {
+    const payment = this.payments.find((item) => item.id === input.paymentId);
+    if (!payment) return null;
+    if (payment.voidedAt) {
+      throw new PlatformAdminStoreError("CONFLICT", "This payment has already been voided.");
+    }
+    payment.voidedAt = new Date();
+    payment.voidedByUserId = input.actorUserId;
+    payment.voidReason = input.reason;
+    this.audit(input, "PLATFORM_PAYMENT_VOIDED", {
+      schoolId: payment.schoolId,
+      paymentId: payment.id,
+      reason: input.reason,
+    });
+    return { ...payment };
+  }
+
+  async getRevenueByMonth(fromMonth: string): Promise<PlatformRevenueMonth[]> {
+    const totals = new Map<string, PlatformRevenueMonth>();
+    for (const payment of this.payments) {
+      if (payment.voidedAt || payment.receivedOn < fromMonth) continue;
+      const month = payment.receivedOn.slice(0, 7);
+      const key = `${month}|${payment.currency}`;
+      const row = totals.get(key) ?? {
+        month,
+        currency: payment.currency,
+        amountMinor: 0,
+        payments: 0,
+      };
+      row.amountMinor += payment.amountMinor;
+      row.payments += 1;
+      totals.set(key, row);
+    }
+    return [...totals.values()].sort(
+      (left, right) =>
+        left.month.localeCompare(right.month) || left.currency.localeCompare(right.currency),
+    );
+  }
+
   async listAuditEvents(
-    query: PlatformAuditQuery,
+    query: PlatformAuditEventQuery,
     allowedEventTypes: readonly string[],
   ): Promise<PlatformPage<PlatformAuditRecord>> {
+    const search = query.search?.toLowerCase();
     const items = this.auditEvents
       .filter((event) => allowedEventTypes.includes(event.eventType))
+      .filter((event) => !query.eventType || event.eventType === query.eventType)
+      .filter((event) => !query.outcome || event.outcome === query.outcome)
+      .filter((event) => !query.actorUserId || event.actorUserId === query.actorUserId)
+      .filter((event) => !query.occurredFrom || event.occurredAt >= query.occurredFrom)
+      .filter((event) => !query.occurredBefore || event.occurredAt < query.occurredBefore)
+      .filter(
+        (event) =>
+          !search ||
+          event.eventType.toLowerCase().includes(search) ||
+          event.eventType.toLowerCase().includes(search.trim().replace(/\s+/g, "_")) ||
+          (event.requestId ?? "").toLowerCase().includes(search),
+      )
       .slice()
       .sort(
         (left, right) =>
