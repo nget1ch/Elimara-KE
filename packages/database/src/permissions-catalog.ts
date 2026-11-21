@@ -161,6 +161,11 @@ export const SYSTEM_PERMISSIONS: readonly SystemPermissionDefinition[] = [
     description: "Assign and unassign teachers to classes and subject offerings",
     category: "staff",
   },
+  {
+    key: "staff.teaching.read",
+    description: "Access the Teacher Portal for teaching and classroom management",
+    category: "staff",
+  },
 
   // Attendance & Timetable
   {
@@ -202,7 +207,13 @@ export const SYSTEM_PERMISSIONS: readonly SystemPermissionDefinition[] = [
   },
   {
     key: "assessments.manage",
-    description: "Create and configure assessments, tests, exams, and grading scales",
+    description: "Create, schedule, and open draft assessments, tests, and exams",
+    category: "assessments",
+  },
+  // TD-9 Stage 2: grading configuration belongs to the Headteacher, separate from scheduling.
+  {
+    key: "assessments.grading.manage",
+    description: "Create and retire school grading scales",
     category: "assessments",
   },
   {
@@ -372,6 +383,56 @@ export const SYSTEM_PERMISSIONS: readonly SystemPermissionDefinition[] = [
     key: "communication.notifications.read",
     description: "View system notifications, dispatched alerts, and logs",
     category: "communication",
+  },
+
+  // Leadership coordination (TD-9 Stage 1). Definitions only: no role is granted these keys.
+  {
+    key: "leadership.reports.submit",
+    description: "Prepare, submit and follow up own leadership reports to the Headteacher",
+    category: "leadership",
+  },
+  {
+    key: "leadership.reports.review",
+    description: "Review submitted leadership reports, respond, request follow-up and close",
+    category: "leadership",
+  },
+  {
+    key: "leadership.tasks.assign",
+    description: "Assign, edit and cancel delegated leadership tasks",
+    category: "leadership",
+  },
+  {
+    key: "leadership.tasks.work",
+    description: "Read and work on leadership tasks assigned to oneself",
+    category: "leadership",
+  },
+  {
+    key: "leadership.matters.raise",
+    description: "Raise a leadership matter and read own matters",
+    category: "leadership",
+  },
+  {
+    key: "leadership.matters.respond",
+    description: "Respond to and close leadership matters addressed to oneself",
+    category: "leadership",
+  },
+
+  // School calendar (TD-9 Stage 4a). Definitions only: no role is granted these keys.
+  {
+    key: "calendar.read",
+    description: "Read calendar events, history and checklists within authorized scope",
+    category: "calendar",
+  },
+  {
+    key: "calendar.manage",
+    description: "Create and edit draft events and manage event preparation checklists",
+    category: "calendar",
+  },
+  {
+    key: "calendar.confirm",
+    description:
+      "Confirm or cancel events and edit confirmed events without returning them to draft",
+    category: "calendar",
   },
 ] as const;
 
