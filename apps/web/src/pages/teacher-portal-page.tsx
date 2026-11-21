@@ -32,6 +32,11 @@ type TeacherSection =
   | "gradebook"
   | "results-publication"
   | "grade-analytics"
+  | "announcements"
+  | "file-sharing"
+  | "forums"
+  | "projects"
+  | "collaboration"
   | "profile";
 
 export function TeacherPortalPage() {
@@ -67,6 +72,11 @@ export function TeacherPortalPage() {
     urlSection === "gradebook" ||
     urlSection === "results-publication" ||
     urlSection === "grade-analytics" ||
+    urlSection === "announcements" ||
+    urlSection === "file-sharing" ||
+    urlSection === "forums" ||
+    urlSection === "projects" ||
+    urlSection === "collaboration" ||
     urlSection === "profile"
       ? urlSection
       : "dashboard";
@@ -1425,6 +1435,441 @@ export function TeacherPortalPage() {
                 <li>• Question performance</li>
                 <li>• Growth tracking</li>
                 <li>• Export analytics reports</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Class Announcements Section */}
+      {activeSection === "announcements" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Class Announcements</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Post and manage important announcements for your classes.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + New Announcement
+            </Button>
+            <Button variant="outline">
+              View All
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Total Posted",
+                description: "This term",
+                icon: MessagesSquare,
+                value: "0",
+                subtext: "None posted",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Active",
+                description: "Currently visible",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "No active posts",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Views",
+                description: "Total student views",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "No data",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Engagement",
+                description: "Comments & replies",
+                icon: BarChart3,
+                value: "0",
+                subtext: "None yet",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Post class announcements to keep all students informed about important updates and deadlines."
+              title="No announcements posted"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Announcement Types</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Lesson updates & changes</li>
+                <li>• Assignment deadlines</li>
+                <li>• Assessment schedules</li>
+                <li>• Class activities</li>
+                <li>• General notices</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Features</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Schedule future posts</li>
+                <li>• Pin important updates</li>
+                <li>• Manage post visibility</li>
+                <li>• Track engagement</li>
+                <li>• Archive old posts</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* File Sharing & Resources Section */}
+      {activeSection === "file-sharing" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">File Sharing & Resources</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Share files, documents, and learning materials with your classes.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Upload File
+            </Button>
+            <Button variant="outline">
+              Manage Files
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Total Files",
+                description: "Shared resources",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "None shared",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "By Class",
+                description: "Active shares",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "No distributions",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Downloads",
+                description: "Total student downloads",
+                icon: BarChart3,
+                value: "0",
+                subtext: "No activity",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Storage Used",
+                description: "GB / allocated",
+                icon: FileBarChart,
+                value: "0 GB",
+                subtext: "Full quota available",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Upload and organize teaching materials, documents, and resources for easy student access."
+              title="No files uploaded"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Supported File Types</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Documents (PDF, Word)</li>
+                <li>• Presentations</li>
+                <li>• Spreadsheets</li>
+                <li>• Images & media</li>
+                <li>• Audio/video files</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Organization Tools</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Organize by folder</li>
+                <li>• Tag & categorize</li>
+                <li>• Set access permissions</li>
+                <li>• Track download stats</li>
+                <li>• Version control</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Discussion Forums Section */}
+      {activeSection === "forums" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Discussion Forums</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Facilitate class discussions and Q&A forums for collaborative learning.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + New Discussion
+            </Button>
+            <Button variant="outline">
+              View All Threads
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Active Discussions",
+                description: "Open threads",
+                icon: MessagesSquare,
+                value: "0",
+                subtext: "None started",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Total Posts",
+                description: "All contributions",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "No data",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Participation",
+                description: "% of students active",
+                icon: BarChart3,
+                value: "—",
+                subtext: "To be assessed",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Unanswered",
+                description: "Questions pending",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "None pending",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Create discussion threads to encourage peer learning and collaborative problem-solving."
+              title="No discussions started"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Forum Types</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Q&A forums</li>
+                <li>• General discussions</li>
+                <li>• Subject-specific topics</li>
+                <li>• Assignment discussions</li>
+                <li>• Peer feedback</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Moderation Tools</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Mark answer as correct</li>
+                <li>• Pin important threads</li>
+                <li>• Moderate content</li>
+                <li>• Lock/close discussions</li>
+                <li>• Award badges</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Collaborative Projects Section */}
+      {activeSection === "projects" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Collaborative Projects</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Create and manage group projects with teamwork and submission tracking.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + New Project
+            </Button>
+            <Button variant="outline">
+              View All Projects
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Active Projects",
+                description: "In progress",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "None assigned",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Teams",
+                description: "Groups formed",
+                icon: Users,
+                value: "0",
+                subtext: "No data",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Submissions",
+                description: "Completed work",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "None submitted",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Graded",
+                description: "Projects evaluated",
+                icon: BarChart3,
+                value: "0",
+                subtext: "None assessed",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Create group projects to promote teamwork, collaboration, and practical application of learning."
+              title="No projects created"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Project Management</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Define project goals</li>
+                <li>• Assign team members</li>
+                <li>• Set milestones</li>
+                <li>• Manage deadlines</li>
+                <li>• Track progress</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Collaboration Features</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Shared workspace</li>
+                <li>• File uploads</li>
+                <li>• Team chat</li>
+                <li>• Peer evaluation</li>
+                <li>• Progress comments</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Teacher Collaboration Section */}
+      {activeSection === "collaboration" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Teacher Collaboration</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Collaborate with other teachers and staff on shared initiatives and curriculum.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Start Collaboration
+            </Button>
+            <Button variant="outline">
+              View Collaborations
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Active Collaborations",
+                description: "Ongoing initiatives",
+                icon: Users,
+                value: "0",
+                subtext: "None active",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Collaborators",
+                description: "Teachers involved",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "No connections",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Shared Resources",
+                description: "Exchange documents",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "None shared",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Discussions",
+                description: "Shared planning",
+                icon: MessagesSquare,
+                value: "0",
+                subtext: "No data",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Collaborate with colleagues on curriculum planning, lesson design, and professional learning."
+              title="No collaborations started"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Collaboration Types</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Subject departments</li>
+                <li>• Grade level teams</li>
+                <li>• Curriculum planning</li>
+                <li>• Professional development</li>
+                <li>• Inter-school projects</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Shared Tools</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Shared workspace</li>
+                <li>• Document repository</li>
+                <li>• Planning calendar</li>
+                <li>• Discussion threads</li>
+                <li>• Resource library</li>
               </ul>
             </div>
           </div>
