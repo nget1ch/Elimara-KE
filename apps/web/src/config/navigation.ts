@@ -1,5 +1,6 @@
 import {
   ArrowLeftRight,
+  BarChart3,
   BookMarked,
   BookOpen,
   CalendarClock,
