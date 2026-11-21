@@ -1,4 +1,4 @@
-import { BarChart3, CalendarDays, CheckSquare, MessagesSquare, Users } from "lucide-react";
+import { BarChart3, BookOpen, CalendarDays, CheckSquare, FileBarChart, MessagesSquare, Users } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { useAuth } from "@/app/auth-provider";
@@ -19,6 +19,10 @@ type TeacherSection =
   | "attendance"
   | "marks"
   | "assessments"
+  | "schemes"
+  | "curriculum"
+  | "resources"
+  | "assignments"
   | "profile";
 
 export function TeacherPortalPage() {
@@ -41,6 +45,10 @@ export function TeacherPortalPage() {
     urlSection === "attendance" ||
     urlSection === "marks" ||
     urlSection === "assessments" ||
+    urlSection === "schemes" ||
+    urlSection === "curriculum" ||
+    urlSection === "resources" ||
+    urlSection === "assignments" ||
     urlSection === "profile"
       ? urlSection
       : "dashboard";
@@ -226,15 +234,27 @@ export function TeacherPortalPage() {
           <div>
             <h3 className="text-base font-semibold">My Classes</h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              Classes and streams you are assigned to teach.
+              Classes and streams you are assigned to teach. View class rosters, student details,
+              and teaching statistics.
             </p>
           </div>
           <div className="rounded-lg border bg-card p-6 shadow-xs">
             <EmptyState
               className="min-h-96"
-              description="You have not been assigned to any classes yet."
+              description="You have not been assigned to any classes yet. Once assigned, you'll see class details, student rosters, and engagement metrics."
               title="No classes assigned"
             />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Class Management</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• View class roster and student lists</li>
+                <li>• Track attendance by class</li>
+                <li>• View class performance trends</li>
+                <li>• Manage class-specific notices</li>
+              </ul>
+            </div>
           </div>
         </section>
       )}
@@ -245,15 +265,27 @@ export function TeacherPortalPage() {
           <div>
             <h3 className="text-base font-semibold">My Subjects</h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              Teaching subjects and responsibilities.
+              Teaching subjects and responsibilities. Manage subject-specific resources, schemes
+              of work, and curriculum planning.
             </p>
           </div>
           <div className="rounded-lg border bg-card p-6 shadow-xs">
             <EmptyState
               className="min-h-96"
-              description="You have not been assigned any subjects yet."
+              description="You have not been assigned any subjects yet. Once assigned, you'll manage subject content and planning here."
               title="No subjects assigned"
             />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Subject Management</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Link classes to subjects</li>
+                <li>• Create schemes of work</li>
+                <li>• Manage curriculum coverage</li>
+                <li>• Organize teaching resources</li>
+              </ul>
+            </div>
           </div>
         </section>
       )}
@@ -264,15 +296,45 @@ export function TeacherPortalPage() {
           <div>
             <h3 className="text-base font-semibold">Lesson Planning</h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              Create and manage your lesson plans.
+              Create and manage individual lesson plans with learning objectives, activities, and
+              assessments.
             </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Create Lesson Plan
+            </Button>
+            <Button variant="outline">
+              View Templates
+            </Button>
           </div>
           <div className="rounded-lg border bg-card p-6 shadow-xs">
             <EmptyState
               className="min-h-96"
-              description="Create your first lesson plan to get started."
-              title="No lesson plans"
+              description="Create your first lesson plan to get started. Use templates or start from scratch."
+              title="No lesson plans yet"
             />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Lesson Plan Elements</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Learning objectives & outcomes</li>
+                <li>• Instructional strategies</li>
+                <li>• Classroom activities</li>
+                <li>• Assessment methods</li>
+                <li>• Resource requirements</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Quick Actions</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Browse lesson templates</li>
+                <li>• Link to schemes of work</li>
+                <li>• Share with colleagues</li>
+                <li>• Archive old plans</li>
+              </ul>
+            </div>
           </div>
         </section>
       )}
@@ -348,6 +410,241 @@ export function TeacherPortalPage() {
               className="min-h-96"
               description="Create your first assessment to begin."
               title="No assessments created"
+            />
+          </div>
+        </section>
+      )}
+
+      {/* Schemes of Work Section */}
+      {activeSection === "schemes" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Schemes of Work</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Long-term teaching plans mapping curriculum to timetable and lesson sequences.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Create Scheme
+            </Button>
+            <Button variant="outline">
+              View Examples
+            </Button>
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-96"
+              description="Create schemes of work to map your curriculum delivery across the academic term."
+              title="No schemes created"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Scheme Components</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Curriculum topics & units</li>
+                <li>• Teaching weeks & duration</li>
+                <li>• Learning competencies</li>
+                <li>• Assessment points</li>
+                <li>• Resource allocation</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Benefits</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Plan entire term systematically</li>
+                <li>• Track curriculum completion</li>
+                <li>• Link to lesson plans</li>
+                <li>• Monitor pacing & progress</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Curriculum Coverage Section */}
+      {activeSection === "curriculum" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Curriculum Coverage</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Track and monitor curriculum completion across your subjects and classes.
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Topics Covered",
+                description: "Curriculum units completed",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "No data yet",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Coverage %",
+                description: "Overall curriculum progress",
+                icon: BarChart3,
+                value: "0%",
+                subtext: "Not started",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "On Track",
+                description: "Teaching schedule alignment",
+                icon: CheckSquare,
+                value: "—",
+                subtext: "To be assessed",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Remaining",
+                description: "Topics still to cover",
+                icon: BookOpen,
+                value: "0",
+                subtext: "Full curriculum",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Coverage tracking will display once you create schemes of work and link lesson plans."
+              title="No coverage data available"
+            />
+          </div>
+        </section>
+      )}
+
+      {/* Teaching Resources Section */}
+      {activeSection === "resources" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Teaching Resources</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Manage your library of teaching materials, documents, and multimedia resources.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Upload Resource
+            </Button>
+            <Button variant="outline">
+              Browse Library
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Total Resources",
+                description: "Items in your library",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "Empty library",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Documents",
+                description: "PDFs, Word, etc.",
+                icon: BookOpen,
+                value: "0",
+                subtext: "None uploaded",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Media Files",
+                description: "Images, videos, audio",
+                icon: BarChart3,
+                value: "0",
+                subtext: "None available",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Shared Items",
+                description: "Resources shared with you",
+                icon: Users,
+                value: "0",
+                subtext: "Nothing shared yet",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Upload teaching materials to build your resource library. You can organize by subject and topic."
+              title="No resources uploaded"
+            />
+          </div>
+        </section>
+      )}
+
+      {/* Assignments & Homework Section */}
+      {activeSection === "assignments" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Assignments & Homework</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Create, assign, and track student assignments and homework submissions.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Create Assignment
+            </Button>
+            <Button variant="outline">
+              View Submissions
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Active Assignments",
+                description: "Pending submissions",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "None assigned",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Submissions",
+                description: "Student responses",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "No data",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Graded",
+                description: "Marked assignments",
+                icon: BarChart3,
+                value: "0",
+                subtext: "None yet",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Pending Review",
+                description: "Awaiting feedback",
+                icon: MessagesSquare,
+                value: "0",
+                subtext: "All reviewed",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Create assignments to send to your students. Track submissions and provide feedback."
+              title="No assignments created"
             />
           </div>
         </section>
