@@ -5,6 +5,7 @@ import {
   CalendarClock,
   CalendarDays,
   CheckSquare,
+  Clock,
   ClipboardList,
   ClipboardCheck,
   FileBarChart,
