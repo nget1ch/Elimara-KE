@@ -37,6 +37,12 @@ type TeacherSection =
   | "forums"
   | "projects"
   | "collaboration"
+  | "form-management"
+  | "form-activities"
+  | "welfare"
+  | "form-reports"
+  | "meetings"
+  | "eot-processing"
   | "profile";
 
 export function TeacherPortalPage() {
@@ -77,6 +83,12 @@ export function TeacherPortalPage() {
     urlSection === "forums" ||
     urlSection === "projects" ||
     urlSection === "collaboration" ||
+    urlSection === "form-management" ||
+    urlSection === "form-activities" ||
+    urlSection === "welfare" ||
+    urlSection === "form-reports" ||
+    urlSection === "meetings" ||
+    urlSection === "eot-processing" ||
     urlSection === "profile"
       ? urlSection
       : "dashboard";
@@ -1870,6 +1882,528 @@ export function TeacherPortalPage() {
                 <li>• Planning calendar</li>
                 <li>• Discussion threads</li>
                 <li>• Resource library</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Class Form Management Section */}
+      {activeSection === "form-management" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Class Form Management</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Manage your class form registration and pastoral duties.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Add Student
+            </Button>
+            <Button variant="outline">
+              View Form Register
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Students in Form",
+                description: "Current roster",
+                icon: Users,
+                value: "0",
+                subtext: "No students",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Present Today",
+                description: "Marked attendance",
+                icon: CheckSquare,
+                value: "0%",
+                subtext: "No data",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Absent",
+                description: "Not present",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "Full attendance",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Late",
+                description: "Late arrivals",
+                icon: BarChart3,
+                value: "0",
+                subtext: "None recorded",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Manage your form class roster, attendance, and pastoral responsibilities here."
+              title="No form assigned"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Form Duties</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Daily register marking</li>
+                <li>• Monitor student welfare</li>
+                <li>• Communicate with parents</li>
+                <li>• Track attendance</li>
+                <li>• Manage discipline</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Management Tools</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• View class roster</li>
+                <li>• Take attendance</li>
+                <li>• Send notices</li>
+                <li>• Schedule meetings</li>
+                <li>• Generate reports</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Form Period Activities Section */}
+      {activeSection === "form-activities" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Form Period Activities</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Plan and track form period activities and character development.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Schedule Activity
+            </Button>
+            <Button variant="outline">
+              Activity Templates
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Planned Activities",
+                description: "This term",
+                icon: CalendarDays,
+                value: "0",
+                subtext: "None scheduled",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Completed",
+                description: "Executed activities",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "None done",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Participation",
+                description: "% students engaged",
+                icon: BarChart3,
+                value: "—",
+                subtext: "To be assessed",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Feedback",
+                description: "Student responses",
+                icon: MessagesSquare,
+                value: "0",
+                subtext: "No data",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Plan meaningful form period activities to build character, community, and student development."
+              title="No activities scheduled"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Activity Categories</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Character development</li>
+                <li>• Team building</li>
+                <li>• Career exploration</li>
+                <li>• Health & wellness</li>
+                <li>• Civic engagement</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Planning Features</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Schedule activities</li>
+                <li>• Assign participants</li>
+                <li>• Track attendance</li>
+                <li>• Collect feedback</li>
+                <li>• Document outcomes</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Student Welfare Section */}
+      {activeSection === "welfare" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Student Welfare & Pastoral Care</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Monitor student wellbeing and provide pastoral support and counseling.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Log Concern
+            </Button>
+            <Button variant="outline">
+              View Cases
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Active Cases",
+                description: "Students being monitored",
+                icon: User,
+                value: "0",
+                subtext: "None active",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Concerns Logged",
+                description: "This term",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "No data",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Resolved",
+                description: "Cases closed",
+                icon: CheckSquare,
+                value: "0%",
+                subtext: "None resolved",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Pending Action",
+                description: "Awaiting follow-up",
+                icon: BarChart3,
+                value: "0",
+                subtext: "All current",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Document and track student welfare concerns to ensure early intervention and support."
+              title="No welfare concerns logged"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Concern Categories</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Academic struggles</li>
+                <li>• Behavioral issues</li>
+                <li>• Social problems</li>
+                <li>• Emotional concerns</li>
+                <li>• Family situations</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Support Actions</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Schedule counseling</li>
+                <li>• Involve parents/guardians</li>
+                <li>• Create intervention plan</li>
+                <li>• Monitor progress</li>
+                <li>• Refer to specialists</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Form Teacher Reports Section */}
+      {activeSection === "form-reports" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Form Teacher Reports</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Create and manage comprehensive form teacher reports and evaluations.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + New Report
+            </Button>
+            <Button variant="outline">
+              View Templates
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Reports Created",
+                description: "This term",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "None written",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "In Progress",
+                description: "Being written",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "None started",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Submitted",
+                description: "Ready for review",
+                icon: BarChart3,
+                value: "0",
+                subtext: "None submitted",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Approved",
+                description: "Finalized reports",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "None approved",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Write detailed form teacher reports evaluating student progress, behavior, and development."
+              title="No reports created"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Report Components</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Academic progress</li>
+                <li>• Behavioral assessment</li>
+                <li>• Social development</li>
+                <li>• Attendance record</li>
+                <li>• Recommendations</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Report Features</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Use templates</li>
+                <li>• Generate automatically</li>
+                <li>• Parent feedback</li>
+                <li>• Student reflections</li>
+                <li>• Generate PDF/print</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Class Meetings & Minutes Section */}
+      {activeSection === "meetings" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Class Meetings & Minutes</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Schedule and document class meetings and meeting minutes.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Schedule Meeting
+            </Button>
+            <Button variant="outline">
+              View Minutes
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Scheduled",
+                description: "Upcoming meetings",
+                icon: CalendarDays,
+                value: "0",
+                subtext: "None scheduled",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Completed",
+                description: "Held meetings",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "None held",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Minutes",
+                description: "Documented",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "None recorded",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Action Items",
+                description: "Outstanding",
+                icon: BarChart3,
+                value: "0",
+                subtext: "All complete",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Schedule class meetings and document discussions with detailed minutes and action tracking."
+              title="No meetings scheduled"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Meeting Types</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Class council meetings</li>
+                <li>• Parent conferences</li>
+                <li>• Progress reviews</li>
+                <li>• Planning meetings</li>
+                <li>• Special events</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Documentation</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Meeting agenda</li>
+                <li>• Attendance tracking</li>
+                <li>• Discussion notes</li>
+                <li>• Decisions made</li>
+                <li>• Action items & owners</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* End-of-Term Processing Section */}
+      {activeSection === "eot-processing" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">End-of-Term Processing</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Complete term-end procedures and generate final reports and records.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              Start EOT Checklist
+            </Button>
+            <Button variant="outline">
+              View Previous EOT
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Completion %",
+                description: "EOT tasks done",
+                icon: BarChart3,
+                value: "0%",
+                subtext: "Not started",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Tasks Remaining",
+                description: "Outstanding",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "Full checklist",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Reports Ready",
+                description: "Final documents",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "None ready",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Deadline",
+                description: "Days remaining",
+                icon: CalendarDays,
+                value: "—",
+                subtext: "To be set",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Follow the end-of-term checklist to complete all required procedures, reports, and record finalization."
+              title="EOT processing not started"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">EOT Checklist</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Finalize all grades</li>
+                <li>• Complete reports</li>
+                <li>• Verify records</li>
+                <li>• Archive documents</li>
+                <li>• Handover notes</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Documents Generated</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Term summary reports</li>
+                <li>• Student progress files</li>
+                <li>• Class statistics</li>
+                <li>• Attendance records</li>
+                <li>• Recommendation letters</li>
               </ul>
             </div>
           </div>
