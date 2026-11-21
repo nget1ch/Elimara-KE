@@ -28,6 +28,10 @@ type TeacherSection =
   | "parent-comm"
   | "interventions"
   | "withdrawal"
+  | "create-assessments"
+  | "gradebook"
+  | "results-publication"
+  | "grade-analytics"
   | "profile";
 
 export function TeacherPortalPage() {
@@ -59,6 +63,10 @@ export function TeacherPortalPage() {
     urlSection === "parent-comm" ||
     urlSection === "interventions" ||
     urlSection === "withdrawal" ||
+    urlSection === "create-assessments" ||
+    urlSection === "gradebook" ||
+    urlSection === "results-publication" ||
+    urlSection === "grade-analytics" ||
     urlSection === "profile"
       ? urlSection
       : "dashboard";
@@ -1077,6 +1085,346 @@ export function TeacherPortalPage() {
                 <li>• Conduct record</li>
                 <li>• Parent consent</li>
                 <li>• Destination school info</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Create Assessments Section */}
+      {activeSection === "create-assessments" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Create Assessments</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Design and configure new assessments, quizzes, and exams for your classes.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + New Assessment
+            </Button>
+            <Button variant="outline">
+              Assessment Templates
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Total Assessments",
+                description: "Created this term",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "None created",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Published",
+                description: "Ready for grading",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "None published",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "In Progress",
+                description: "Being created",
+                icon: BarChart3,
+                value: "0",
+                subtext: "None in draft",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Archived",
+                description: "Previous term",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "No archives",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Create new assessments to evaluate student understanding and track progress."
+              title="No assessments created"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Assessment Types</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Multiple choice quizzes</li>
+                <li>• Short answer tests</li>
+                <li>• Essays & projects</li>
+                <li>• Practical examinations</li>
+                <li>• Mixed format exams</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Configuration Options</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Set total marks & weightage</li>
+                <li>• Define pass/fail thresholds</li>
+                <li>• Schedule date & time</li>
+                <li>• Assign to classes</li>
+                <li>• Set grading rubric</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Grade Book Section */}
+      {activeSection === "gradebook" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Grade Book</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Enter, view, and manage student grades across all assessments and classes.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Enter Grades
+            </Button>
+            <Button variant="outline">
+              View All Marks
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Assessments",
+                description: "With grades entered",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "No data",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Complete",
+                description: "Fully graded",
+                icon: CheckSquare,
+                value: "0%",
+                subtext: "None finished",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "In Progress",
+                description: "Partial grades",
+                icon: BarChart3,
+                value: "0%",
+                subtext: "None started",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Pending Review",
+                description: "Awaiting verification",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "All reviewed",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Enter student grades in the grade book. View all marks in a table format for easy management."
+              title="No grades entered"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Grade Entry Methods</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Spreadsheet-style entry</li>
+                <li>• Individual student entry</li>
+                <li>• Bulk import from CSV</li>
+                <li>• Mobile/tablet friendly</li>
+                <li>• Auto-calculate totals</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Grade Management</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Weight individual marks</li>
+                <li>• Calculate GPA/averages</li>
+                <li>• Compare to class average</li>
+                <li>• Flag anomalies</li>
+                <li>• Track grade history</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Results Publication Section */}
+      {activeSection === "results-publication" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Results Publication</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Review, verify, and publish assessment results to students and parents.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Publish Results
+            </Button>
+            <Button variant="outline">
+              View Publication History
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Ready to Publish",
+                description: "Verified & approved",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "None ready",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Published",
+                description: "Released to students",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "None published",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Pending Approval",
+                description: "Awaiting head approval",
+                icon: BarChart3,
+                value: "0",
+                subtext: "None pending",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Appeals",
+                description: "Grade disputes filed",
+                icon: MessagesSquare,
+                value: "0",
+                subtext: "No appeals",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Publish finalized results to make grades visible to students and parents."
+              title="No results to publish"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Pre-Publication Checks</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Verify all marks entered</li>
+                <li>• Check for anomalies</li>
+                <li>• Review grade distribution</li>
+                <li>• Validate calculations</li>
+                <li>• Get approval signatures</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Publication Options</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Public to all students</li>
+                <li>• Release by class/group</li>
+                <li>• Schedule future release</li>
+                <li>• Send notifications</li>
+                <li>• Generate report cards</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Grade Analytics Section */}
+      {activeSection === "grade-analytics" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Grade Analytics</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Analyze grade distributions, trends, and assessment effectiveness.
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Class Average",
+                description: "Mean grade score",
+                icon: BarChart3,
+                value: "—",
+                subtext: "No grades available",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Pass Rate",
+                description: "% students passing",
+                icon: CheckSquare,
+                value: "—",
+                subtext: "No data",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Std Deviation",
+                description: "Grade spread",
+                icon: FileBarChart,
+                value: "—",
+                subtext: "To be calculated",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Top Score",
+                description: "Highest mark achieved",
+                icon: BarChart3,
+                value: "—",
+                subtext: "No grades",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Grade analytics will display once assessments are graded and published."
+              title="No analytics data available"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Analysis Views</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Grade distribution charts</li>
+                <li>• Trend analysis over time</li>
+                <li>• By assessment comparison</li>
+                <li>• Student ranking/percentiles</li>
+                <li>• Subject/skill breakdown</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Insights & Reports</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Assessment difficulty index</li>
+                <li>• Discrimination analysis</li>
+                <li>• Question performance</li>
+                <li>• Growth tracking</li>
+                <li>• Export analytics reports</li>
               </ul>
             </div>
           </div>
