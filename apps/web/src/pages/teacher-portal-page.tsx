@@ -23,6 +23,11 @@ type TeacherSection =
   | "curriculum"
   | "resources"
   | "assignments"
+  | "performance"
+  | "behavior"
+  | "parent-comm"
+  | "interventions"
+  | "withdrawal"
   | "profile";
 
 export function TeacherPortalPage() {
@@ -49,6 +54,11 @@ export function TeacherPortalPage() {
     urlSection === "curriculum" ||
     urlSection === "resources" ||
     urlSection === "assignments" ||
+    urlSection === "performance" ||
+    urlSection === "behavior" ||
+    urlSection === "parent-comm" ||
+    urlSection === "interventions" ||
+    urlSection === "withdrawal" ||
     urlSection === "profile"
       ? urlSection
       : "dashboard";
@@ -646,6 +656,429 @@ export function TeacherPortalPage() {
               description="Create assignments to send to your students. Track submissions and provide feedback."
               title="No assignments created"
             />
+          </div>
+        </section>
+      )}
+
+      {/* Student Performance Analytics Section */}
+      {activeSection === "performance" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Student Performance Analytics</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Analyze and track academic performance across your classes and students.
+            </p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Class Average",
+                description: "Mean performance score",
+                icon: BarChart3,
+                value: "—",
+                subtext: "No assessments yet",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "High Performers",
+                description: "Students above target",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "To be assessed",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "At Risk",
+                description: "Students below target",
+                icon: BarChart3,
+                value: "0",
+                subtext: "No data available",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Trend",
+                description: "Performance direction",
+                icon: FileBarChart,
+                value: "—",
+                subtext: "Insufficient data",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Performance analytics will display once assessments are graded and submitted."
+              title="No performance data available"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Analysis Tools</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• View class distribution curves</li>
+                <li>• Compare performance by assessment</li>
+                <li>• Track individual growth trends</li>
+                <li>• Identify learning gaps</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Export Options</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Download class reports</li>
+                <li>• Generate student transcripts</li>
+                <li>• Create performance charts</li>
+                <li>• Share with school leadership</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Behavior & Conduct Tracking Section */}
+      {activeSection === "behavior" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Behavior & Conduct</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Track student behavior incidents, discipline records, and positive conduct.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Log Incident
+            </Button>
+            <Button variant="outline">
+              View All Records
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Total Incidents",
+                description: "Recorded in term",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "No incidents",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "High Priority",
+                description: "Serious conduct issues",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "None recorded",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Positive Records",
+                description: "Excellence awards",
+                icon: BarChart3,
+                value: "0",
+                subtext: "To be recorded",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Trending",
+                description: "Recent activity",
+                icon: MessagesSquare,
+                value: "—",
+                subtext: "No data",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Start logging student behavior incidents and positive conduct records to build a comprehensive behavior profile."
+              title="No behavior records yet"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Incident Types</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Attendance issues</li>
+                <li>• Classroom disruption</li>
+                <li>• Academic dishonesty</li>
+                <li>• Safety concerns</li>
+                <li>• Other violations</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Follow-up Actions</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Notify parents/guardians</li>
+                <li>• Schedule conferences</li>
+                <li>• Issue formal warnings</li>
+                <li>• Escalate if needed</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Parent Communication Portal Section */}
+      {activeSection === "parent-comm" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Parent Communication</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Send messages, notifications, and updates to parents and guardians.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Send Message
+            </Button>
+            <Button variant="outline">
+              Message History
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Messages Sent",
+                description: "Total communications",
+                icon: MessagesSquare,
+                value: "0",
+                subtext: "None sent",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Contacts",
+                description: "Active parent contacts",
+                icon: Users,
+                value: "0",
+                subtext: "No assignments",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Read Rate",
+                description: "Messages opened",
+                icon: CheckSquare,
+                value: "—",
+                subtext: "No data",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Pending Replies",
+                description: "Awaiting parent response",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "All current",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Use this portal to communicate important updates with parents and guardians about student progress and activities."
+              title="No messages sent yet"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Message Types</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Progress reports</li>
+                <li>• Attendance alerts</li>
+                <li>• Behavior notifications</li>
+                <li>• Event invitations</li>
+                <li>• General announcements</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Communication Options</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Send to individual parents</li>
+                <li>• Send to class groups</li>
+                <li>• Schedule future messages</li>
+                <li>• Use message templates</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Intervention Planning Section */}
+      {activeSection === "interventions" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Intervention Planning</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Create and track targeted support interventions for students needing extra help.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + Create Intervention
+            </Button>
+            <Button variant="outline">
+              View Active Plans
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Active Plans",
+                description: "Ongoing interventions",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "None created",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Students Supported",
+                description: "In intervention",
+                icon: Users,
+                value: "0",
+                subtext: "No data",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Completed",
+                description: "Successfully finished",
+                icon: BarChart3,
+                value: "0",
+                subtext: "None yet",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Success Rate",
+                description: "Student progress %",
+                icon: FileBarChart,
+                value: "—",
+                subtext: "To be assessed",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Identify struggling students and create targeted intervention plans to provide structured support."
+              title="No interventions created"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Intervention Types</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Remedial instruction</li>
+                <li>• Tutoring sessions</li>
+                <li>• Behavioral support</li>
+                <li>• Social-emotional coaching</li>
+                <li>• Peer mentoring</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Plan Elements</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Learning objectives</li>
+                <li>• Duration & frequency</li>
+                <li>• Specific strategies</li>
+                <li>• Progress monitoring</li>
+                <li>• Parent involvement</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Student Withdrawal Section */}
+      {activeSection === "withdrawal" && (
+        <section className="space-y-4">
+          <div>
+            <h3 className="text-base font-semibold">Student Withdrawal Management</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Manage student transfers, withdrawals, and exit procedures.
+            </p>
+          </div>
+          <div className="flex gap-2 mb-4">
+            <Button variant="default">
+              + New Withdrawal Request
+            </Button>
+            <Button variant="outline">
+              View Records
+            </Button>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard
+              item={{
+                title: "Pending Requests",
+                description: "Awaiting approval",
+                icon: FileBarChart,
+                value: "0",
+                subtext: "None pending",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Approved This Term",
+                description: "Completed withdrawals",
+                icon: CheckSquare,
+                value: "0",
+                subtext: "None processed",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Transfers",
+                description: "Internal movements",
+                icon: Users,
+                value: "0",
+                subtext: "No transfers",
+              }}
+            />
+            <SummaryCard
+              item={{
+                title: "Appeals",
+                description: "Under review",
+                icon: MessagesSquare,
+                value: "0",
+                subtext: "None filed",
+              }}
+            />
+          </div>
+          <div className="rounded-lg border bg-card p-6 shadow-xs">
+            <EmptyState
+              className="min-h-64"
+              description="Process student transfers and withdrawals with proper documentation and school procedures."
+              title="No withdrawal requests"
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Withdrawal Types</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Academic transfer</li>
+                <li>• Family relocation</li>
+                <li>• Independent study</li>
+                <li>• Alternative school</li>
+                <li>• Graduation</li>
+              </ul>
+            </div>
+            <div className="rounded-lg border bg-card p-4 shadow-xs">
+              <h4 className="font-semibold text-sm">Required Documents</h4>
+              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
+                <li>• Final transcript</li>
+                <li>• Academic records</li>
+                <li>• Conduct record</li>
+                <li>• Parent consent</li>
+                <li>• Destination school info</li>
+              </ul>
+            </div>
           </div>
         </section>
       )}
