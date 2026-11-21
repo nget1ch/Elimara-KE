@@ -1,14 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ComponentType, lazy, Suspense } from "react";
-import { Navigate, Route, Routes, useLocation } from "react-router";
+import { type ComponentType, lazy, Suspense, useEffect } from "react";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import { useAuth } from "@/app/auth-provider";
 import { RequestError } from "@/components/api/request-state";
 import { AppShell } from "@/components/layout/app-shell";
 import { SuperadminShell } from "@/components/layout/superadmin-shell";
 import {
+  getLeadershipLandingPath,
   LeadershipDashboardRouteElement,
   leadershipDashboardRoutes,
   SchoolRoleContextLoader,
+  useSchoolRoleContext,
 } from "@/components/leadership/school-leadership-route";
 import {
   PlatformRoleRoute,
@@ -32,6 +34,9 @@ import { PlaceholderPage } from "@/pages/placeholder-page";
 const AcademicsPage = lazy(() =>
   import("@/pages/academics-page").then((module) => ({ default: module.AcademicsPage })),
 );
+const AcademicPortalPage = lazy(() =>
+  import("@/pages/academic-portal").then((module) => ({ default: module.AcademicPortal })),
+);
 const AdmissionsPage = lazy(() =>
   import("@/pages/admissions-page").then((module) => ({ default: module.AdmissionsPage })),
 );
@@ -53,6 +58,14 @@ const LibraryPage = lazy(() =>
 const LoginPage = lazy(() =>
   import("@/pages/login-page").then((module) => ({ default: module.LoginPage })),
 );
+const CalendarPage = lazy(() =>
+  import("@/pages/calendar-page").then((module) => ({ default: module.CalendarPage })),
+);
+const LeadershipCoordinationPage = lazy(() =>
+  import("@/pages/leadership-coordination-page").then((module) => ({
+    default: module.LeadershipCoordinationPage,
+  })),
+);
 const ReportsPage = lazy(() =>
   import("@/pages/reports-page").then((module) => ({ default: module.ReportsPage })),
 );
@@ -61,6 +74,9 @@ const SettingsPage = lazy(() =>
 );
 const StaffPage = lazy(() =>
   import("@/pages/staff-page").then((module) => ({ default: module.StaffPage })),
+);
+const TeacherPortalPage = lazy(() =>
+  import("@/pages/teacher-portal-page").then((module) => ({ default: module.TeacherPortalPage })),
 );
 const StudentsPage = lazy(() =>
   import("@/pages/students-page").then((module) => ({ default: module.StudentsPage })),
@@ -96,17 +112,45 @@ export function isLibraryOnlyAccess(permissions: readonly string[] | undefined):
 }
 
 /**
- * An account whose permissions are all Finance permissions (with the finance report) works only
- * in Finance.
+ * An account whose permissions are all Finance permissions (with the finance report and
+ * read-only academic configuration for fee structures) works only in Finance.
  */
 export function isFinanceOnlyAccess(permissions: readonly string[] | undefined): boolean {
   const granted = permissions ?? [];
   return (
     granted.some((permission) => permission.startsWith("finance.")) &&
     granted.every(
-      (permission) => permission.startsWith("finance.") || permission === "reports.finance.read",
+      (permission) =>
+        permission.startsWith("finance.") ||
+        permission === "reports.finance.read" ||
+        permission === "academics.configuration.read",
     )
   );
+}
+
+/**
+ * Checks if the authenticated user holds a leadership role and redirects them to their
+ * dedicated executive dashboard. For all other school users, renders the standard dashboard.
+ * This is kept as a separate component so the hook call is unconditional (Rules of Hooks).
+ *
+ * Renders DashboardPage immediately (non-blocking) and performs an imperative redirect once
+ * the role context resolves — so regular staff see the dashboard without waiting for /access.
+ */
+function LeadershipAwareDashboard() {
+  const roleContext = useSchoolRoleContext();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (roleContext.status === "loading") return;
+    const leadershipLanding = getLeadershipLandingPath(roleContext);
+    if (leadershipLanding) {
+      void navigate(leadershipLanding, { replace: true });
+    }
+  }, [roleContext, navigate]);
+
+  // Render the standard dashboard immediately; leadership users will be redirected once
+  // the role context resolves. This avoids a blocking loading state for regular staff.
+  return <DashboardPage />;
 }
 
 /** Portal-only accounts land on their workspace instead of the school dashboard. */
@@ -116,7 +160,7 @@ function DashboardEntry() {
   if (isParentOnlyAccess(school?.permissions)) return <Navigate to="/parent" replace />;
   if (isLibraryOnlyAccess(school?.permissions)) return <Navigate to="/library" replace />;
   if (isFinanceOnlyAccess(school?.permissions)) return <Navigate to="/finance" replace />;
-  return <DashboardPage />;
+  return <LeadershipAwareDashboard />;
 }
 const TimetablePage = lazy(() =>
   import("@/pages/timetable-page").then((module) => ({ default: module.TimetablePage })),
@@ -195,13 +239,18 @@ const pageRoutes = [
   { href: "/students", component: StudentsPage },
   { href: "/student-transfers", component: StudentTransfersPage },
   { href: "/academics", component: AcademicsPage },
+  { href: "/academics/portal", component: AcademicPortalPage },
+  { href: "/academic-portal", component: AcademicPortalPage },
   { href: "/attendance", component: AttendancePage },
   { href: "/examinations", component: ExaminationsPage },
   { href: "/finance", component: FinancePage },
   { href: "/library", component: LibraryPage },
   { href: "/staff", component: StaffPage },
+  { href: "/teacher", component: TeacherPortalPage },
   { href: "/timetable", component: TimetablePage },
   { href: "/reports", component: ReportsPage },
+  { href: "/leadership-coordination", component: LeadershipCoordinationPage },
+  { href: "/calendar", component: CalendarPage },
   { href: "/settings", component: SettingsPage },
 ];
 
@@ -364,6 +413,10 @@ export function AppRouter() {
               element={<LeadershipDashboardRouteElement role={route.role} />}
             />
           ))}
+          <Route
+            path="/leadership/owner-director/:section"
+            element={<LeadershipDashboardRouteElement role="school_owner_director" />}
+          />
           {getVisibleSchoolNavigationItems(school)
             .filter((item) => !pageRoutes.some((route) => route.href === item.href))
             .map((item) => (
