@@ -1,4 +1,10 @@
-import { Building2, CheckCircle2, GraduationCap, LogOut, User } from "lucide-react";
+import {
+  Building2,
+  CheckCircle2,
+  GraduationCap,
+  LogOut,
+  User,
+} from "lucide-react";
 import { useRef, useState } from "react";
 import { useLocation } from "react-router";
 import { useAuth } from "@/app/auth-provider";
@@ -15,6 +21,7 @@ import {
 } from "@/components/layout/workspace-navigation";
 import { Button } from "@/components/ui/button";
 import { getVisibleSchoolNavigationItems } from "@/config/navigation";
+import { ownerSections } from "@/pages/owner-director-portal";
 import { useSchoolData } from "@/lib/api/school-data";
 
 function Brand() {
@@ -46,12 +53,14 @@ function SidebarContent({
   onNavigate,
   items,
   leadershipItems,
+  directorItems,
   transferAccessError,
   transferAccessPending,
   onRetryTransferAccess,
 }: SidebarContentProps & {
   items: ReturnType<typeof getVisibleSchoolNavigationItems>;
   leadershipItems: WorkspaceNavigationItem[];
+  directorItems: WorkspaceNavigationItem[];
 }) {
   const { school, user, logout, schools, selectSchool } = useAuth();
   const [logoutError, setLogoutError] = useState<string | null>(null);
@@ -112,6 +121,19 @@ function SidebarContent({
           <WorkspaceNavigationLinks
             ariaLabel="Leadership navigation"
             items={leadershipItems}
+            onNavigate={onNavigate}
+          />
+          <div className="mb-4" />
+        </>
+      )}
+      {directorItems.length > 0 && (
+        <>
+          <p className="mb-2 px-6 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+            Director Portal
+          </p>
+          <WorkspaceNavigationLinks
+            ariaLabel="Director portal navigation"
+            items={directorItems}
             onNavigate={onNavigate}
           />
           <div className="mb-4" />
@@ -180,29 +202,79 @@ export function AppShell() {
   }>("/student-transfers/branches", {}, { enabled: needsBranchTransferRead });
   const branchPermissions =
     branchAccessQuery.data?.data.flatMap((branch) => branch.permissions) ?? [];
-  const navigation = getVisibleSchoolNavigationItems(school, branchPermissions);
-  // Leadership links come only from verified server role context; landing dashboard first.
+  const roleContext = useSchoolRoleContext();
   const leadershipItems: WorkspaceNavigationItem[] = getLeadershipDashboardLinks(
-    useSchoolRoleContext(),
+    roleContext,
   ).map((link) => ({ label: link.label, href: link.path, icon: Building2 }));
   const location = useLocation();
   const currentPath = location.pathname.replace(/\/+$/, "") || "/";
   const leadershipRoute = leadershipDashboardRoutes.find((route) => route.path === currentPath);
-  const activeItem = navigation.find(
-    (item) => currentPath === item.href || currentPath.startsWith(`${item.href}/`),
-  ) ?? {
-    label: leadershipRoute ? schoolLeadershipRoleLabels[leadershipRoute.role] : navigation[0].label,
-  };
+
+  const isOwnerDirector =
+    roleContext.status === "resolved" &&
+    roleContext.landingRoleKey === "school_owner_director";
+
+  const directorItems: WorkspaceNavigationItem[] = isOwnerDirector
+    ? ownerSections.map((sec) => ({
+        label: sec.label,
+        href: sec.path,
+        icon: sec.icon,
+        end: sec.path === "/leadership/owner-director",
+      }))
+    : [];
+
+  const effectiveLeadershipItems = isOwnerDirector ? [] : leadershipItems;
+
+  const navigation = getVisibleSchoolNavigationItems(school, branchPermissions);
+
+  function isItemAccessible(item: ReturnType<typeof getVisibleSchoolNavigationItems>[0]): boolean {
+    if (isOwnerDirector) {
+      return item.href === "/reports" || item.href === "/settings";
+    }
+    return true;
+  }
+
+  const items = navigation.filter(isItemAccessible);
+
+  function findActiveInChildren(
+    items: readonly ReturnType<typeof getVisibleSchoolNavigationItems>[0][],
+    path: string,
+  ): ReturnType<typeof getVisibleSchoolNavigationItems>[0] | undefined {
+    for (const item of items) {
+      if (item.href && (path === item.href || path.startsWith(`${item.href}/`))) {
+        return item;
+      }
+      if (item.children) {
+        const child = findActiveInChildren(item.children, path);
+        if (child) return child;
+      }
+    }
+    return undefined;
+  }
+
+  const directorActive = directorItems.find(
+    (item) =>
+      currentPath === item.href ||
+      (item.href !== "/leadership/owner-director" && currentPath.startsWith(`${item.href}/`)),
+  );
+
+  const activeNavItem = findActiveInChildren(items, currentPath);
+  const activeItem =
+    directorActive ??
+    activeNavItem ?? {
+      label: leadershipRoute ? schoolLeadershipRoleLabels[leadershipRoute.role] : (items[0]?.label ?? "Workspace"),
+    };
 
   return (
     <DashboardWorkspaceLayout
       navigationLabel="navigation"
       pageTitle={activeItem.label}
-      workspaceHref="/dashboard"
+      workspaceHref={directorItems[0]?.href ?? leadershipItems[0]?.href ?? "/dashboard"}
       renderSidebar={(onNavigate) => (
         <SidebarContent
-          items={navigation}
-          leadershipItems={leadershipItems}
+          items={items}
+          leadershipItems={effectiveLeadershipItems}
+          directorItems={directorItems}
           onNavigate={onNavigate}
           onRetryTransferAccess={() => void branchAccessQuery.refetch()}
           transferAccessError={needsBranchTransferRead && branchAccessQuery.isError}

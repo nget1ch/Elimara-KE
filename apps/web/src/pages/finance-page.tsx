@@ -1,6 +1,6 @@
 import { WalletCards } from "lucide-react";
-import { useState } from "react";
-import { Link } from "react-router";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 import { useAuth } from "@/app/auth-provider";
 import {
   DashboardDataTable,
@@ -9,9 +9,12 @@ import {
 import { SummaryCard } from "@/components/dashboard/summary-card";
 import { FeeStructureDeactivateButton } from "@/components/finance/fee-structure-deactivate";
 import { FeeStructureEditor } from "@/components/finance/fee-structure-editor";
-import { PaymentWorkspace } from "@/components/finance/payment-workspace";
+import { PaymentWorkspace, type StudentChoice } from "@/components/finance/payment-workspace";
+import { ReceiptBrowser } from "@/components/finance/receipt-browser";
+import { ReceiptView } from "@/components/finance/receipt-view";
+import { BulkChargeWorkflow } from "@/components/finance/bulk-charge-workflow";
+import { FinanceOfficerDashboard } from "@/components/finance/finance-officer-dashboard";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import {
   EmptyState,
   ErrorState,
@@ -31,6 +34,8 @@ type FeeStructure = {
   termId: string;
   classId: string;
   status: "ACTIVE" | "INACTIVE";
+  editable?: boolean;
+  postedChargeCount?: number;
   items: Array<{ id: string; name: string; amount: string }>;
 };
 
@@ -47,7 +52,20 @@ type FinancialAccount = {
   netBalance: string;
 };
 
-type FinanceSection = "structures" | "accounts" | "payments";
+type FinanceSection = "dashboard" | "structures" | "accounts" | "payments" | "receipts" | "bulk-charges";
+
+type ReceiptRecord = {
+  id: string;
+  paymentId: string;
+  admissionNumber: string;
+  studentGivenName: string;
+  studentFamilyName: string;
+  amount: string;
+  method: string;
+  reference: string | null;
+  receivedAt: string;
+  issuedAt: string;
+};
 
 type FinanceReport = {
   from: string;
@@ -58,6 +76,13 @@ type FinanceReport = {
   outstandingCharges: string;
   unappliedCredit: string;
   reconciliationExceptionCount: number;
+  feesBilled?: string;
+  feesCollected?: string;
+  collectionRate?: string;
+  todayCollections?: string;
+  todayPaymentCount?: number;
+  studentsWithBalanceCount?: number;
+  activeExceptionCount?: number;
 };
 
 function localDate(value: Date) {
@@ -66,12 +91,15 @@ function localDate(value: Date) {
 
 export function FinancePage() {
   const { school } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const permissions = new Set(school?.permissions ?? []);
   const canReadStructures = permissions.has("finance.fees.read");
   const canManageStructures = permissions.has("finance.fees.manage");
   const canReadAccounts = permissions.has("finance.accounts.read");
   const canReadPayments = permissions.has("finance.payments.read");
+  const canPostCharges = permissions.has("finance.charges.post");
   const canRecordPayments = permissions.has("finance.payments.record");
+  const canReadReceipts = permissions.has("finance.receipts.read");
   const canManageAllocations = permissions.has("finance.adjustments.manage");
   const canManageRefunds = permissions.has("finance.refunds.manage");
   const canManageAdjustments = permissions.has("finance.adjustments.manage");
@@ -79,6 +107,7 @@ export function FinancePage() {
   const canReadStudents = permissions.has("students.profile.read");
   const canOpenPayments =
     canReadPayments ||
+    canPostCharges ||
     canRecordPayments ||
     canManageRefunds ||
     canManageAdjustments ||
@@ -88,23 +117,47 @@ export function FinancePage() {
     canReadReport &&
     permissions.has("reports.finance.read") &&
     permissions.has("reports.exports.generate");
-  const [section, setSection] = useState<FinanceSection>(
-    canReadAccounts ? "accounts" : "structures",
-  );
+
+  const urlSection = (searchParams.get("section") ?? "") as FinanceSection;
   const activeSection: FinanceSection =
-    section === "payments" && canOpenPayments
-      ? "payments"
-      : section === "accounts" && canReadAccounts
-        ? "accounts"
-        : canReadStructures || canManageStructures
-          ? "structures"
-          : canReadAccounts
-            ? "accounts"
-            : "payments";
+    urlSection === "dashboard" && canReadReport
+      ? "dashboard"
+      : urlSection === "bulk-charges" && canPostCharges
+        ? "bulk-charges"
+        : urlSection === "payments" && canOpenPayments
+          ? "payments"
+          : urlSection === "receipts" && canReadReceipts
+            ? "receipts"
+            : urlSection === "accounts" && canReadAccounts
+              ? "accounts"
+              : urlSection === "structures" && (canReadStructures || canManageStructures)
+                ? "structures"
+                : canReadReport
+                  ? "dashboard"
+                  : canReadStructures || canManageStructures
+                    ? "structures"
+                    : canReadAccounts
+                      ? "accounts"
+                      : "payments";
   const [to, setTo] = useState(() => localDate(new Date()));
   const [structureOffset, setStructureOffset] = useState(0);
   const [accountOffset, setAccountOffset] = useState(0);
+  const [accountSearchInput, setAccountSearchInput] = useState("");
   const [accountSearch, setAccountSearch] = useState("");
+  const [selectedStudentForPayment, setSelectedStudentForPayment] =
+    useState<StudentChoice | null>(null);
+  const [selectedReceipt, setSelectedReceipt] = useState<ReceiptRecord | null>(null);
+
+  useEffect(() => {
+    const nextSearch = accountSearchInput.trim();
+    if (nextSearch === accountSearch) return;
+    const timer = setTimeout(() => {
+      setAccountSearch(nextSearch);
+      setAccountOffset(0);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [accountSearchInput, accountSearch]);
+
   const [feeStructureMessage, setFeeStructureMessage] = useState("");
   const [exportingReport, setExportingReport] = useState(false);
   const [reportExportError, setReportExportError] = useState<Error | null>(null);
@@ -152,7 +205,7 @@ export function FinancePage() {
     {
       limit: pageSize,
       offset: accountOffset,
-      search: accountSearch.trim(),
+      search: accountSearch || undefined,
     },
     { enabled: canReadAccounts && activeSection === "accounts" },
   );
@@ -162,6 +215,7 @@ export function FinancePage() {
     !canManageStructures &&
     !canReadAccounts &&
     !canOpenPayments &&
+    !canReadReceipts &&
     !canReadReport
   ) {
     return (
@@ -268,28 +322,31 @@ export function FinancePage() {
               onRetry={() => void report.refetch()}
             />
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <SummaryCard
                 item={{
-                  title: "Payments received",
-                  description: "Collections during selected period",
+                  title: "Fees billed",
+                  description: "Charges posted",
                   icon: WalletCards,
-                  value: formatKes(report.data.data.paymentsReceived),
+                  value: formatKes(report.data.data.feesBilled ?? "0.00"),
+                  subtext: `${report.data.data.chargeCount} charges posted`,
+                }}
+              />
+              <SummaryCard
+                item={{
+                  title: "Fees collected",
+                  description: "Payments received",
+                  icon: WalletCards,
+                  value: formatKes(
+                    report.data.data.feesCollected ?? report.data.data.paymentsReceived,
+                  ),
                   subtext: `${report.data.data.paymentCount} payments in the period`,
                 }}
               />
               <SummaryCard
                 item={{
-                  title: "Charges posted",
-                  description: "Charges posted during selected period",
-                  icon: WalletCards,
-                  value: report.data.data.chargeCount,
-                }}
-              />
-              <SummaryCard
-                item={{
-                  title: "Outstanding charges",
-                  description: "Current outstanding balance",
+                  title: "Outstanding fees",
+                  description: "Current unsatisfied balance",
                   icon: WalletCards,
                   value: formatKes(report.data.data.outstandingCharges),
                   subtext: "Current balance at report time",
@@ -297,19 +354,49 @@ export function FinancePage() {
               />
               <SummaryCard
                 item={{
-                  title: "Unapplied credit",
-                  description: "Current unallocated payment amount",
+                  title: "Collection rate",
+                  description: "Fee collection realization rate",
                   icon: WalletCards,
-                  value: formatKes(report.data.data.unappliedCredit),
-                  subtext: "Current balance at report time",
+                  value: report.data.data.collectionRate ?? "N/A",
+                  subtext: "Net collections vs fees billed",
+                }}
+              />
+              <SummaryCard
+                item={{
+                  title: "Today's collections",
+                  description: "School-local collections today",
+                  icon: WalletCards,
+                  value: formatKes(report.data.data.todayCollections ?? "0.00"),
+                  subtext: `${report.data.data.todayPaymentCount ?? 0} payments today`,
+                }}
+              />
+              <SummaryCard
+                item={{
+                  title: "Students with balance",
+                  description: "Active accounts with balance due",
+                  icon: WalletCards,
+                  value: report.data.data.studentsWithBalanceCount ?? 0,
+                  subtext: "Students with balance > KES 0",
                 }}
               />
               <SummaryCard
                 item={{
                   title: "Reconciliation exceptions",
-                  description: "Exceptions observed during selected period",
+                  description: "Unresolved reconciliation exceptions",
                   icon: WalletCards,
-                  value: report.data.data.reconciliationExceptionCount,
+                  value:
+                    report.data.data.activeExceptionCount ??
+                    report.data.data.reconciliationExceptionCount,
+                  subtext: `${report.data.data.reconciliationExceptionCount} exceptions in period`,
+                }}
+              />
+              <SummaryCard
+                item={{
+                  title: "Unapplied payments",
+                  description: "Current unallocated payment amount",
+                  icon: WalletCards,
+                  value: formatKes(report.data.data.unappliedCredit),
+                  subtext: "Current balance at report time",
                 }}
               />
             </div>
@@ -322,57 +409,22 @@ export function FinancePage() {
         </section>
       )}
 
-      {(canReadAccounts || canReadStructures || canManageStructures || canOpenPayments) && (
-        <nav aria-label="Finance records" className="flex gap-1 overflow-x-auto border-b">
-          {canReadAccounts && (
-            <button
-              aria-pressed={activeSection === "accounts"}
-              className={`min-h-11 border-b-2 px-4 text-sm font-medium ${
-                activeSection === "accounts"
-                  ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground"
-              }`}
-              onClick={() => setSection("accounts")}
-              type="button"
-            >
-              Student accounts
-            </button>
-          )}
-          {(canReadStructures || canManageStructures) && (
-            <button
-              aria-pressed={activeSection === "structures"}
-              className={`min-h-11 border-b-2 px-4 text-sm font-medium ${
-                activeSection === "structures"
-                  ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground"
-              }`}
-              onClick={() => setSection("structures")}
-              type="button"
-            >
-              Fee structures
-            </button>
-          )}
-          {canOpenPayments && (
-            <button
-              aria-pressed={activeSection === "payments"}
-              className={`min-h-11 border-b-2 px-4 text-sm font-medium ${
-                activeSection === "payments"
-                  ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground"
-              }`}
-              onClick={() => setSection("payments")}
-              type="button"
-            >
-              Payments
-            </button>
-          )}
-        </nav>
-      )}
-
-      {(canReadAccounts || canReadStructures || canManageStructures || canOpenPayments) && (
-        <Card className="shadow-none">
-          <CardContent className="space-y-4 p-4 sm:p-5">
-            {activeSection === "payments" ? (
+      {(canReadAccounts || canReadStructures || canManageStructures || canOpenPayments || canReadReceipts || canPostCharges || canReadReport) && (
+        <section className="space-y-4">
+          {activeSection === "dashboard" ? (
+            <FinanceOfficerDashboard onNavigateTo={(section) => {
+              const newParams = new URLSearchParams(searchParams);
+              newParams.set("section", section);
+              setSearchParams(newParams);
+            }} />
+            ) : activeSection === "bulk-charges" ? (
+              <BulkChargeWorkflow />
+            ) : activeSection === "receipts" ? (
+              <ReceiptBrowser
+                canReadReceipts={canReadReceipts}
+                onSelectReceipt={(receipt) => setSelectedReceipt(receipt)}
+              />
+            ) : activeSection === "payments" ? (
               <PaymentWorkspace
                 key={school?.id ?? "no-school"}
                 canManageAdjustments={canManageAdjustments}
@@ -381,8 +433,11 @@ export function FinancePage() {
                 canReconcilePayments={canReconcilePayments}
                 canReadAccounts={canReadAccounts}
                 canReadPayments={canReadPayments}
+                canReadReceipts={canReadReceipts}
+                canPostCharges={canPostCharges}
                 canReadStudents={canReadStudents}
                 canRecordPayments={canRecordPayments}
+                initialStudent={selectedStudentForPayment}
               />
             ) : (
               activeSection === "structures" &&
@@ -416,13 +471,19 @@ export function FinancePage() {
                   aria-label="Search student accounts"
                   className="h-10 w-full rounded-md border border-input bg-background px-3 text-foreground sm:max-w-md"
                   maxLength={100}
-                  onChange={(event) => {
-                    setAccountSearch(event.target.value);
-                    setAccountOffset(0);
+                  onChange={(event) => setAccountSearchInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      const next = accountSearchInput.trim();
+                      if (next !== accountSearch) {
+                        setAccountSearch(next);
+                        setAccountOffset(0);
+                      }
+                    }
                   }}
                   placeholder="Admission number or student name"
                   type="search"
-                  value={accountSearch}
+                  value={accountSearchInput}
                 />
               </label>
             )}
@@ -486,15 +547,26 @@ export function FinancePage() {
                         <td className="px-4 py-3">{item.status.toLowerCase()}</td>
                         {canManageStructures && (
                           <td className="px-4 py-3">
-                            {item.status === "ACTIVE" ? (
-                              <FeeStructureDeactivateButton
-                                onDeactivated={(name) => {
-                                  setFeeStructureMessage(`"${name}" was deactivated.`);
-                                  void structures.refetch();
-                                }}
-                                structure={item}
-                              />
-                            ) : null}
+                            <div className="flex flex-wrap gap-2">
+                              {item.status === "ACTIVE" && item.editable !== false ? (
+                                <FeeStructureEditor
+                                  onSaved={() => {
+                                    setFeeStructureMessage(`"${item.name}" was updated.`);
+                                    void structures.refetch();
+                                  }}
+                                  structure={{ ...item, editable: item.editable ?? true, postedChargeCount: item.postedChargeCount ?? 0 }}
+                                />
+                              ) : null}
+                              {item.status === "ACTIVE" ? (
+                                <FeeStructureDeactivateButton
+                                  onDeactivated={(name) => {
+                                    setFeeStructureMessage(`"${name}" was deactivated.`);
+                                    void structures.refetch();
+                                  }}
+                                  structure={item}
+                                />
+                              ) : null}
+                            </div>
                           </td>
                         )}
                       </tr>
@@ -540,6 +612,7 @@ export function FinancePage() {
                     "Outstanding charges",
                     "Unapplied credit",
                     "Balance due",
+                    ...(canOpenPayments ? ["Actions"] : []),
                   ]}
                 >
                   {accounts.data.data.map((account) => (
@@ -562,6 +635,28 @@ export function FinancePage() {
                       <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">
                         {formatKes(account.balanceDue)}
                       </td>
+                      {canOpenPayments && (
+                        <td className="px-4 py-3">
+                          <Button
+                            onClick={() => {
+                              setSelectedStudentForPayment({
+                                id: account.studentId,
+                                admissionNumber: account.admissionNumber,
+                                givenName: account.studentGivenName,
+                                familyName: account.studentFamilyName,
+                              });
+                              const newParams = new URLSearchParams(searchParams);
+                              newParams.set("section", "payments");
+                              setSearchParams(newParams);
+                            }}
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                          >
+                            View ledger
+                          </Button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </DashboardDataTable>
@@ -578,8 +673,14 @@ export function FinancePage() {
                 />
               </>
             )}
-          </CardContent>
-        </Card>
+        </section>
+      )}
+
+      {selectedReceipt && (
+        <ReceiptView
+          receipt={selectedReceipt}
+          onClose={() => setSelectedReceipt(null)}
+        />
       )}
     </div>
   );

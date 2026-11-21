@@ -1,6 +1,7 @@
 import {
   ArrowLeftRight,
   BookOpen,
+  CalendarClock,
   CalendarDays,
   ClipboardList,
   ClipboardCheck,
@@ -8,6 +9,7 @@ import {
   GraduationCap,
   LayoutDashboard,
   type LucideIcon,
+  MessagesSquare,
   Settings2,
   UserRound,
   Users,
@@ -19,7 +21,7 @@ import { reportViewPermissions } from "@/config/report-permissions";
 
 export type NavigationItem = {
   label: string;
-  href: string;
+  href?: string;
   description: string;
   icon: LucideIcon;
   requiredPermissions?: readonly string[];
@@ -27,6 +29,8 @@ export type NavigationItem = {
   requiredBranchPermissions?: readonly string[];
   /** Presentation only: label and description for viewers holding none of `writePermissions`. */
   readOnly?: { label: string; description: string; writePermissions: readonly string[] };
+  /** Sub-items for grouped navigation (like Finance portal) */
+  children?: readonly NavigationItem[];
 };
 
 export const navigationItems: NavigationItem[] = [
@@ -111,9 +115,8 @@ export const navigationItems: NavigationItem[] = [
     requiredPermissions: ["assessments.read"],
   },
   {
-    label: "Finance",
-    href: "/finance",
-    description: "Manage fee structures, accounts, and payment workflows.",
+    label: "Finance Portal",
+    description: "Complete finance management and reporting for your school.",
     icon: WalletCards,
     requiredPermissions: [
       "finance.accounts.read",
@@ -125,6 +128,43 @@ export const navigationItems: NavigationItem[] = [
       "finance.adjustments.manage",
       "finance.refunds.manage",
       "finance.payments.reconcile",
+    ],
+    children: [
+      {
+        label: "Finance Dashboard",
+        href: "/finance?section=dashboard",
+        description: "KPIs, collection trends, and finance overview.",
+        icon: FileBarChart,
+        requiredPermissions: ["finance.reports.read"],
+      },
+      {
+        label: "Fee Structures",
+        href: "/finance?section=structures",
+        description: "Create and manage school fee structures.",
+        icon: WalletCards,
+        requiredPermissions: ["finance.fees.manage"],
+      },
+      {
+        label: "Student Accounts",
+        href: "/finance?section=accounts",
+        description: "View and manage individual student accounts.",
+        icon: Users,
+        requiredPermissions: ["finance.accounts.read"],
+      },
+      {
+        label: "Payments & Receipts",
+        href: "/finance?section=payments",
+        description: "Record payments and manage payment receipts.",
+        icon: WalletCards,
+        requiredPermissions: ["finance.payments.read"],
+      },
+      {
+        label: "Bulk Posting",
+        href: "/finance?section=bulk-charges",
+        description: "Post charges to multiple students at once.",
+        icon: ClipboardList,
+        requiredPermissions: ["finance.charges.post"],
+      },
     ],
   },
   {
@@ -166,6 +206,29 @@ export const navigationItems: NavigationItem[] = [
     requiredPermissionSets: Object.values(reportViewPermissions),
   },
   {
+    label: "Leadership coordination",
+    href: "/leadership-coordination",
+    description: "Reports to the Headteacher, delegated tasks and matters between school leaders.",
+    icon: MessagesSquare,
+    requiredPermissions: [
+      "leadership.reports.submit",
+      "leadership.reports.review",
+      "leadership.tasks.assign",
+      "leadership.tasks.work",
+      "leadership.matters.raise",
+      "leadership.matters.respond",
+    ],
+  },
+  {
+    label: "Calendar",
+    href: "/calendar",
+    description: "School events and their preparation checklists, within your calendar scope.",
+    icon: CalendarClock,
+    // School-wide calendar.read only. Branch-only calendar access is discovered on the page itself
+    // (GET /calendar/branches); the shell does not request it for every user.
+    requiredPermissions: ["calendar.read"],
+  },
+  {
     label: "Settings",
     href: "/settings",
     description: "View or update the school profile and contact details.",
@@ -181,30 +244,63 @@ export type SchoolNavigationAccess =
   | null
   | undefined;
 
+function isItemVisible(
+  item: NavigationItem,
+  granted: Set<string>,
+  branchGranted: Set<string>,
+): boolean {
+  return (
+    item.href === "/dashboard" ||
+    (!item.requiredPermissions && !item.requiredPermissionSets) ||
+    Boolean(item.requiredPermissions?.some((permission) => granted.has(permission))) ||
+    Boolean(item.requiredBranchPermissions?.some((permission) => branchGranted.has(permission))) ||
+    Boolean(
+      item.requiredPermissionSets?.some((permissions) =>
+        permissions.every((permission) => granted.has(permission)),
+      ),
+    )
+  );
+}
+
 export function getVisibleSchoolNavigationItems(
   access: SchoolNavigationAccess,
   branchPermissions: readonly string[] = [],
 ) {
   const granted = new Set(access?.permissions ?? []);
   const branchGranted = new Set(branchPermissions);
-  const visible = navigationItems.filter(
-    (item) =>
-      item.href === "/dashboard" ||
-      (!item.requiredPermissions && !item.requiredPermissionSets) ||
-      Boolean(item.requiredPermissions?.some((permission) => granted.has(permission))) ||
-      Boolean(
-        item.requiredBranchPermissions?.some((permission) => branchGranted.has(permission)),
-      ) ||
-      Boolean(
-        item.requiredPermissionSets?.some((permissions) =>
-          permissions.every((permission) => granted.has(permission)),
-        ),
-      ),
-  );
-  // Presentation only: visibility is decided above and is unchanged by the read-only wording.
-  return visible.map(({ readOnly, ...item }) =>
-    readOnly && !readOnly.writePermissions.some((permission) => granted.has(permission))
-      ? { ...item, label: readOnly.label, description: readOnly.description }
-      : item,
-  );
+
+  const processItem = (item: NavigationItem): NavigationItem | null => {
+    if (!isItemVisible(item, granted, branchGranted)) {
+      return null;
+    }
+
+    if (item.children) {
+      const visibleChildren = item.children
+        .map((child) => processItem(child))
+        .filter((child): child is NavigationItem => child !== null);
+
+      if (visibleChildren.length === 0) {
+        return null;
+      }
+
+      const { readOnly, ...itemWithoutReadOnly } = item;
+      const baseItem = {
+        ...itemWithoutReadOnly,
+        children: visibleChildren,
+      } as NavigationItem;
+
+      return readOnly && !readOnly.writePermissions.some((permission) => granted.has(permission))
+        ? { ...baseItem, label: readOnly.label, description: readOnly.description }
+        : baseItem;
+    }
+
+    const { readOnly, ...itemWithoutReadOnly } = item;
+    return readOnly && !readOnly.writePermissions.some((permission) => granted.has(permission))
+      ? { ...itemWithoutReadOnly, label: readOnly.label, description: readOnly.description }
+      : itemWithoutReadOnly;
+  };
+
+  return navigationItems
+    .map((item) => processItem(item))
+    .filter((item): item is NavigationItem => item !== null);
 }
