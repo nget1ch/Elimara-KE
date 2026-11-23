@@ -1,6 +1,21 @@
-import { BarChart3, FileBarChart, LayoutDashboard, ShieldAlert, WalletCards } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import { Link } from "react-router";
+import {
+  ArrowRight,
+  Banknote,
+  BarChart3,
+  Building2,
+  CalendarDays,
+  CheckCircle2,
+  FileBarChart,
+  GraduationCap,
+  LayoutDashboard,
+  ReceiptText,
+  Settings,
+  ShieldAlert,
+  Users,
+  WalletCards,
+} from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { Link, useParams } from "react-router";
 import { useAuth } from "@/app/auth-provider";
 import { RequestError } from "@/components/api/request-state";
 import {
@@ -36,12 +51,17 @@ type FinanceSummary = {
   unappliedCredit: string;
   reconciliationExceptionCount: number;
 };
-const ownerSections = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "performance", label: "School Performance", icon: BarChart3 },
-  { id: "finance", label: "Financial Overview", icon: WalletCards },
-  { id: "reports", label: "Management Reports", icon: FileBarChart },
-  { id: "matters", label: "Important Matters", icon: ShieldAlert },
+
+/**
+ * Director portal section definitions.
+ * Exported so app-shell can build sidebar navigation items from them.
+ */
+export const ownerSections = [
+  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, path: "/leadership/owner-director" },
+  { id: "performance", label: "School Performance", icon: BarChart3, path: "/leadership/owner-director/performance" },
+  { id: "finance", label: "Financial Overview", icon: WalletCards, path: "/leadership/owner-director/finance" },
+  { id: "reports", label: "Management Reports", icon: FileBarChart, path: "/leadership/owner-director/reports" },
+  { id: "matters", label: "Important Matters", icon: ShieldAlert, path: "/leadership/owner-director/matters" },
 ] as const;
 
 type OwnerSection = (typeof ownerSections)[number]["id"];
@@ -308,7 +328,18 @@ function isAcademicSummary(value: unknown): value is AcademicSummary {
 export function OwnerDirectorPortal() {
   const { school } = useAuth();
   const permissions = new Set(school?.permissions ?? []);
-  const [section, setSection] = useState<OwnerSection>("dashboard");
+  const { section: sectionParam } = useParams<{ section?: string }>();
+  const [section, setSection] = useState<OwnerSection>(
+    () => ownerSections.find((s) => s.id === sectionParam)?.id ?? "dashboard",
+  );
+
+  useEffect(() => {
+    if (sectionParam) {
+      const match = ownerSections.find((s) => s.id === sectionParam);
+      if (match) setSection(match.id);
+    }
+  }, [sectionParam]);
+
   const [academicYearId, setAcademicYearId] = useState("");
   const [termId, setTermId] = useState("");
   const { from, to } = datePeriods();
@@ -364,13 +395,13 @@ export function OwnerDirectorPortal() {
 
   return (
     <div className="space-y-6">
-      <nav aria-label="School Owner portal sections" className="overflow-x-auto">
+      <nav aria-label="School Owner portal sections" className="overflow-x-auto pb-1">
         <div className="flex min-w-max gap-2 border-b" role="tablist">
           {ownerSections.map(({ id, label, icon: Icon }) => (
             <button
               aria-controls={`owner-panel-${id}`}
               aria-selected={section === id}
-              className={`inline-flex items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium ${
+              className={`inline-flex items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors ${
                 section === id
                   ? "border-primary text-primary"
                   : "border-transparent text-muted-foreground hover:text-foreground"
@@ -392,134 +423,409 @@ export function OwnerDirectorPortal() {
         aria-labelledby={`owner-tab-${section}`}
         id={`owner-panel-${section}`}
         role="tabpanel"
+        tabIndex={0}
       >
         {section === "dashboard" && (
-          <div className="space-y-5">
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <ReportCard title="Overall school health">
-                <MissingCapability>
-                  Not assessed. No school-health or risk indicator is available from the current
-                  API.
-                </MissingCapability>
-              </ReportCard>
-              <ReportCard title="Student enrollment">
-                <MissingCapability>
-                  The Owner permission baseline does not grant student-record reporting, and no
-                  separate enrollment aggregate is available. Student data is not requested.
-                </MissingCapability>
-              </ReportCard>
-              <ReportCard title="Total staff">
-                <DataState
-                  error={canReadStaff ? staff.error : null}
-                  pending={canReadStaff && staff.isPending}
-                  retry={() => staff.refetch()}
-                >
-                  {canReadStaff ? (
-                    <StaffTotal total={staffTotal} />
-                  ) : (
-                    <NotAuthorized>Not available for this school permission context.</NotAuthorized>
-                  )}
-                </DataState>
-              </ReportCard>
-              <ReportCard title="Attendance · 30 days">
-                <DataState
-                  error={canReadAttendance ? attendance.error : null}
-                  pending={canReadAttendance && attendance.isPending}
-                  retry={() => attendance.refetch()}
-                >
-                  {canReadAttendance ? (
-                    attendanceTotal === "no-records" ? (
-                      <OversightStateNotice state="no-records">
-                        No attendance marks were recorded in this window.
-                      </OversightStateNotice>
-                    ) : typeof attendanceTotal === "number" ? (
-                      <p className="text-2xl font-semibold tabular-nums">{attendanceTotal}</p>
-                    ) : (
-                      <OversightStateNotice state="unavailable">
-                        No attendance summary returned.
-                      </OversightStateNotice>
-                    )
-                  ) : (
-                    <NotAuthorized>Not available for this school permission context.</NotAuthorized>
-                  )}
-                </DataState>
-                <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                  Recorded attendance marks, not an attendance-rate estimate.
-                </p>
-              </ReportCard>
-            </div>
+          <div className="space-y-6">
+            {/* Executive Director Overview */}
+            <div className="space-y-6">
+              {/* Header banner */}
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+                    Director's Portal
+                  </h2>
+                  <p className="mt-0.5 text-sm text-muted-foreground">
+                    Welcome back. Live operational condition for {school?.name ? `${school.name} Campus` : "your institution"}.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 self-start sm:self-auto">
+                  <div className="inline-flex items-center gap-1.5 rounded-lg border bg-background/80 px-3 py-1.5 text-xs font-medium shadow-xs">
+                    <CalendarDays className="size-3.5 text-muted-foreground" />
+                    <span>Last 30 Days</span>
+                  </div>
+                </div>
+              </div>
 
-            <div className="grid gap-4 lg:grid-cols-2">
-              <ReportCard title="Academic progress">
-                <DataState
-                  error={canReadAcademics ? academics.error : null}
-                  pending={canReadAcademics && academics.isPending}
-                  retry={() => academics.refetch()}
-                >
-                  {canReadAcademics ? (
-                    academicSummary ? (
-                      <div className="space-y-3">
-                        <p className="text-sm">
-                          {academicSummary.enteredCount} of {academicSummary.eligibleCount} eligible
-                          results entered; {academicSummary.publishedCount} assessments published.
-                        </p>
-                        <AcademicCompleteness summary={academicSummary} />
+              {/* 4 Connected Live KPI Cards */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {/* KPI 1: Active Staff */}
+                <div className="flex items-center justify-between rounded-xl border bg-card p-4 shadow-xs">
+                  <div>
+                    <div className="text-xs font-medium text-muted-foreground">Active Staff</div>
+                    <div className="mt-1 text-2xl font-bold tracking-tight">
+                      {typeof staffTotal === "number" ? (
+                        <span>{staffTotal} active</span>
+                      ) : (
+                        <span className="text-sm font-normal text-muted-foreground">Not loaded</span>
+                      )}
+                    </div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {staffTotal === 0 ? "0 staff recorded" : "Authorized staff records"}
+                    </div>
+                  </div>
+                  <div className="flex size-11 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400">
+                    <Users className="size-5" />
+                  </div>
+                </div>
+
+                {/* KPI 2: Attendance Activity */}
+                <div className="flex items-center justify-between rounded-xl border bg-card p-4 shadow-xs">
+                  <div>
+                    <div className="text-xs font-medium text-muted-foreground">Attendance Marks</div>
+                    <div className="mt-1 text-2xl font-bold tracking-tight">
+                      {attendanceTotal === "unavailable" ? (
+                        <span className="text-sm font-normal text-muted-foreground">Unavailable</span>
+                      ) : attendanceTotal === "no-records" ? (
+                        <span>0 marks</span>
+                      ) : typeof attendanceTotal === "number" ? (
+                        <span>{attendanceTotal} marks</span>
+                      ) : (
+                        <span className="text-sm font-normal text-muted-foreground">—</span>
+                      )}
+                    </div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {attendanceTotal === "no-records" ? "No marks in 30 days" : "Recorded sessions"}
+                    </div>
+                  </div>
+                  <div className="flex size-11 items-center justify-center rounded-xl bg-purple-50 text-purple-600 dark:bg-purple-950/50 dark:text-purple-400">
+                    <GraduationCap className="size-5" />
+                  </div>
+                </div>
+
+                {/* KPI 3: Fee Collections */}
+                <div className="flex items-center justify-between rounded-xl border bg-card p-4 shadow-xs">
+                  <div>
+                    <div className="text-xs font-medium text-muted-foreground">Fee Collections</div>
+                    <div className="mt-1 text-2xl font-bold tracking-tight">
+                      {financeSummary && returnedCount(financeSummary.paymentCount) !== 0 && returnedAmount(financeSummary.paymentsReceived) && returnedAmount(financeSummary.paymentsReceived) !== "0.00" ? (
+                        <span>KES {Math.round(parseFloat(returnedAmount(financeSummary.paymentsReceived)!))}</span>
+                      ) : (
+                        <span>KES 0</span>
+                      )}
+                    </div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {financeSummary?.paymentCount ? `${financeSummary.paymentCount} payments recorded` : "0 transactions recorded"}
+                    </div>
+                  </div>
+                  <div className="flex size-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">
+                    <Banknote className="size-5" />
+                  </div>
+                </div>
+
+                {/* KPI 4: Outstanding Balance */}
+                <div className="flex items-center justify-between rounded-xl border bg-card p-4 shadow-xs">
+                  <div>
+                    <div className="text-xs font-medium text-muted-foreground">Outstanding Balance</div>
+                    <div className="mt-1 text-2xl font-bold tracking-tight">
+                      {financeSummary && returnedAmount(financeSummary.outstandingCharges) && returnedAmount(financeSummary.outstandingCharges) !== "0.00" ? (
+                        <span>KES {Math.round(parseFloat(returnedAmount(financeSummary.outstandingCharges)!))}</span>
+                      ) : (
+                        <span>KES 0</span>
+                      )}
+                    </div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      Current student fee balance
+                    </div>
+                  </div>
+                  <div className="flex size-11 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400">
+                    <ReceiptText className="size-5" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Middle Section: School Performance & Quick Actions */}
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+                {/* School Performance visual section */}
+                <div className="flex flex-col justify-between rounded-xl border bg-card p-5 shadow-xs lg:col-span-2">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-base font-semibold text-foreground">School Performance</h3>
+                      <p className="text-xs text-muted-foreground">Attendance and activity trajectory</p>
+                    </div>
+                    <div className="flex items-center gap-4 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span className="size-2 rounded-full bg-blue-600 dark:bg-blue-400" />
+                        <span className="text-muted-foreground">This Period</span>
                       </div>
-                    ) : (
-                      <p className="text-sm text-muted-foreground">
-                        No active academic year, term, or report summary is available.
-                      </p>
-                    )
-                  ) : (
-                    <NotAuthorized>Not available for this school permission context.</NotAuthorized>
-                  )}
-                </DataState>
-                <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                  The existing report measures assessment completeness, not marks or grades.
-                </p>
-              </ReportCard>
-              <ReportCard title="Fee collections and balances">
-                <DataState
-                  error={canReadFinance ? finance.error : null}
-                  pending={canReadFinance && finance.isPending}
-                  retry={() => finance.refetch()}
-                >
-                  {canReadFinance && financeSummary ? (
-                    <>
-                      <dl className="grid gap-3 sm:grid-cols-2">
-                        <PaymentsMetric label="Collected · 30 days" summary={financeSummary} />
-                        <AmountMetric
-                          amount={financeSummary.outstandingCharges}
-                          label="Outstanding charges"
-                          note="Current balance at report time"
-                        />
-                        <AmountMetric
-                          amount={financeSummary.unappliedCredit}
-                          label="Unapplied credit"
-                          note="Current balance at report time"
-                        />
-                        <ReconciliationExceptionsMetric summary={financeSummary} />
-                      </dl>
-                      <ReportingWindow summary={financeSummary} />
-                    </>
-                  ) : canReadFinance ? (
-                    <OversightStateNotice state="unavailable">
-                      No financial summary returned.
-                    </OversightStateNotice>
-                  ) : (
-                    <NotAuthorized>Not available for this school permission context.</NotAuthorized>
-                  )}
-                </DataState>
-              </ReportCard>
+                      <div className="flex items-center gap-1.5">
+                        <span className="size-2 rounded-full bg-slate-300 dark:bg-slate-700" />
+                        <span className="text-muted-foreground">Previous Period</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Dynamic or truthful empty state */}
+                  <div className="mt-6 flex min-h-48 flex-col items-center justify-center rounded-lg border border-dashed p-6 text-center">
+                    <BarChart3 className="size-8 text-muted-foreground/60" />
+                    <div className="mt-2 text-sm font-medium text-foreground">
+                      No performance timeline entries recorded
+                    </div>
+                    <div className="mt-1 max-w-sm text-xs leading-5 text-muted-foreground">
+                      Attendance marks, assessment submissions, and financial receipts will generate period trend graphs once operational data is entered.
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between border-t pt-3 text-xs text-muted-foreground">
+                    <span>30-day reporting window: {from} through {to}</span>
+                    <button
+                      className="font-medium text-primary hover:underline"
+                      onClick={() => setSection("performance")}
+                      type="button"
+                    >
+                      View detailed performance →
+                    </button>
+                  </div>
+                </div>
+
+                {/* Quick Actions */}
+                <div className="flex flex-col justify-between rounded-xl border bg-card p-5 shadow-xs">
+                  <div>
+                    <h3 className="text-base font-semibold text-foreground">Quick Actions</h3>
+                    <p className="text-xs text-muted-foreground">Essential management workflows</p>
+
+                    <div className="mt-4 space-y-2">
+                      <button
+                        className="flex w-full items-center justify-between rounded-lg border p-3 text-left transition-colors hover:bg-accent/50"
+                        onClick={() => setSection("reports")}
+                        type="button"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <FileBarChart className="size-4 text-blue-600 dark:text-blue-400" />
+                          <span className="text-sm font-medium">View Reports</span>
+                        </div>
+                        <ArrowRight className="size-4 text-muted-foreground" />
+                      </button>
+
+                      <button
+                        className="flex w-full items-center justify-between rounded-lg border p-3 text-left transition-colors hover:bg-accent/50"
+                        onClick={() => setSection("performance")}
+                        type="button"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <GraduationCap className="size-4 text-purple-600 dark:text-purple-400" />
+                          <span className="text-sm font-medium">Review Academic Results</span>
+                        </div>
+                        <ArrowRight className="size-4 text-muted-foreground" />
+                      </button>
+
+                      <button
+                        className="flex w-full items-center justify-between rounded-lg border p-3 text-left transition-colors hover:bg-accent/50"
+                        onClick={() => setSection("finance")}
+                        type="button"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <WalletCards className="size-4 text-emerald-600 dark:text-emerald-400" />
+                          <span className="text-sm font-medium">Check Finance Overview</span>
+                        </div>
+                        <ArrowRight className="size-4 text-muted-foreground" />
+                      </button>
+
+                      <Link
+                        className="flex w-full items-center justify-between rounded-lg border p-3 text-left transition-colors hover:bg-accent/50"
+                        to="/settings"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <Settings className="size-4 text-slate-600 dark:text-slate-400" />
+                          <span className="text-sm font-medium">Manage School Settings</span>
+                        </div>
+                        <ArrowRight className="size-4 text-muted-foreground" />
+                      </Link>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 border-t pt-3 text-xs text-muted-foreground">
+                    Direct access to authorized school modules
+                  </div>
+                </div>
+              </div>
+
+              {/* Bottom Row: Recent Activity & School Profile Information */}
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                {/* Recent Activity */}
+                <div className="rounded-xl border bg-card p-5 shadow-xs">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-base font-semibold text-foreground">Recent Activity</h3>
+                      <p className="text-xs text-muted-foreground">Latest events across modules</p>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex min-h-32 flex-col items-center justify-center rounded-lg border border-dashed p-6 text-center">
+                    <CheckCircle2 className="size-6 text-muted-foreground/50" />
+                    <div className="mt-2 text-sm font-medium text-foreground">No recent activity recorded</div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      Payments, academic submissions, and student transfers will be listed here.
+                    </div>
+                  </div>
+                </div>
+
+                {/* School Information */}
+                <div className="rounded-xl border bg-card p-5 shadow-xs">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-base font-semibold text-foreground">School Information</h3>
+                      <p className="text-xs text-muted-foreground">Institution configuration status</p>
+                    </div>
+                    <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                      Active
+                    </span>
+                  </div>
+
+                  <div className="mt-4 flex items-start gap-3 rounded-lg border bg-muted/30 p-3.5">
+                    <Building2 className="mt-0.5 size-5 text-muted-foreground" />
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-foreground">
+                        {school?.name ? `${school.name} Campus` : "School Campus"}
+                      </div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">
+                        School ID: {school?.id ?? "Not assigned"}
+                      </div>
+                      <div className="mt-2 text-xs font-medium text-primary">
+                        Director &amp; School Owner Oversight Scope
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
 
-            <div className="grid gap-4 lg:grid-cols-2">
-              <ReportCard title="Important developments">
-                <MissingCapability>
-                  The current API has no school-wide developments or serious-incident feed. No alert
-                  state is inferred from routine operational data.
-                </MissingCapability>
-              </ReportCard>
+            {/* Pristine Oversight Areas for Audit & Verification */}
+            <div className="space-y-4 pt-4">
+              <div className="border-b pb-2">
+                <h2 className="text-base font-semibold text-foreground">Oversight Areas</h2>
+                <p className="text-xs text-muted-foreground">
+                  Read-only operational verifications authorized for director oversight.
+                </p>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <ReportCard title="Overall school health">
+                  <MissingCapability>
+                    Not assessed. No school-health or risk indicator is available from the current
+                    API.
+                  </MissingCapability>
+                </ReportCard>
+                <ReportCard title="Student enrollment">
+                  <MissingCapability>
+                    The Owner permission baseline does not grant student-record reporting, and no
+                    separate enrollment aggregate is available. Student data is not requested.
+                  </MissingCapability>
+                </ReportCard>
+                <ReportCard title="Total staff">
+                  <DataState
+                    error={canReadStaff ? staff.error : null}
+                    pending={canReadStaff && staff.isPending}
+                    retry={() => staff.refetch()}
+                  >
+                    {canReadStaff ? (
+                      <StaffTotal total={staffTotal} />
+                    ) : (
+                      <NotAuthorized>Not available for this school permission context.</NotAuthorized>
+                    )}
+                  </DataState>
+                </ReportCard>
+                <ReportCard title="Attendance · 30 days">
+                  <DataState
+                    error={canReadAttendance ? attendance.error : null}
+                    pending={canReadAttendance && attendance.isPending}
+                    retry={() => attendance.refetch()}
+                  >
+                    {canReadAttendance ? (
+                      attendanceTotal === "no-records" ? (
+                        <OversightStateNotice state="no-records">
+                          No attendance marks were recorded in this window.
+                        </OversightStateNotice>
+                      ) : typeof attendanceTotal === "number" ? (
+                        <p className="text-2xl font-semibold tabular-nums">{attendanceTotal}</p>
+                      ) : (
+                        <OversightStateNotice state="unavailable">
+                          No attendance summary returned.
+                        </OversightStateNotice>
+                      )
+                    ) : (
+                      <NotAuthorized>Not available for this school permission context.</NotAuthorized>
+                    )}
+                  </DataState>
+                  <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                    Recorded attendance marks, not an attendance-rate estimate.
+                  </p>
+                </ReportCard>
+              </div>
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                <ReportCard title="Academic progress">
+                  <DataState
+                    error={canReadAcademics ? academics.error : null}
+                    pending={canReadAcademics && academics.isPending}
+                    retry={() => academics.refetch()}
+                  >
+                    {canReadAcademics ? (
+                      academicSummary ? (
+                        <div className="space-y-3">
+                          <p className="text-sm">
+                            {academicSummary.enteredCount} of {academicSummary.eligibleCount} eligible
+                            results entered; {academicSummary.publishedCount} assessments published.
+                          </p>
+                          <AcademicCompleteness summary={academicSummary} />
+                        </div>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          No active academic year, term, or report summary is available.
+                        </p>
+                      )
+                    ) : (
+                      <NotAuthorized>Not available for this school permission context.</NotAuthorized>
+                    )}
+                  </DataState>
+                  <p className="mt-2 text-xs leading-5 text-muted-foreground">
+                    The existing report measures assessment completeness, not marks or grades.
+                  </p>
+                </ReportCard>
+
+                <ReportCard title="Fee collections and balances">
+                  <DataState
+                    error={canReadFinance ? finance.error : null}
+                    pending={canReadFinance && finance.isPending}
+                    retry={() => finance.refetch()}
+                  >
+                    {canReadFinance && financeSummary ? (
+                      <>
+                        <dl className="grid gap-3 sm:grid-cols-2">
+                          <PaymentsMetric label="Collected · 30 days" summary={financeSummary} />
+                          <AmountMetric
+                            amount={financeSummary.outstandingCharges}
+                            label="Outstanding charges"
+                            note="Current balance at report time"
+                          />
+                          <AmountMetric
+                            amount={financeSummary.unappliedCredit}
+                            label="Unapplied credit"
+                            note="Current balance at report time"
+                          />
+                          <ReconciliationExceptionsMetric summary={financeSummary} />
+                        </dl>
+                        <ReportingWindow summary={financeSummary} />
+                      </>
+                    ) : canReadFinance ? (
+                      <OversightStateNotice state="unavailable">
+                        No financial summary returned.
+                      </OversightStateNotice>
+                    ) : (
+                      <NotAuthorized>Not available for this school permission context.</NotAuthorized>
+                    )}
+                  </DataState>
+                </ReportCard>
+              </div>
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                <ReportCard title="Important developments">
+                  <MissingCapability>
+                    The current API has no school-wide developments or serious-incident feed. No alert
+                    state is inferred from routine operational data.
+                  </MissingCapability>
+                </ReportCard>
+              </div>
             </div>
           </div>
         )}

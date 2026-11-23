@@ -13,6 +13,14 @@ export class FinanceService {
     return this.run(() => this.store.createFeeStructure(input));
   }
 
+  async updateFeeStructure(input: Parameters<FinanceStore["updateFeeStructure"]>[0]) {
+    return this.run(async () => {
+      const result = await this.store.updateFeeStructure(input);
+      if (!result) throw notFound("fee structure");
+      return result;
+    });
+  }
+
   async deactivateFeeStructure(input: Parameters<FinanceStore["deactivateFeeStructure"]>[0]) {
     return this.run(async () => {
       if (!(await this.store.deactivateFeeStructure(input))) throw notFound("fee structure");
@@ -55,6 +63,10 @@ export class FinanceService {
       if (!result) throw notFound("student financial account");
       return result;
     });
+  }
+
+  async bulkPostCharges(input: Parameters<FinanceStore["bulkPostCharges"]>[0]) {
+    return this.run(() => this.store.bulkPostCharges(input));
   }
 
   async listPayments(
@@ -150,6 +162,10 @@ export class FinanceService {
     });
   }
 
+  listReceipts(schoolId: string, query: Parameters<FinanceStore["listReceipts"]>[1]) {
+    return this.run(() => this.store.listReceipts(schoolId, query));
+  }
+
   getReport(schoolId: string, from: string, to: string) {
     return this.run(() => this.store.getReport(schoolId, from, to));
   }
@@ -178,6 +194,8 @@ function mapStoreError(error: FinanceStoreError): ApiError {
     case "INSUFFICIENT_CHARGE":
     case "CHARGE_HAS_ALLOCATIONS":
     case "ALREADY_REVERSED":
+      return new ApiError(409, error.code, error.message);
+    case "STRUCTURE_HAS_CHARGES":
       return new ApiError(409, error.code, error.message);
   }
 }

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/app/auth-provider";
 import { RequestError, RequestLoading } from "@/components/api/request-state";
 import { PageHeader } from "@/components/layout/page-header";
+import { AttendanceFollowUpSettingCard } from "@/components/settings/attendance-follow-up-setting";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { UnauthorizedState } from "@/components/ui/data-states";
@@ -376,6 +377,7 @@ export function SettingsPage() {
           </CardContent>
         </Card>
       )}
+      {canReadProfile && <AttendanceFollowUpSettingCard canUpdate={canUpdateProfile} />}
     </div>
   );
 }

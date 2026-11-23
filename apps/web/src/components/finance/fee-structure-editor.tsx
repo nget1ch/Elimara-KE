@@ -53,18 +53,46 @@ type FeeStructureInput = {
   items: Array<{ name: string; amount: string }>;
 };
 
+type EditableFeeStructure = {
+  id: string;
+  academicYearId: string;
+  termId: string;
+  classId: string;
+  name: string;
+  status: "ACTIVE" | "INACTIVE";
+  editable: boolean;
+  postedChargeCount: number;
+  items: Array<{ name: string; amount: string }>;
+};
+
 const controlClassName =
   "h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
 
-export function FeeStructureEditor({ onSaved }: { onSaved: () => void }) {
+export function FeeStructureEditor({
+  onSaved,
+  structure,
+}: {
+  onSaved: () => void;
+  structure?: EditableFeeStructure;
+}) {
   const { school } = useAuth();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [academicYearSelection, setAcademicYearSelection] = useState<string | null>(null);
-  const [termId, setTermId] = useState("");
-  const [classId, setClassId] = useState("");
-  const [name, setName] = useState("");
-  const [items, setItems] = useState<FeeItemInput[]>([{ key: 0, name: "", amount: "" }]);
+  const [academicYearSelection, setAcademicYearSelection] = useState<string | null>(
+    structure?.academicYearId ?? null,
+  );
+  const [termId, setTermId] = useState(structure?.termId ?? "");
+  const [classId, setClassId] = useState(structure?.classId ?? "");
+  const [name, setName] = useState(structure?.name ?? "");
+  const [items, setItems] = useState<FeeItemInput[]>(
+    structure
+      ? structure.items.map((item, index) => ({
+          key: index,
+          name: item.name,
+          amount: item.amount,
+        }))
+      : [{ key: 0, name: "", amount: "" }],
+  );
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [requestError, setRequestError] = useState<ApiClientError | Error | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -100,6 +128,7 @@ export function FeeStructureEditor({ onSaved }: { onSaved: () => void }) {
 
   function validate(): FeeStructureInput | null {
     const errors: Record<string, string> = {};
+    const itemNames = new Set<string>();
     if (!effectiveYearId) errors.academicYearId = "Select an active academic year.";
     if (!termId) errors.termId = "Select an active term.";
     if (!classId) errors.classId = "Select an active class.";
@@ -110,9 +139,15 @@ export function FeeStructureEditor({ onSaved }: { onSaved: () => void }) {
       errors.items = "A fee structure must contain between 1 and 100 items.";
     }
     for (const item of items) {
+      const normalizedName = item.name.trim().toLocaleLowerCase("en");
       if (!item.name.trim()) errors[`item-name-${item.key}`] = "Enter an item name.";
       else if (item.name.trim().length > 120) {
         errors[`item-name-${item.key}`] = "Item names must be 120 characters or fewer.";
+      } else if (itemNames.has(normalizedName)) {
+        errors[`item-name-${item.key}`] =
+          "Fee item names must be unique within this structure.";
+      } else {
+        itemNames.add(normalizedName);
       }
       if (!/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(item.amount) || !/[1-9]/.test(item.amount)) {
         errors[`item-amount-${item.key}`] =
@@ -145,16 +180,20 @@ export function FeeStructureEditor({ onSaved }: { onSaved: () => void }) {
     setSubmitting(true);
     try {
       await apiRequest<{ data: unknown }>(
-        `/schools/${encodeURIComponent(school.id)}/finance/fee-structures`,
-        { method: "POST", body },
+        structure
+          ? `/schools/${encodeURIComponent(school.id)}/finance/fee-structures/${encodeURIComponent(structure.id)}`
+          : `/schools/${encodeURIComponent(school.id)}/finance/fee-structures`,
+        { method: structure ? "PATCH" : "POST", body },
       );
       await queryClient.invalidateQueries({ queryKey: ["school-data", school.id] });
       setOpen(false);
-      setAcademicYearSelection(null);
-      setTermId("");
-      setClassId("");
-      setName("");
-      setItems([{ key: itemKeyRef.current++, name: "", amount: "" }]);
+      if (!structure) {
+        setAcademicYearSelection(null);
+        setTermId("");
+        setClassId("");
+        setName("");
+        setItems([{ key: itemKeyRef.current++, name: "", amount: "" }]);
+      }
       setFieldErrors({});
       onSaved();
     } catch (error) {
@@ -182,12 +221,12 @@ export function FeeStructureEditor({ onSaved }: { onSaved: () => void }) {
       }}
       open={open}
     >
-      <Button onClick={() => setOpen(true)} type="button">
-        Create fee structure
+      <Button onClick={() => setOpen(true)} size={structure ? "sm" : undefined} type="button" variant={structure ? "outline" : undefined}>
+        {structure ? "Edit" : "Create fee structure"}
       </Button>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Create fee structure</DialogTitle>
+          <DialogTitle>{structure ? "Edit fee structure" : "Create fee structure"}</DialogTitle>
           <DialogDescription>
             Define a school, academic-year, term, and class-specific structure with its fee items.
             Creating a structure does not post a charge to student accounts.
@@ -338,7 +377,7 @@ export function FeeStructureEditor({ onSaved }: { onSaved: () => void }) {
                     Fee items
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Enter only categories and amounts defined by your school.
+                    Enter the approved fee item names and amounts for this structure.
                   </p>
                 </div>
                 <Button
@@ -434,7 +473,13 @@ export function FeeStructureEditor({ onSaved }: { onSaved: () => void }) {
 
             <DialogFooter>
               <Button disabled={submitting} type="submit">
-                {submitting ? "Creating..." : "Create fee structure"}
+                {submitting
+                  ? structure
+                    ? "Saving..."
+                    : "Creating..."
+                  : structure
+                    ? "Save fee structure"
+                    : "Create fee structure"}
               </Button>
             </DialogFooter>
           </form>

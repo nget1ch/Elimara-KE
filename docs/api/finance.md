@@ -24,7 +24,7 @@ operations are denied.
 | Permission | Operations |
 | --- | --- |
 | `finance.fees.read` | List fee structures. |
-| `finance.fees.manage` | Create and deactivate fee structures. |
+| `finance.fees.manage` | Create, edit charge-free structures, and deactivate fee structures. |
 | `finance.accounts.read` | Read account summaries, charges, and accounts. |
 | `finance.charges.post` | Post an active fee structure as a student charge. |
 | `finance.payments.read` | List payments. |
@@ -42,6 +42,7 @@ operations are denied.
 | `GET /schools/{schoolId}/finance/fee-structures?limit=25&offset=0` | `finance.fees.read` | List fee structures, including inactive historical structures. |
 | `POST /schools/{schoolId}/finance/fee-structures` | `finance.fees.manage` | Create an active year/term/class structure and its items. |
 | `POST /schools/{schoolId}/finance/fee-structures/{feeStructureId}/deactivate` | `finance.fees.manage` | Deactivate without deleting historical charges. |
+| `PATCH /schools/{schoolId}/finance/fee-structures/{feeStructureId}` | `finance.fees.manage` | Edit only an active structure that has never had a posted charge. |
 | `GET /schools/{schoolId}/finance/accounts?limit=25&offset=0&search=...` | `finance.accounts.read` | List accounts that have had a charge or payment; optionally search admission number and student names. |
 | `GET /schools/{schoolId}/students/{studentId}/finance/account` | `finance.accounts.read` | Read derived account balance. |
 | `GET /schools/{schoolId}/students/{studentId}/finance/charges?limit=25&offset=0` | `finance.accounts.read` | List immutable posted charges and their current outstanding amounts. |
@@ -142,6 +143,11 @@ insufficient amounts, conflicts, and incompatible reversals.
   Posting snapshots item names and amounts. Structures require an active
   school/year/term/class relationship; posting additionally requires the
   student's active placement in the structure's class/year.
+- An active fee structure may be edited only while it has no posted charges.
+  Editing replaces only the structure and its fee items. Existing charges,
+  snapshots, balances, and payments are never changed. Once a charge has been
+  posted, future changes require a separate fee structure. Inactive structures
+  are not reactivated or edited.
 - Accounts are created on first charge/payment. Account balances are derived
   from source records. Positive net is due; negative net is credit.
 - Payments in this release are manual-only and may be recorded only after

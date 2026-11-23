@@ -95,9 +95,17 @@ export async function cleanupTestSchools(prisma: PrismaClient, schoolIds: string
   await prisma.attendanceRecord.deleteMany({ where: filter }).catch(() => {});
   await prisma.attendanceRegister.deleteMany({ where: filter }).catch(() => {});
 
+  await prisma.paymentAllocationReversal.deleteMany({ where: filter }).catch(() => {});
   await prisma.paymentAllocation.deleteMany({ where: filter }).catch(() => {});
-  await prisma.payment.deleteMany({ where: filter }).catch(() => {});
+  await prisma.chargeReversal.deleteMany({ where: filter }).catch(() => {});
+  await prisma.paymentReconciliation.deleteMany({ where: filter }).catch(() => {});
+  await prisma.paymentRefund.deleteMany({ where: filter }).catch(() => {});
+  await prisma.financialAdjustment.deleteMany({ where: filter }).catch(() => {});
+  await prisma.financialReceipt.deleteMany({ where: filter }).catch(() => {});
+  await prisma.financialPayment.deleteMany({ where: filter }).catch(() => {});
+  await prisma.feeChargeItem.deleteMany({ where: filter }).catch(() => {});
   await prisma.studentFeeCharge.deleteMany({ where: filter }).catch(() => {});
+  await prisma.studentFinancialAccount.deleteMany({ where: filter }).catch(() => {});
   await prisma.feeStructureItem.deleteMany({ where: filter }).catch(() => {});
   await prisma.feeStructure.deleteMany({ where: filter }).catch(() => {});
 

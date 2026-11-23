@@ -34,12 +34,33 @@ const controlClassName =
 
 type ActionMessage = { message: string; kind: "success" | "error" } | null;
 
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Starting filters from the page URL (for example `/examinations?status=OPEN&termId=…`), so other
+ * views can link to a filtered list instead of duplicating it. Only a known status and UUID-shaped
+ * class and term IDs are accepted; anything else falls back to "all". The values only select what
+ * the page requests; the server still authorizes and scopes every request to the school.
+ */
+function initialFilters() {
+  const params = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+  const status = params.get("status") ?? "";
+  const classId = params.get("classId") ?? "";
+  const termId = params.get("termId") ?? "";
+  return {
+    status: statuses.some((option) => option.value === status) ? status : "all",
+    classId: uuidPattern.test(classId) ? classId : "all",
+    termId: uuidPattern.test(termId) ? termId : "all",
+  };
+}
+
 export function ExaminationsPage() {
   const { school } = useAuth();
-  const [status, setStatus] = useState("all");
+  const [initial] = useState(initialFilters);
+  const [status, setStatus] = useState(initial.status);
   const [search, setSearch] = useState("");
-  const [classId, setClassId] = useState("all");
-  const [termId, setTermId] = useState("all");
+  const [classId, setClassId] = useState(initial.classId);
+  const [termId, setTermId] = useState(initial.termId);
   const [offset, setOffset] = useState(0);
   const [actionMessage, setActionMessage] = useState<ActionMessage>(null);
   const canReadAssessments = Boolean(school?.permissions.includes("assessments.read"));

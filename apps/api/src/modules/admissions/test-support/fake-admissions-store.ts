@@ -526,6 +526,16 @@ export class FakeAdmissionsStore implements AdmissionsStore {
       ) {
         throw new AdmissionsStoreError("INVALID_TRANSITION", "Transfer cannot be reviewed.");
       }
+      if (
+        input.action === "approve" &&
+        record.type === "INTER_SCHOOL" &&
+        record.createdByUserId === input.actorUserId
+      ) {
+        throw new AdmissionsStoreError(
+          "SELF_APPROVAL_NOT_ALLOWED",
+          "The person who initiated this outgoing transfer cannot approve it.",
+        );
+      }
       record.status = input.action === "approve" ? "APPROVED" : "REJECTED";
       if (input.action === "approve") {
         record.approvedByUserId = input.actorUserId;

@@ -2,6 +2,7 @@ import { Router } from "express";
 import type { Request, RequestHandler, Response } from "express";
 import { z } from "zod";
 import type { AppConfig } from "../../config/env.js";
+import type { PrismaClient } from "@elimara/database";
 import { ApiError } from "../../http/errors/api-error.js";
 import { validateRequest } from "../../http/middleware/validate-request.js";
 import type { AuthService } from "../identity/auth-service.js";
@@ -10,6 +11,7 @@ import {
   requireCsrf,
   requireSchoolPermission,
 } from "../identity/auth-middleware.js";
+import { requirePortalAccess } from "../portal-entitlements/index.js";
 import type { StaffService } from "./staff-service.js";
 
 const permissions = {
@@ -98,14 +100,17 @@ export function createStaffRouter(
   service: StaffService,
   authService: AuthService,
   config: AppConfig,
+  prisma: PrismaClient,
 ): Router {
   const router = Router();
   const authenticate = requireAuthentication(authService, config);
   const csrf = requireCsrf(config);
+  const portalAccess = requirePortalAccess(prisma, "SCHOOL_ADMIN");
 
   router.get(
     "/schools/:schoolId/departments",
     authenticate,
+    portalAccess,
     validateRequest({ params: schoolParams, query: departmentList }),
     requireSchoolPermission(authService, permissions.profileRead),
     route(async (request, response) => {
@@ -127,6 +132,7 @@ export function createStaffRouter(
   router.post(
     "/schools/:schoolId/departments",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: schoolParams, body: departmentCreate }),
     requireSchoolPermission(authService, permissions.profileManage),
@@ -142,6 +148,7 @@ export function createStaffRouter(
   router.patch(
     "/schools/:schoolId/departments/:id",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: recordParams, body: departmentCreate }),
     requireSchoolPermission(authService, permissions.profileManage),
@@ -158,6 +165,7 @@ export function createStaffRouter(
   router.post(
     "/schools/:schoolId/departments/:id/deactivate",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: recordParams }),
     requireSchoolPermission(authService, permissions.profileManage),
@@ -173,6 +181,7 @@ export function createStaffRouter(
   router.get(
     "/schools/:schoolId/staff",
     authenticate,
+    portalAccess,
     validateRequest({ params: schoolParams, query: staffList }),
     requireSchoolPermission(authService, permissions.profileRead),
     route(async (request, response) => {
@@ -196,6 +205,7 @@ export function createStaffRouter(
   router.post(
     "/schools/:schoolId/staff",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: schoolParams, body: staffCreate }),
     requireSchoolPermission(authService, permissions.profileManage),
@@ -211,6 +221,7 @@ export function createStaffRouter(
   router.get(
     "/schools/:schoolId/staff/:id",
     authenticate,
+    portalAccess,
     validateRequest({ params: recordParams }),
     requireSchoolPermission(authService, permissions.profileRead),
     route(async (request, response) => {
@@ -222,6 +233,7 @@ export function createStaffRouter(
   router.patch(
     "/schools/:schoolId/staff/:id",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: recordParams, body: staffUpdate }),
     requireSchoolPermission(authService, permissions.profileManage),
@@ -238,6 +250,7 @@ export function createStaffRouter(
   router.patch(
     "/schools/:schoolId/staff/:id/status",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: recordParams, body: statusUpdate }),
     requireSchoolPermission(authService, permissions.profileManage),
@@ -254,6 +267,7 @@ export function createStaffRouter(
   router.get(
     "/schools/:schoolId/staff/:staffId/employments",
     authenticate,
+    portalAccess,
     validateRequest({ params: staffParams, query: historyPage }),
     requireSchoolPermission(authService, permissions.employmentRead),
     route(async (request, response) => {
@@ -269,6 +283,7 @@ export function createStaffRouter(
   router.post(
     "/schools/:schoolId/staff/:staffId/employments",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: staffParams, body: employmentCreate }),
     requireSchoolPermission(authService, permissions.employmentManage),
@@ -285,6 +300,7 @@ export function createStaffRouter(
   router.post(
     "/schools/:schoolId/staff/:staffId/employments/:employmentId/end",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: employmentParams, body: employmentEnd }),
     requireSchoolPermission(authService, permissions.employmentManage),
@@ -302,6 +318,7 @@ export function createStaffRouter(
   router.get(
     "/schools/:schoolId/staff/:staffId/assignments",
     authenticate,
+    portalAccess,
     validateRequest({ params: staffParams, query: historyPage }),
     requireSchoolPermission(authService, permissions.assignmentRead),
     route(async (request, response) => {
@@ -317,6 +334,7 @@ export function createStaffRouter(
   router.post(
     "/schools/:schoolId/staff/:staffId/class-assignments",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: staffParams, body: classAssignmentCreate }),
     requireSchoolPermission(authService, permissions.assignmentManage),
@@ -333,6 +351,7 @@ export function createStaffRouter(
   router.post(
     "/schools/:schoolId/staff/:staffId/subject-assignments",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: staffParams, body: subjectAssignmentCreate }),
     requireSchoolPermission(authService, permissions.assignmentManage),
@@ -349,6 +368,7 @@ export function createStaffRouter(
   router.post(
     "/schools/:schoolId/staff/:staffId/class-assignments/:assignmentId/end",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: assignmentParams }),
     requireSchoolPermission(authService, permissions.assignmentManage),
@@ -365,6 +385,7 @@ export function createStaffRouter(
   router.post(
     "/schools/:schoolId/staff/:staffId/subject-assignments/:assignmentId/end",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: assignmentParams }),
     requireSchoolPermission(authService, permissions.assignmentManage),

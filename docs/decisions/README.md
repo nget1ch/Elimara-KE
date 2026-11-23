@@ -72,6 +72,12 @@ them.
   resolution of the dashboard finance dependency (T3). Not joint approval;
   Developer A's review is pending. Activates no permission, role or grant.
 
+- [`2026-11-19-td-9-deputy-headteacher-portal-delegation-proposal.md`](2026-11-19-td-9-deputy-headteacher-portal-delegation-proposal.md):
+  System-owner delegation TD-9, **active from 2026-11-19**. Approval in
+  principle of the Deputy Headteacher reporting, welfare and discipline, and
+  calendar proposals and the audit's authority gaps, implemented stage by
+  stage. Not joint approval; Developer A has not reviewed or approved it.
+
 ## Proposals awaiting approval
 
 - [`../architecture/headteacher-role-provisioning-proposal.md`](../architecture/headteacher-role-provisioning-proposal.md):

@@ -16,8 +16,17 @@ import {
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { useAuth } from "@/app/auth-provider";
+import { UpcomingEventsCard } from "@/components/calendar/upcoming-events-card";
 import { AdmissionsPipeline } from "@/components/dashboard/admissions-pipeline";
 import { AssessmentStagesPanel } from "@/components/dashboard/assessment-stages-panel";
+import { DeputyAcademicSupervision } from "@/components/dashboard/deputy-academic-supervision";
+import {
+  DeputyAttentionSummary,
+  DeputyCoordinationSections,
+} from "@/components/dashboard/deputy-headteacher-coordination";
+import { DeputyScheduleCoordination } from "@/components/dashboard/deputy-schedule-coordination";
+import { DeputyStaffCoordination } from "@/components/dashboard/deputy-staff-coordination";
+import { DeputyStudentWelfare } from "@/components/dashboard/deputy-student-welfare";
 import { ParentChildAcademicOverviewSection } from "@/components/dashboard/parent-child-academic-overview-section";
 import { ParentChildAttendanceSection } from "@/components/dashboard/parent-child-attendance-section";
 import { ParentChildFeesSection } from "@/components/dashboard/parent-child-fees-section";
@@ -57,6 +66,7 @@ import { LibraryPage } from "@/pages/library-page";
 import { RegistrarDashboardPage } from "@/pages/registrar-dashboard";
 import { StaffPage } from "@/pages/staff-page";
 import { OwnerDirectorPortal } from "@/pages/owner-director-portal";
+import { AcademicPortal } from "@/pages/academic-portal";
 
 const schoolOverviewModules: readonly RoleDashboardModule[] = [
   { href: "/dashboard", name: "School overview" },
@@ -117,6 +127,16 @@ const headteacherModules: readonly RoleDashboardModule[] = [
     name: "Reports",
     description: "Review school reports available to your permissions.",
   },
+  {
+    href: "/leadership-coordination",
+    name: "Leadership coordination",
+    description: "Review the Deputy's reports, delegate tasks and answer matters.",
+  },
+  {
+    href: "/calendar",
+    name: "School calendar",
+    description: "School events and preparation checklists; confirm or cancel events.",
+  },
 ];
 
 function SchoolOverviewRoleDashboard({
@@ -128,6 +148,7 @@ function SchoolOverviewRoleDashboard({
   welcomeMessage,
   moduleSectionTitle,
   before,
+  after,
   academicPeriod,
 }: {
   title: string;
@@ -139,6 +160,8 @@ function SchoolOverviewRoleDashboard({
   moduleSectionTitle?: string;
   /** Role-specific content shown above the shared school overview. */
   before?: ReactNode;
+  /** Role-specific content shown below the shared school overview. */
+  after?: ReactNode;
   /** A shared academic year and term for the overview; when absent it keeps its own. */
   academicPeriod?: AcademicPeriodSelection;
 }) {
@@ -154,6 +177,7 @@ function SchoolOverviewRoleDashboard({
     >
       {before}
       <DashboardPage academicPeriod={academicPeriod} showHeading={false} />
+      {after}
     </RoleDashboardLayout>
   );
 }
@@ -338,7 +362,12 @@ export function PrincipalHeadteacherDashboardPage() {
       modules={headteacherModules}
       title="Principal / Headteacher"
       icon={GraduationCap}
-      before={<AssessmentStagesPanel academicPeriod={academicPeriod} />}
+      before={
+        <>
+          <AssessmentStagesPanel academicPeriod={academicPeriod} />
+          <UpcomingEventsCard />
+        </>
+      }
       unavailableCapabilities={[
         "Academic performance outcomes: the current composite report exposes assessment completeness counts, not school-wide marks, grades, or performance averages.",
       ]}
@@ -346,23 +375,55 @@ export function PrincipalHeadteacherDashboardPage() {
   );
 }
 
+/**
+ * Deputy Headteacher modules. Each link still appears only when the server-returned permissions
+ * expose its navigation item; whether a module is read-only is shown on the coordination cards.
+ */
+const deputyHeadteacherModules: readonly RoleDashboardModule[] = [
+  { href: "/dashboard", name: "School overview" },
+  { href: "/academics", name: "Academic configuration" },
+  { href: "/examinations", name: "Assessments" },
+  { href: "/timetable", name: "School timetable" },
+  { href: "/attendance", name: "Attendance" },
+  { href: "/students", name: "Students" },
+  { href: "/staff", name: "Staff" },
+  { href: "/reports", name: "Reports" },
+  { href: "/leadership-coordination", name: "Leadership coordination" },
+  { href: "/calendar", name: "School calendar" },
+];
+
 export function DeputyHeadteacherDashboardPage() {
   // The backend must issue the reserved `deputy_headteacher` role in the school access response;
   // without that server-side role context the dashboard stays closed. This frontend reuses only
   // the existing school overview and permission-gated pages already returned by the API.
+  const { school } = useAuth();
+  // One academic year and term for the attention list, coordination cards, stage counts and the
+  // School report.
+  const academicPeriod = useAcademicPeriodSelection(
+    Boolean(school?.permissions.includes("academics.configuration.read")),
+  );
   return (
     <SchoolOverviewRoleDashboard
-      description="An academic leadership entry point reusing the school overview and permission-scoped academic, attendance, assessment, staff and reporting pages already authorized by the server."
-      modules={schoolOverviewModules.filter(({ href }) =>
-        ["/dashboard", "/academics", "/attendance", "/examinations", "/staff", "/reports"].includes(
-          href,
-        ),
-      )}
+      academicPeriod={academicPeriod}
+      before={<DeputyAttentionSummary academicPeriod={academicPeriod} />}
+      after={
+        <>
+          <DeputyCoordinationSections academicPeriod={academicPeriod} />
+          <AssessmentStagesPanel academicPeriod={academicPeriod} />
+          <DeputyAcademicSupervision academicPeriod={academicPeriod} />
+          <DeputyStaffCoordination academicPeriod={academicPeriod} />
+          <UpcomingEventsCard />
+          <DeputyScheduleCoordination academicPeriod={academicPeriod} />
+          <DeputyStudentWelfare academicPeriod={academicPeriod} />
+        </>
+      }
+      description="Coordinate and supervise school operations with the Headteacher: what needs attention, academic and staff coordination, attendance, the timetable, and matters to raise."
+      modules={deputyHeadteacherModules}
       title="Deputy Headteacher"
       icon={GraduationCap}
       unavailableCapabilities={[
         "Academic performance outcomes: the current composite report exposes assessment completeness counts, not school-wide marks, grades, or performance averages.",
-        "Fine-grained leadership actions such as timetable publication or assessment finalization remain server-authorized only when the backend exposes the matching permission and workflow.",
+        "Timetable publication, grading configuration, and results finalization and publication belong to the Headteacher. This dashboard offers none of them, and the server refuses them without the Headteacher's permissions.",
       ]}
     />
   );
@@ -512,7 +573,7 @@ export function AcademicDeanDashboardPage() {
         "Teacher lesson plan submission and approval workflow: curriculum lesson approval APIs are scheduled for Phase 11.",
       ]}
     >
-      <AcademicDeanWorkspace />
+      <AcademicPortal />
     </RoleDashboardLayout>
   );
 }

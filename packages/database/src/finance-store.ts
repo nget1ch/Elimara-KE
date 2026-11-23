@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { type TransactionTimeoutOptions, resolveTransactionOptions, DEFAULT_TRANSACTION_MAX_WAIT_MS, BATCH_TRANSACTION_TIMEOUT_MS } from "./transaction-options.js";
 import { AcademicRecordStatus, Prisma, type PrismaClient, SchoolStatus } from "@prisma/client";
 import type {
   AllocatePaymentInput,
+  BulkPostChargeResult,
   CreateFeeStructureInput,
   CreateFinancialAdjustmentInput,
   CreatePaymentRefundInput,
@@ -15,18 +17,23 @@ import type {
   FinancialPaymentRecord,
   PaymentAllocationRecord,
   PaymentReconciliationRecord,
+  PostBulkChargesInput,
+  ReceiptRecord,
   PostStudentChargeInput,
   ReconcilePaymentInput,
   RecordFinancialPaymentInput,
   ReverseAllocationInput,
   ReverseChargeInput,
+  UpdateFeeStructureInput,
 } from "./finance-contracts.js";
 import {
   amountToMinorUnits,
   calculateAccountBalance,
+  calculateCollectionRate,
   ensureNotExceeding,
   FinanceRuleError,
   formatMinorUnits,
+  getSchoolTodayRange,
 } from "./finance-rules.js";
 
 export class FinanceStoreError extends Error {
@@ -41,7 +48,8 @@ export class FinanceStoreError extends Error {
       | "INSUFFICIENT_PAYMENT"
       | "INSUFFICIENT_CHARGE"
       | "CHARGE_HAS_ALLOCATIONS"
-      | "ALREADY_REVERSED",
+      | "ALREADY_REVERSED"
+      | "STRUCTURE_HAS_CHARGES",
     message: string,
   ) {
     super(message);
@@ -57,6 +65,7 @@ const feeStructureSelect = {
   name: true,
   status: true,
   createdAt: true,
+  _count: { select: { charges: true } },
   items: {
     orderBy: [{ position: "asc" as const }, { id: "asc" as const }],
     select: { id: true, name: true, amount: true, position: true },
@@ -183,6 +192,97 @@ export class PrismaFinanceStore implements FinanceStore {
           select: feeStructureSelect,
         });
         await audit(tx, input, "FEE_STRUCTURE_CREATED", row.id);
+        return mapFeeStructure(row);
+      }),
+    );
+  }
+
+  async updateFeeStructure(input: UpdateFeeStructureInput): Promise<FeeStructureRecord | null> {
+    return this.guard(() =>
+      this.transaction(async (tx) => {
+        await requireActiveSchool(tx, input.schoolId);
+        await lockFeeStructure(tx, input.schoolId, input.feeStructureId);
+        const existing = await tx.feeStructure.findFirst({
+          where: { schoolId: input.schoolId, id: input.feeStructureId },
+          select: { id: true, status: true, _count: { select: { charges: true } } },
+        });
+        if (!existing) return null;
+        if (existing.status !== AcademicRecordStatus.ACTIVE) {
+          throw financeError(
+            "INVALID_RELATIONSHIP",
+            "Inactive fee structures cannot be edited.",
+          );
+        }
+        if (existing._count.charges > 0) {
+          throw financeError(
+            "STRUCTURE_HAS_CHARGES",
+            "Fee structures with posted charges cannot be edited.",
+          );
+        }
+        const [year, term, academicClass] = await Promise.all([
+          tx.academicYear.findFirst({
+            where: {
+              schoolId: input.schoolId,
+              id: input.academicYearId,
+              status: AcademicRecordStatus.ACTIVE,
+            },
+            select: { id: true },
+          }),
+          tx.term.findFirst({
+            where: {
+              schoolId: input.schoolId,
+              academicYearId: input.academicYearId,
+              id: input.termId,
+              status: AcademicRecordStatus.ACTIVE,
+            },
+            select: { id: true },
+          }),
+          tx.academicClass.findFirst({
+            where: {
+              schoolId: input.schoolId,
+              academicYearId: input.academicYearId,
+              id: input.classId,
+              status: AcademicRecordStatus.ACTIVE,
+            },
+            select: { id: true },
+          }),
+        ]);
+        if (!year || !term || !academicClass) {
+          throw financeError(
+            "INVALID_RELATIONSHIP",
+            "Select an active same-school academic year, term, and class.",
+          );
+        }
+        const items = validateFeeItems(input.items);
+        await tx.feeStructureItem.deleteMany({
+          where: { schoolId: input.schoolId, feeStructureId: input.feeStructureId },
+        });
+        const row = await tx.feeStructure.update({
+          where: {
+            schoolId_id: {
+              schoolId: input.schoolId,
+              id: input.feeStructureId,
+            },
+          },
+          data: {
+            academicYearId: input.academicYearId,
+            termId: input.termId,
+            classId: input.classId,
+            name: input.name.trim(),
+            nameKey: normalizeName(input.name),
+            items: {
+              create: items.map((item, position) => ({
+                schoolId: input.schoolId,
+                name: item.name,
+                nameKey: normalizeName(item.name),
+                amount: new Prisma.Decimal(item.amount),
+                position,
+              })),
+            },
+          },
+          select: feeStructureSelect,
+        });
+        await audit(tx, input, "FEE_STRUCTURE_UPDATED", row.id);
         return mapFeeStructure(row);
       }),
     );
@@ -365,6 +465,7 @@ export class PrismaFinanceStore implements FinanceStore {
             }
             return mapCharge(prior, input.studentId);
           }
+          await lockFeeStructure(tx, input.schoolId, input.feeStructureId);
           const structure = await tx.feeStructure.findFirst({
             where: {
               schoolId: input.schoolId,
@@ -445,6 +546,59 @@ export class PrismaFinanceStore implements FinanceStore {
         }
         throw error;
       }
+    });
+  }
+
+  async bulkPostCharges(input: PostBulkChargesInput) {
+    return this.guard(async () => {
+      await requireActiveSchool(this.prisma, input.schoolId);
+      const structure = await this.prisma.feeStructure.findFirst({
+        where: {
+          schoolId: input.schoolId,
+          id: input.feeStructureId,
+          status: AcademicRecordStatus.ACTIVE,
+        },
+        select: { id: true, items: { select: { id: true } } },
+      });
+      if (!structure || structure.items.length === 0) {
+        throw financeError(
+          "INVALID_RELATIONSHIP",
+          "The active fee structure must exist in this school.",
+        );
+      }
+      const results: BulkPostChargeResult[] = [];
+      for (const studentId of input.studentIds) {
+        try {
+          const idempotencyKey = `bulk-${input.schoolId}-${input.feeStructureId}-${studentId}`;
+          const fingerprint = createHash("sha256")
+            .update(`${studentId}:${input.feeStructureId}:bulk`)
+            .digest("hex");
+          const charge = await this.postCharge({
+            ...input,
+            studentId,
+            idempotencyKey,
+            requestFingerprint: fingerprint,
+          });
+          if (charge) {
+            results.push({ studentId, success: true, charge });
+          } else {
+            results.push({ studentId, success: false, error: "Failed to create charge" });
+          }
+        } catch (error) {
+          const errorMessage =
+            error instanceof FinanceStoreError
+              ? error.message
+              : error instanceof Error
+                ? error.message
+                : "Unknown error";
+          results.push({
+            studentId,
+            success: false,
+            error: errorMessage,
+          });
+        }
+      }
+      return results;
     });
   }
 
@@ -909,31 +1063,135 @@ export class PrismaFinanceStore implements FinanceStore {
     return student ? mapPayment(receipt.payment, student.studentId) : null;
   }
 
+  async listReceipts(
+    schoolId: string,
+    query: Parameters<FinanceStore["listReceipts"]>[1],
+  ) {
+    const where: Prisma.FinancialReceiptWhereInput = { schoolId };
+    if (query.from && query.to) {
+      const fromDate = dateOnly(query.from);
+      const toDate = dateOnly(query.to);
+      where.issuedAt = { gte: fromDate, lt: nextDay(toDate) };
+    }
+    const [rows, total] = await this.prisma.$transaction([
+      this.prisma.financialReceipt.findMany({
+        where,
+        select: {
+          id: true,
+          paymentId: true,
+          issuedAt: true,
+          payment: {
+            select: {
+              amount: true,
+              method: true,
+              reference: true,
+              receivedAt: true,
+              account: {
+                select: {
+                  student: {
+                    select: {
+                      admissionNumber: true,
+                      givenName: true,
+                      familyName: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        orderBy: [{ issuedAt: "desc" }, { id: "asc" }],
+        skip: query.offset,
+        take: query.limit,
+      }),
+      this.prisma.financialReceipt.count({ where }),
+    ]);
+
+    return {
+      items: rows.map((row) => ({
+        id: row.id,
+        paymentId: row.paymentId,
+        admissionNumber: row.payment.account.student.admissionNumber,
+        studentGivenName: row.payment.account.student.givenName,
+        studentFamilyName: row.payment.account.student.familyName,
+        amount: formatMinorUnits(amountToMinorUnits(row.payment.amount.toString())),
+        method: row.payment.method,
+        reference: row.payment.reference,
+        receivedAt: row.payment.receivedAt,
+        issuedAt: row.issuedAt,
+      })),
+      total,
+    };
+  }
+
   async getReport(schoolId: string, from: string, to: string): Promise<FinanceReport> {
     const fromDate = dateOnly(from);
     const toDate = dateOnly(to);
     const dateRange = { gte: fromDate, lt: nextDay(toDate) };
+    const todayRange = getSchoolTodayRange();
+    const todayDateFilter = { gte: todayRange.gte, lt: todayRange.lt };
+
     const [
+      // Period payments & refunds
       paymentTotals,
-      charges,
-      exceptions,
+      periodRefunds,
+      // Period charges & charge reversals
+      periodCharges,
+      periodChargeReversals,
+      // Today's collections (operational school date Africa/Nairobi)
+      todayPayments,
+      todayRefunds,
+      // Reconciliation exceptions in period
+      periodExceptions,
+      // All reconciliation records (to find active unresolved exceptions)
+      allReconciliations,
+      // All-time aggregates for school-wide balance calculations
       schoolCharges,
       chargeReversals,
       schoolPayments,
-      refunds,
+      allRefunds,
       allocations,
       allocationReversals,
+      schoolAdjustments,
+      // All charges, payments, and adjustments by account for Students with Balance
+      accountCharges,
+      accountPayments,
+      accountAdjustments,
     ] = await Promise.all([
       this.prisma.financialPayment.aggregate({
         where: { schoolId, receivedAt: dateRange },
         _sum: { amount: true },
         _count: { _all: true },
       }),
-      this.prisma.studentFeeCharge.count({
+      this.prisma.paymentRefund.aggregate({
         where: { schoolId, createdAt: dateRange },
+        _sum: { amount: true },
+      }),
+      this.prisma.studentFeeCharge.aggregate({
+        where: { schoolId, createdAt: dateRange },
+        _sum: { totalAmount: true },
+        _count: { _all: true },
+      }),
+      this.prisma.chargeReversal.aggregate({
+        where: { schoolId, createdAt: dateRange },
+        _sum: { amount: true },
+      }),
+      this.prisma.financialPayment.aggregate({
+        where: { schoolId, receivedAt: todayDateFilter },
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+      this.prisma.paymentRefund.aggregate({
+        where: { schoolId, createdAt: todayDateFilter },
+        _sum: { amount: true },
       }),
       this.prisma.paymentReconciliation.count({
         where: { schoolId, outcome: "EXCEPTION", createdAt: dateRange },
+      }),
+      this.prisma.paymentReconciliation.findMany({
+        where: { schoolId },
+        select: { paymentId: true, outcome: true, createdAt: true },
+        orderBy: { createdAt: "desc" },
       }),
       this.prisma.studentFeeCharge.aggregate({
         where: { schoolId },
@@ -959,7 +1217,86 @@ export class PrismaFinanceStore implements FinanceStore {
         where: { schoolId },
         _sum: { amount: true },
       }),
+      this.prisma.financialAdjustment.findMany({
+        where: { schoolId },
+        select: { direction: true, amount: true },
+      }),
+      this.prisma.studentFeeCharge.findMany({
+        where: { schoolId },
+        select: {
+          accountId: true,
+          totalAmount: true,
+          reversal: { select: { amount: true } },
+        },
+      }),
+      this.prisma.financialPayment.findMany({
+        where: { schoolId },
+        select: {
+          accountId: true,
+          amount: true,
+          refunds: { select: { amount: true } },
+        },
+      }),
+      this.prisma.financialAdjustment.findMany({
+        where: { schoolId },
+        select: { accountId: true, direction: true, amount: true },
+      }),
     ]);
+
+    // Period billing
+    const periodChargeMinor = amountToMinorUnits(
+      decimalString(periodCharges._sum.totalAmount ?? new Prisma.Decimal(0)),
+      true,
+    );
+    const periodChargeReversalMinor = amountToMinorUnits(
+      decimalString(periodChargeReversals._sum.amount ?? new Prisma.Decimal(0)),
+      true,
+    );
+    const netBilledMinor = periodChargeMinor - periodChargeReversalMinor;
+    const feesBilled = formatMinorUnits(netBilledMinor);
+
+    // Period net collections
+    const periodPaymentMinor = amountToMinorUnits(
+      decimalString(paymentTotals._sum.amount ?? new Prisma.Decimal(0)),
+      true,
+    );
+    const periodRefundMinor = amountToMinorUnits(
+      decimalString(periodRefunds._sum.amount ?? new Prisma.Decimal(0)),
+      true,
+    );
+    const netCollectionsMinor = periodPaymentMinor - periodRefundMinor;
+    const feesCollected = formatMinorUnits(netCollectionsMinor);
+
+    // Collection rate
+    const collectionRate = calculateCollectionRate(netCollectionsMinor, netBilledMinor);
+
+    // Today's collections
+    const todayPaymentMinor = amountToMinorUnits(
+      decimalString(todayPayments._sum.amount ?? new Prisma.Decimal(0)),
+      true,
+    );
+    const todayRefundMinor = amountToMinorUnits(
+      decimalString(todayRefunds._sum.amount ?? new Prisma.Decimal(0)),
+      true,
+    );
+    const todayCollections = formatMinorUnits(todayPaymentMinor - todayRefundMinor);
+    const todayPaymentCount = todayPayments._count._all;
+
+    // Active (unresolved) reconciliation exceptions: latest observation per payment
+    const latestOutcomeByPayment = new Map<string, "MATCHED" | "EXCEPTION">();
+    for (const row of allReconciliations) {
+      if (!latestOutcomeByPayment.has(row.paymentId)) {
+        latestOutcomeByPayment.set(row.paymentId, row.outcome);
+      }
+    }
+    let activeExceptionCount = 0;
+    for (const outcome of latestOutcomeByPayment.values()) {
+      if (outcome === "EXCEPTION") {
+        activeExceptionCount += 1;
+      }
+    }
+
+    // All-time balances including FinancialAdjustment
     const chargeTotal = amountToMinorUnits(
       decimalString(schoolCharges._sum.totalAmount ?? new Prisma.Decimal(0)),
       true,
@@ -973,7 +1310,7 @@ export class PrismaFinanceStore implements FinanceStore {
       true,
     );
     const refundTotal = amountToMinorUnits(
-      decimalString(refunds._sum.amount ?? new Prisma.Decimal(0)),
+      decimalString(allRefunds._sum.amount ?? new Prisma.Decimal(0)),
       true,
     );
     const allocatedTotal = amountToMinorUnits(
@@ -984,19 +1321,80 @@ export class PrismaFinanceStore implements FinanceStore {
       decimalString(allocationReversals._sum.amount ?? new Prisma.Decimal(0)),
       true,
     );
+
+    let debitAdjustmentTotal = 0n;
+    let creditAdjustmentTotal = 0n;
+    for (const adj of schoolAdjustments) {
+      const minor = amountToMinorUnits(decimalString(adj.amount), true);
+      if (adj.direction === "DEBIT") {
+        debitAdjustmentTotal += minor;
+      } else {
+        creditAdjustmentTotal += minor;
+      }
+    }
+
+    // Outstanding charges incorporates FinancialAdjustment debits/credits consistent with account balance calculation
+    const outstandingChargesMinor =
+      chargeTotal - chargeReversalTotal + debitAdjustmentTotal - creditAdjustmentTotal - allocatedTotal + allocationReversalTotal;
+
+    // Students with balance (active accounts with positive balanceDue)
+    const balancesByAccount = new Map<string, bigint>();
+    for (const charge of accountCharges) {
+      const chargeAmount = amountToMinorUnits(decimalString(charge.totalAmount), true);
+      const reversalAmount = charge.reversal
+        ? amountToMinorUnits(decimalString(charge.reversal.amount), true)
+        : 0n;
+      const netCharge = chargeAmount - reversalAmount;
+      balancesByAccount.set(
+        charge.accountId,
+        (balancesByAccount.get(charge.accountId) ?? 0n) + netCharge,
+      );
+    }
+    for (const payment of accountPayments) {
+      const paymentAmount = amountToMinorUnits(decimalString(payment.amount), true);
+      const refundAmount = payment.refunds.reduce(
+        (acc, r) => acc + amountToMinorUnits(decimalString(r.amount), true),
+        0n,
+      );
+      const netPayment = paymentAmount - refundAmount;
+      balancesByAccount.set(
+        payment.accountId,
+        (balancesByAccount.get(payment.accountId) ?? 0n) - netPayment,
+      );
+    }
+    for (const adj of accountAdjustments) {
+      const adjAmount = amountToMinorUnits(decimalString(adj.amount), true);
+      const delta = adj.direction === "DEBIT" ? adjAmount : -adjAmount;
+      balancesByAccount.set(
+        adj.accountId,
+        (balancesByAccount.get(adj.accountId) ?? 0n) + delta,
+      );
+    }
+    let studentsWithBalanceCount = 0;
+    for (const balance of balancesByAccount.values()) {
+      if (balance > 0n) {
+        studentsWithBalanceCount += 1;
+      }
+    }
+
     return {
       from,
       to,
       paymentsReceived: decimalString(paymentTotals._sum.amount ?? new Prisma.Decimal(0)),
       paymentCount: paymentTotals._count._all,
-      chargeCount: charges,
-      outstandingCharges: formatMinorUnits(
-        chargeTotal - chargeReversalTotal - allocatedTotal + allocationReversalTotal,
-      ),
+      chargeCount: periodCharges._count._all,
+      outstandingCharges: formatMinorUnits(outstandingChargesMinor),
       unappliedCredit: formatMinorUnits(
         paymentTotal - refundTotal - allocatedTotal + allocationReversalTotal,
       ),
-      reconciliationExceptionCount: exceptions,
+      reconciliationExceptionCount: periodExceptions,
+      feesBilled,
+      feesCollected,
+      collectionRate,
+      todayCollections,
+      todayPaymentCount,
+      studentsWithBalanceCount,
+      activeExceptionCount,
     };
   }
 
@@ -1176,6 +1574,7 @@ const reconciliationSelect = {
 function mapFeeStructure(
   row: Prisma.FeeStructureGetPayload<{ select: typeof feeStructureSelect }>,
 ): FeeStructureRecord {
+  const postedChargeCount = row._count.charges;
   return {
     id: row.id,
     academicYearId: row.academicYearId,
@@ -1183,6 +1582,8 @@ function mapFeeStructure(
     classId: row.classId,
     name: row.name,
     status: row.status,
+    editable: row.status === AcademicRecordStatus.ACTIVE && postedChargeCount === 0,
+    postedChargeCount,
     createdAt: row.createdAt,
     items: row.items.map((item) => ({
       id: item.id,
@@ -1347,6 +1748,21 @@ async function ensureAccount(tx: Prisma.TransactionClient, schoolId: string, stu
 
 async function lockAccount(tx: Prisma.TransactionClient, schoolId: string, accountId: string) {
   await tx.$queryRaw`SELECT id FROM student_financial_accounts WHERE school_id = ${schoolId}::uuid AND id = ${accountId}::uuid FOR UPDATE`;
+}
+
+async function lockFeeStructure(
+  tx: Prisma.TransactionClient,
+  schoolId: string,
+  feeStructureId: string,
+) {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id"
+    FROM "fee_structures"
+    WHERE "school_id" = ${schoolId}::uuid
+      AND "id" = ${feeStructureId}::uuid
+    FOR UPDATE
+  `;
+  if (rows.length !== 1) throw financeError("NOT_FOUND", "The fee structure was not found.");
 }
 
 async function paymentAvailability(

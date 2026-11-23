@@ -65,6 +65,13 @@ function sources(overrides: Partial<ReportsSources> = {}) {
         outstandingCharges: "800.00",
         unappliedCredit: "100.00",
         reconciliationExceptionCount: 1,
+        feesBilled: "1500.00",
+        feesCollected: "1200.00",
+        collectionRate: "80.0%",
+        todayCollections: "200.00",
+        todayPaymentCount: 1,
+        studentsWithBalanceCount: 4,
+        activeExceptionCount: 1,
       })),
     },
     staff: {

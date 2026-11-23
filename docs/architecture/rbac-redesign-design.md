@@ -1,3 +1,4 @@
+
 # Nine-role RBAC redesign
 
 > **STATUS: OWNER DECISIONS UNDER TD-3, NOT JOINT APPROVAL.**
@@ -76,7 +77,7 @@ endpoints.
 | Headteacher | The 12 keys in §2.3 of the leadership proposal |
 | Deputy Headteacher | `academics.configuration.*`, `timetable.read`, `timetable.manage`, `assessments.read`, `assessments.manage`, `results.moderate`, `staff.profile.read`, `staff.assignment.*`, `attendance.register.read`, `reports.attendance.read`, `reports.academics.read`, and the TD-2 student and outgoing-transfer keys, without `students.transfer.incoming.review` |
 | Teacher | `academics.configuration.read`, `timetable.read`, `results.enter` (the store already requires an active subject assignment); assignment-scoped `assessments.read` |
-| Finance Officer | `finance.fees.*`, `finance.accounts.read`, `finance.charges.post`, `finance.payments.*`, `finance.receipts.read`, `finance.reports.read`, `reports.finance.read` |
+| Finance Officer | `academics.configuration.read`, `finance.fees.*`, `finance.accounts.read`, `finance.charges.post`, `finance.payments.*`, `finance.receipts.read`, `finance.reports.read`, `reports.finance.read` |
 | Librarian | `library.catalog.*`, `library.loans.*`, `library.reservations.*`, `library.reports.read` |
 | Parent | `portal.children.read` only |
 | Student | `portal.self.read` only |
@@ -86,6 +87,35 @@ endpoints.
 `timetable.publish`, `library.policy.manage`. Holding an operator key never
 makes the holder an approver (M9). `reports.dashboard.read` cannot work for
 the Headteacher until T3 removes its finance-report dependency.
+
+> **Amended 2026-11-19 (TD-9 Stage 2, system-owner decision; not joint
+> approval).** `results.finalize`, `results.publish` and `timetable.publish`
+> are now decided: the Headteacher holds them, and the Deputy Headteacher
+> does not. Grading-scale management moved from `assessments.manage` to the
+> new key `assessments.grading.manage`, held by the Headteacher only, so the
+> Deputy baseline's `assessments.manage` no longer includes it. The
+> Headteacher also gains `timetable.manage` and `assessments.manage`. These
+> are recorded mappings only: no role or grant exists, and TD-3 gates
+> G1–G3 still apply. See the
+> [TD-9 record](../decisions/2026-11-19-td-9-deputy-headteacher-portal-delegation-proposal.md#6-stage-2-authority-decisions-2026-11-19).
+
+> **Amended 2026-11-20 (Finance academic configuration read access, system-owner decision; not joint approval).**
+> `academics.configuration.read` is added to the Finance Officer baseline so Finance
+> Officers can select active academic years, terms, and classes when creating or
+> editing fee structures. The approved baseline contains exactly 11 permissions:
+> `finance.fees.read`, `finance.fees.manage`, `finance.accounts.read`, `finance.charges.post`,
+> `finance.payments.read`, `finance.payments.record`, `finance.payments.reconcile`,
+> `finance.receipts.read`, `finance.reports.read`, `reports.finance.read`, and `academics.configuration.read`.
+>
+> Strictly unapproved/denied permissions: `finance.refunds.manage`, `finance.waivers.apply`,
+> `finance.configurations.manage`, `finance.invoices.manage`, `finance.adjustments.manage`,
+> `academics.configuration.manage`, and any grading, attendance, or admissions keys.
+>
+> The authoritative programmatic baseline is exported from
+> `packages/database/src/role-baselines.ts` as `FINANCE_OFFICER_BASELINE_PERMISSIONS`.
+> Scoped synchronization inserts only `academics.configuration.read` without replacing
+> or deleting existing rows, via `syncFinanceOfficerAcademicReadPermission`
+> and `packages/database/scripts/sync-finance-officer-academic-read.sql`.
 
 ## 3. Class Teacher permissions and authority (TD-3)
 

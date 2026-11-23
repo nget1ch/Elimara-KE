@@ -19,6 +19,7 @@ const { useAuthMock } = vi.hoisted(() => ({
 vi.mock("@/app/auth-provider", () => ({ useAuth: useAuthMock }));
 
 const deactivateUrl = "/api/v1/schools/school-1/finance/fee-structures/structure-1/deactivate";
+const editUrl = "/api/v1/schools/school-1/finance/fee-structures/structure-1";
 const structure = { id: "structure-1", name: "Term 1 Grade 4" };
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -30,6 +31,8 @@ function structureRow(id: string, name: string, status: "ACTIVE" | "INACTIVE") {
     termId: "term-1",
     classId: "class-1",
     status,
+    editable: status === "ACTIVE",
+    postedChargeCount: 0,
     items: [{ id: `${id}-item`, name: "Tuition", amount: "10000.00" }],
   };
 }
@@ -132,6 +135,19 @@ describe("Finance fee structure list", () => {
     ];
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
+      if (url === editUrl && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        structures = structures.map((row) =>
+          row.id === "structure-1"
+            ? { ...row, name: body.name, items: body.items.map((item: { name: string; amount: string }, index: number) => ({
+                id: `structure-1-item-${index}`,
+                name: item.name,
+                amount: item.amount,
+              })) }
+            : row,
+        );
+        return Promise.resolve(jsonResponse(200, { data: structures[0] }));
+      }
       if (url === deactivateUrl && init?.method === "POST") {
         structures = structures.map((row) =>
           row.id === "structure-1" ? { ...row, status: "INACTIVE" as const } : row,
@@ -166,12 +182,133 @@ describe("Finance fee structure list", () => {
     );
   });
 
-  it("shows no deactivation without finance.fees.manage", async () => {
+  it("edits an active structure with no posted charges", async () => {
+    withPermissions(["finance.fees.read", "finance.fees.manage", "academics.configuration.read"]);
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.includes("/academic-years")) {
+        return Promise.resolve(jsonResponse(200, { data: [{ id: "year-1", name: "2026", status: "ACTIVE" }], meta: { limit: 100, offset: 0, total: 1 } }));
+      }
+      if (url.includes("/terms")) {
+        return Promise.resolve(jsonResponse(200, { data: [{ id: "term-1", academicYearId: "year-1", name: "Term 1", status: "ACTIVE" }], meta: { limit: 100, offset: 0, total: 1 } }));
+      }
+      if (url.includes("/classes")) {
+        return Promise.resolve(jsonResponse(200, { data: [{ id: "class-1", academicYearId: "year-1", name: "Grade 4" }], meta: { limit: 100, offset: 0, total: 1 } }));
+      }
+      if (url === editUrl && init?.method === "PATCH") {
+        return Promise.resolve(jsonResponse(200, { data: structureRow("structure-1", "Updated Term 1", "ACTIVE") }));
+      }
+      if (url.includes("/finance/fee-structures?")) {
+        return Promise.resolve(jsonResponse(200, { data: structures, meta: { limit: 25, offset: 0, total: structures.length } }));
+      }
+      return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
+    });
+    renderFinance();
+    const table = await screen.findByRole("table", { name: "School fee structures" });
+    fireEvent.click(within(table).getByRole("button", { name: "Edit" }));
+    fireEvent.change(await screen.findByLabelText("Fee structure name"), {
+      target: { value: "Updated Term 1" },
+    });
+    fireEvent.change(screen.getByLabelText("Item 1 name"), { target: { value: "Tuition revised" } });
+    fireEvent.change(screen.getByLabelText("Amount (KES)"), { target: { value: "11000.00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save fee structure" }));
+
+    expect(await screen.findByText('"Term 1 Grade 4" was updated.')).toBeTruthy();
+  });
+
+  it("does not offer editing after charges have been posted", async () => {
+    structures = [
+      { ...structureRow("structure-1", "Term 1 Grade 4", "ACTIVE"), postedChargeCount: 1, editable: false },
+    ];
+    renderFinance();
+    const table = await screen.findByRole("table", { name: "School fee structures" });
+    expect(within(table).queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
+  it("shows no edit or deactivation without finance.fees.manage", async () => {
     withPermissions(["finance.fees.read"]);
     renderFinance();
     const table = await screen.findByRole("table", { name: "School fee structures" });
     expect(within(table).queryByRole("button", { name: /Deactivate/ })).toBeNull();
     expect(within(table).queryByText("Actions")).toBeNull();
+  });
+
+  it("proves the corrected Finance Officer baseline provides academic configuration read access for fee structure creation", async () => {
+    withPermissions([
+      "finance.fees.read",
+      "finance.fees.manage",
+      "finance.accounts.read",
+      "finance.charges.post",
+      "finance.payments.read",
+      "finance.payments.record",
+      "finance.payments.reconcile",
+      "finance.receipts.read",
+      "finance.reports.read",
+      "reports.finance.read",
+      "academics.configuration.read",
+    ]);
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("/academic-years")) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            data: [{ id: "year-1", name: "2026", status: "ACTIVE" }],
+            meta: { limit: 100, offset: 0, total: 1 },
+          }),
+        );
+      }
+      if (url.includes("/terms")) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            data: [{ id: "term-1", academicYearId: "year-1", name: "Term 1", status: "ACTIVE" }],
+            meta: { limit: 100, offset: 0, total: 1 },
+          }),
+        );
+      }
+      if (url.includes("/classes")) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            data: [{ id: "class-1", academicYearId: "year-1", name: "Grade 4" }],
+            meta: { limit: 100, offset: 0, total: 1 },
+          }),
+        );
+      }
+      if (url.includes("/finance/fee-structures?")) {
+        return Promise.resolve(
+          jsonResponse(200, { data: structures, meta: { limit: 25, offset: 0, total: structures.length } }),
+        );
+      }
+      return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
+    });
+    renderFinance();
+    fireEvent.click(screen.getByRole("button", { name: "Create fee structure" }));
+    expect(screen.queryByText("Academic options access unavailable")).toBeNull();
+    expect(await screen.findByLabelText("Academic year")).toBeTruthy();
+    expect(await screen.findByLabelText("Term")).toBeTruthy();
+    expect(await screen.findByLabelText("Class")).toBeTruthy();
+  });
+
+  it("shows unauthorized academic options when academics.configuration.read is absent from Finance permissions", async () => {
+    withPermissions([
+      "finance.fees.read",
+      "finance.fees.manage",
+      "finance.accounts.read",
+      "finance.charges.post",
+      "finance.payments.read",
+      "finance.payments.record",
+      "finance.payments.reconcile",
+      "finance.receipts.read",
+      "finance.reports.read",
+      "reports.finance.read",
+    ]);
+    renderFinance();
+    fireEvent.click(screen.getByRole("button", { name: "Create fee structure" }));
+    expect(screen.getByText("Academic options access unavailable")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Creating a fee structure requires academic configuration read access to select an active year, term, and class.",
+      ),
+    ).toBeTruthy();
   });
 });
 
@@ -185,7 +322,23 @@ describe("Finance landing", () => {
         "reports.finance.read",
       ]),
     ).toBe(true);
+    expect(
+      isFinanceOnlyAccess([
+        "finance.fees.read",
+        "finance.fees.manage",
+        "finance.accounts.read",
+        "finance.charges.post",
+        "finance.payments.read",
+        "finance.payments.record",
+        "finance.payments.reconcile",
+        "finance.receipts.read",
+        "finance.reports.read",
+        "reports.finance.read",
+        "academics.configuration.read",
+      ]),
+    ).toBe(true);
     expect(isFinanceOnlyAccess(["reports.finance.read"])).toBe(false);
+    expect(isFinanceOnlyAccess(["academics.configuration.read"])).toBe(false);
     expect(isFinanceOnlyAccess(["finance.reports.read", "students.profile.read"])).toBe(false);
     expect(isFinanceOnlyAccess([])).toBe(false);
   });

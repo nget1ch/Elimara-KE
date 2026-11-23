@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { LayoutDashboard, UsersRound } from "lucide-react";
+import { ClipboardCheck, LayoutDashboard, UsersRound } from "lucide-react";
 import { useState } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
@@ -348,5 +348,55 @@ describe("Headteacher navigation with the planned permission set", () => {
     ]);
     expect(getLeadershipDashboardLinks({ status: "unavailable" })).toEqual([]);
     expect(getLeadershipDashboardLinks({ status: "loading" })).toEqual([]);
+  });
+});
+
+describe("Teacher navigation scoping", () => {
+  const teacherPermissions = [
+    "staff.teaching.read",
+    "academics.configuration.read",
+    "timetable.read",
+    "results.enter",
+    "assessments.read",
+    "attendance.register.read",
+    "attendance.register.manage",
+    "results.correct",
+    "communication.notifications.read",
+    "students.profile.read",
+    "staff.profile.read",
+    "school.profile.read",
+  ];
+
+  it("scopes navigation to only dashboard and teacher portal for pure teacher accounts", () => {
+    const items = getVisibleSchoolNavigationItems({ permissions: teacherPermissions });
+    const hrefs = items.map((item) => item.href);
+
+    expect(hrefs).toEqual(["/dashboard", "/teacher"]);
+    expect(hrefs).not.toContain("/academics");
+    expect(hrefs).not.toContain("/examinations");
+    expect(hrefs).not.toContain("/attendance");
+    expect(hrefs).not.toContain("/students");
+    expect(hrefs).not.toContain("/staff");
+    expect(hrefs).not.toContain("/reports");
+  });
+
+  it("marks the active query section in WorkspaceNavigationLinks", () => {
+    render(
+      <MemoryRouter initialEntries={["/teacher?section=attendance"]}>
+        <WorkspaceNavigationLinks
+          ariaLabel="Teacher navigation"
+          items={[
+            { label: "Dashboard", href: "/teacher?section=dashboard", icon: LayoutDashboard },
+            { label: "Attendance", href: "/teacher?section=attendance", icon: ClipboardCheck },
+          ]}
+        />
+      </MemoryRouter>,
+    );
+
+    const attendanceLink = screen.getByRole("link", { name: "Attendance" });
+    const dashboardLink = screen.getByRole("link", { name: "Dashboard" });
+
+    expect(attendanceLink.className).toContain("bg-accent");
+    expect(dashboardLink.className).not.toContain("bg-accent");
   });
 });

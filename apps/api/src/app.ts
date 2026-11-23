@@ -13,6 +13,7 @@ import { errorHandler } from "./http/errors/error-handler.js";
 import { requestIdMiddleware } from "./http/middleware/request-id.js";
 import { createRequestLogger } from "./http/middleware/request-logger.js";
 import { executeWithTimeout } from "./http/utils/timeout.js";
+import type { PrismaClient } from "@elimara/database";
 import { v1Router } from "./http/v1/router.js";
 import { createAdmissionsRouter } from "./modules/admissions/admissions-router.js";
 import type { AdmissionsService } from "./modules/admissions/admissions-service.js";
@@ -28,6 +29,12 @@ import { createReportsRouter } from "./modules/reports/reports-router.js";
 import type { ReportsService } from "./modules/reports/reports-service.js";
 import type { AuthService } from "./modules/identity/auth-service.js";
 import { createIdentityRouter } from "./modules/identity/router.js";
+import { createAttendanceFollowUpRouter } from "./modules/attendance-follow-up/attendance-follow-up-router.js";
+import { createCalendarRouter } from "./modules/calendar/calendar-router.js";
+import type { CalendarService } from "./modules/calendar/calendar-service.js";
+import type { AttendanceFollowUpService } from "./modules/attendance-follow-up/attendance-follow-up-service.js";
+import { createLeadershipRouter } from "./modules/leadership/leadership-router.js";
+import type { LeadershipService } from "./modules/leadership/leadership-service.js";
 import { createLibraryRouter } from "./modules/library/library-router.js";
 import type { LibraryService } from "./modules/library/library-service.js";
 import { createPlatformAdminRouter } from "./modules/platform-admin/platform-admin-router.js";
@@ -38,9 +45,14 @@ import { createStaffRouter } from "./modules/staff/staff-router.js";
 import type { StaffService } from "./modules/staff/staff-service.js";
 import { createTimetableRouter } from "./modules/timetable/timetable-router.js";
 import type { TimetableService } from "./modules/timetable/timetable-service.js";
+import { createTeachingRouter } from "./modules/teaching/teaching-router.js";
+import type { TeachingService } from "./modules/teaching/teaching-service.js";
+import { createParentRouter } from "./modules/parent/parent-router.js";
+import type { ParentService } from "./modules/parent/parent-service.js";
 
 export type AppDependencies = {
   checkDatabase: () => Promise<void>;
+  prisma?: PrismaClient;
   authService?: AuthService;
   admissionsService?: AdmissionsService;
   schoolConfigurationService?: SchoolConfigurationService;
@@ -52,7 +64,12 @@ export type AppDependencies = {
   notificationService?: NotificationService;
   reportsService?: ReportsService;
   libraryService?: LibraryService;
+  leadershipService?: LeadershipService;
+  attendanceFollowUpService?: AttendanceFollowUpService;
+  calendarService?: CalendarService;
   platformAdminService?: PlatformAdminService;
+  teachingService?: TeachingService;
+  parentService?: ParentService;
   logger?: RequestHandler;
   errorHandler?: ErrorRequestHandler;
 };
@@ -117,10 +134,10 @@ export function createApp(config: AppConfig, dependencies: AppDependencies): Exp
         ),
       );
     }
-    if (dependencies.staffService) {
+    if (dependencies.staffService && dependencies.prisma) {
       apiRouter.use(
         "/v1",
-        createStaffRouter(dependencies.staffService, dependencies.authService, config),
+        createStaffRouter(dependencies.staffService, dependencies.authService, config, dependencies.prisma),
       );
     }
     if (dependencies.attendanceService) {
@@ -141,10 +158,10 @@ export function createApp(config: AppConfig, dependencies: AppDependencies): Exp
         createAssessmentRouter(dependencies.assessmentService, dependencies.authService, config),
       );
     }
-    if (dependencies.financeService) {
+    if (dependencies.financeService && dependencies.prisma) {
       apiRouter.use(
         "/v1",
-        createFinanceRouter(dependencies.financeService, dependencies.authService, config),
+        createFinanceRouter(dependencies.financeService, dependencies.authService, config, dependencies.prisma),
       );
     }
     if (dependencies.notificationService) {
@@ -163,16 +180,50 @@ export function createApp(config: AppConfig, dependencies: AppDependencies): Exp
         createReportsRouter(dependencies.reportsService, dependencies.authService, config),
       );
     }
-    if (dependencies.libraryService) {
+    if (dependencies.libraryService && dependencies.prisma) {
       apiRouter.use(
         "/v1",
-        createLibraryRouter(dependencies.libraryService, dependencies.authService, config),
+        createLibraryRouter(dependencies.libraryService, dependencies.authService, config, dependencies.prisma),
+      );
+    }
+    if (dependencies.leadershipService && dependencies.prisma) {
+      apiRouter.use(
+        "/v1",
+        createLeadershipRouter(dependencies.leadershipService, dependencies.authService, config, dependencies.prisma),
+      );
+    }
+    if (dependencies.attendanceFollowUpService) {
+      apiRouter.use(
+        "/v1",
+        createAttendanceFollowUpRouter(
+          dependencies.attendanceFollowUpService,
+          dependencies.authService,
+          config,
+        ),
+      );
+    }
+    if (dependencies.calendarService) {
+      apiRouter.use(
+        "/v1",
+        createCalendarRouter(dependencies.calendarService, dependencies.authService, config),
       );
     }
     if (dependencies.platformAdminService) {
       apiRouter.use(
         "/v1",
         createPlatformAdminRouter(dependencies.platformAdminService, dependencies.authService, config),
+      );
+    }
+    if (dependencies.teachingService && dependencies.prisma) {
+      apiRouter.use(
+        "/v1",
+        createTeachingRouter(dependencies.teachingService, dependencies.authService, config, dependencies.prisma),
+      );
+    }
+    if (dependencies.parentService && dependencies.prisma) {
+      apiRouter.use(
+        "/v1",
+        createParentRouter(dependencies.parentService, dependencies.authService, config, dependencies.prisma),
       );
     }
   }

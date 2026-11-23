@@ -15,6 +15,8 @@ import type { AssessmentService } from "./assessment-service.js";
 const permissions = {
   read: "assessments.read",
   manage: "assessments.manage",
+  /** TD-9 Stage 2: grading scales are configured only under this key, not assessments.manage. */
+  grading: "assessments.grading.manage",
   enter: "results.enter",
   correct: "results.correct",
   moderate: "results.moderate",
@@ -118,7 +120,7 @@ export function createAssessmentRouter(
     authenticate,
     csrf,
     validateRequest({ params: schoolParams, body: gradingScaleBody }),
-    requireSchoolPermission(authService, permissions.manage),
+    requireSchoolPermission(authService, permissions.grading),
     route(async (request, response) => {
       const item = await service.createGradingScale({
         ...context(request, response),
@@ -133,7 +135,7 @@ export function createAssessmentRouter(
     authenticate,
     csrf,
     validateRequest({ params: scaleParams }),
-    requireSchoolPermission(authService, permissions.manage),
+    requireSchoolPermission(authService, permissions.grading),
     route(async (request, response) => {
       await service.deactivateGradingScale({
         ...context(request, response),

@@ -15,7 +15,8 @@ Admin bypass or role grant is created.
 | Permission | Endpoints |
 | --- | --- |
 | `assessments.read` | Read grading scales, assessment lists/details, mark roster/missing counts, academic summary, and published report-card data. |
-| `assessments.manage` | Create/deactivate grading scales; create/edit draft assessments; open assessments. |
+| `assessments.manage` | Create/edit draft assessments; open assessments. Since TD-9 Stage 2 it no longer manages grading scales. |
+| `assessments.grading.manage` | Create/deactivate grading scales (TD-9 Stage 2, 2026-11-19). Approved holder: the Headteacher; granted to no role. |
 | `results.enter` | Enter a blank eligible mark while an assessment is open or in moderation. The actor must also be linked to active staff with an active assignment to the exact class-subject. |
 | `results.correct` | Correct an entered result while open/moderating; reopen finalized/published assessment for a correction cycle. |
 | `results.moderate` | Submit an open assessment for moderation. |
@@ -49,8 +50,8 @@ responses and errors use the standard API envelope.
 | Method and path | Permission | Purpose |
 | --- | --- | --- |
 | `GET /schools/{schoolId}/grading-scales` | `assessments.read` | List active and inactive school scales and their immutable bands. |
-| `POST /schools/{schoolId}/grading-scales` | `assessments.manage` | Create a scale with a complete set of contiguous bands; no default scale is seeded. |
-| `POST /schools/{schoolId}/grading-scales/{gradingScaleId}/deactivate` | `assessments.manage` | Retire a scale; blocked while any assessment using it is unpublished. |
+| `POST /schools/{schoolId}/grading-scales` | `assessments.grading.manage` | Create a scale with a complete set of contiguous bands; no default scale is seeded. |
+| `POST /schools/{schoolId}/grading-scales/{gradingScaleId}/deactivate` | `assessments.grading.manage` | Retire a scale; blocked while any assessment using it is unpublished. |
 | `GET /schools/{schoolId}/assessments` | `assessments.read` | Filter by academic year, term, class, status; bounded `limit`/`offset`. Includes roster/entered/missing counts. |
 | `POST /schools/{schoolId}/assessments` | `assessments.manage` | Schedule an assessment and snapshot its active eligible student roster. |
 | `GET /schools/{schoolId}/assessments/{assessmentId}` | `assessments.read` | Read one assessment within the school. |

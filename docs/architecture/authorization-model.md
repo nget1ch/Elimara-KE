@@ -221,7 +221,8 @@ definitions only; the Phase 07 migration seeds no role grants.
 | Permission key | Operation |
 | --- | --- |
 | `assessments.read` | Read school assessments, grading scales, marks/missing-mark status, academic summaries, and published report-card data. |
-| `assessments.manage` | Create immutable grading scales, create/edit draft assessments, open an assessment, and deactivate eligible scales. |
+| `assessments.manage` | Create/edit draft assessments and open an assessment. Since TD-9 Stage 2 it no longer manages grading scales. |
+| `assessments.grading.manage` | Create immutable grading scales and deactivate eligible scales (TD-9 Stage 2). |
 | `results.enter` | Enter a mark into an eligible blank result while open or in moderation. The backend also requires the authenticated user to be linked to an active staff profile with an active assignment to the exact class-subject. |
 | `results.correct` | Correct an entered mark while open/moderating, or explicitly reopen a finalized/published assessment for an audited correction cycle. |
 | `results.moderate` | Submit an open assessment for moderation. |
@@ -319,6 +320,26 @@ database role or grant. No permission is assigned to Librarian, school
 administrators, or any other role by this increment. Until role grants are
 separately approved, missing grants deny every Library operation.
 
+### TD-9 Stage 1 leadership coordination permissions
+
+Recorded on 2026-11-19 under delegation TD-9 (system-owner authorization, not
+joint approval; Developer A has not reviewed it). The keys are catalog
+definitions only: no role is granted any of them, and nothing is provisioned.
+Every route requires an active school membership, and permissions come only
+from school-wide grants, so a branch-only grant authorizes none of them. The
+record-level rules (own reports only, no self-review, assignee-only task
+actions, only the two parties to a matter) are enforced in the store. Contract:
+[`../api/leadership-coordination.md`](../api/leadership-coordination.md).
+
+| Permission key | Operation |
+| --- | --- |
+| `leadership.reports.submit` | Prepare, edit and submit own reports to the Headteacher; read own reports; provide requested follow-up. |
+| `leadership.reports.review` | Read submitted (never draft) reports; respond, request follow-up and close. Never on one's own report. |
+| `leadership.tasks.assign` | Assign, edit and cancel delegated tasks; read every task in the school. |
+| `leadership.tasks.work` | Read tasks assigned to oneself; start, add notes and complete them. |
+| `leadership.matters.raise` | Raise a matter with a person who holds `leadership.matters.respond`; read and add to matters one raised. |
+| `leadership.matters.respond` | Read, respond to and close matters addressed to oneself. |
+
 Create a server-owned tenant context after authentication and membership
 verification, conceptually containing actor identity, school membership,
 school ID, authorized branch scope, and request ID. It must not be constructible
@@ -340,6 +361,55 @@ The backend must compare them to the authenticated actor's grants and verify
 that each record and relationship is in the same authorized school/branch.
 Jobs and administrative paths must follow the same rule or use an explicitly
 separate, audited system principal.
+
+### TD-9 Stage 2 authority boundaries
+
+Recorded on 2026-11-19 under delegation TD-9 from the system owner's
+decisions (not joint approval; Developer A has not reviewed it). Nothing is
+granted to any role; the approved holders below are recorded mappings only.
+
+| Decision | Server enforcement |
+| --- | --- |
+| Timetable publishing belongs to the Headteacher. | `timetable.publish` alone authorizes publish and unpublish; `timetable.manage` (drafts, periods, rooms, availability) never does. Published timetables cannot be edited. |
+| The Deputy and the Headteacher prepare drafts. | `timetable.manage` and `assessments.manage` stay as they are (no split). |
+| Grading configuration belongs to the Headteacher. | New key `assessments.grading.manage` guards creating and retiring grading scales; `assessments.manage` no longer does. |
+| Results finalization and publication belong to the Headteacher. | `results.finalize` and `results.publish` remain separate keys, enforced per route. |
+| Nobody both initiates and approves an outgoing transfer. | The admissions store refuses approval by the transfer's creator with `403 SELF_APPROVAL_NOT_ALLOWED`, regardless of permissions. |
+
+### TD-9 Stage 4a school calendar permission keys
+
+Registered on 2026-11-19 under TD-9 (not joint approval). These are catalogue
+definitions only, and no role is granted them.
+
+Since Stage 4b the calendar routes enforce them, in two exact scopes. School
+routes use school-wide grants and reach only events with no branch. Branch
+routes use grants on that exact branch and reach only that branch's events.
+Neither kind of grant opens the other scope, and records outside the scope
+return 404.
+
+Since Stage 4d, `GET /schools/{schoolId}/calendar/branches` lists only the
+branches on which the caller holds an exact branch-level `calendar.read`
+grant. School-wide grants never add a branch to it. See
+[`docs/api/calendar.md`](../api/calendar.md#3-branch-discovery).
+
+| Permission key | Planned operation |
+| --- | --- |
+| `calendar.read` | Read calendar events, history and checklists within authorized scope. |
+| `calendar.manage` | Create and edit draft events and manage event preparation checklists. |
+| `calendar.confirm` | Confirm or cancel events and edit confirmed events without returning them to draft. |
+
+### TD-9 Stage 3a repeated-absence follow-up
+
+Recorded on 2026-11-19 under TD-9 (not joint approval). No permission key was
+added: the routes reuse existing keys.
+
+- **Report:** the school-wide report needs `attendance.register.read` and
+  `students.profile.read` from school-wide grants. The branch report needs
+  both keys on that exact branch and lists only that branch's students.
+- **Setting:** read with `attendance.register.read` or
+  `school.profile.read`; changed only with `school.profile.update`, the
+  existing key for school operational settings.
+- **Privacy:** absence reasons are never returned.
 
 ## Authentication and session design options
 

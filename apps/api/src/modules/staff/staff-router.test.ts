@@ -6,6 +6,7 @@ import { parseEnvironment } from "../../config/env.js";
 import type { PasswordHasher } from "../identity/identity-store.js";
 import { AuthService } from "../identity/auth-service.js";
 import { FakeIdentityStore } from "../identity/test-support/fake-identity-store.js";
+import { createMockPrismaForPortalTests } from "../portal-entitlements/test-support/mock-prisma-for-portal-tests.js";
 import { StaffService } from "./staff-service.js";
 import { FakeStaffStore } from "./test-support/fake-staff-store.js";
 
@@ -50,6 +51,7 @@ function setup(grantedPermissions = permissions) {
   const app = createApp(config, {
     authService,
     staffService: new StaffService(staffStore),
+    prisma: createMockPrismaForPortalTests(),
     checkDatabase: async () => {},
   });
   return { app, staffStore };

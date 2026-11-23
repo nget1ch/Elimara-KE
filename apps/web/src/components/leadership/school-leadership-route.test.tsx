@@ -203,6 +203,25 @@ describe("leadership dashboard routing", () => {
     expect(screen.getByText("Principal / Headteacher dashboard unavailable")).toBeTruthy();
   });
 
+  it("does not open the Headteacher dashboard for a Deputy Headteacher", () => {
+    renderAt(principalPath, withPayload(payload([deputy])));
+
+    expect(screen.getByText("Principal / Headteacher dashboard unavailable")).toBeTruthy();
+    expect(screen.queryByText("Shared live school overview")).toBeNull();
+  });
+
+  it("does not open the Deputy dashboard from a branch-limited Deputy grant", () => {
+    renderAt(
+      "/leadership/deputy-headteacher",
+      withPayload(
+        payload([{ key: "deputy_headteacher", scope: { type: "branch", branchId: "b-1" } }]),
+      ),
+    );
+
+    expect(screen.getByText("Deputy Headteacher dashboard unavailable")).toBeTruthy();
+    expect(screen.queryByText("Shared live school overview")).toBeNull();
+  });
+
   it("opens both dashboards for a user holding both roles", () => {
     const both = withPayload(payload([owner, principal]));
     renderAt(ownerPath, both);

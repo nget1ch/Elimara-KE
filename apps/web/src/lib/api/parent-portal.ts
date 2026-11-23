@@ -37,12 +37,17 @@ export function hasParentPortalAccess(permissions: readonly string[] | undefined
   return Boolean(permissions?.includes(PARENT_PORTAL_PERMISSION));
 }
 
-/** A parent account holds only the linked-children permission. */
+const PARENT_PERMITTED_KEYS = new Set([
+  PARENT_PORTAL_PERMISSION,
+  "guardians.profile.read",
+  "communication.notifications.read",
+]);
+
+/** A parent account holds the linked-children permission and no staff permissions. */
 export function isParentOnlyAccess(permissions: readonly string[] | undefined): boolean {
-  return (
-    Boolean(permissions?.length) &&
-    (permissions ?? []).every((permission) => permission === PARENT_PORTAL_PERMISSION)
-  );
+  if (!permissions?.length) return false;
+  if (!permissions.includes(PARENT_PORTAL_PERMISSION)) return false;
+  return permissions.every((permission) => PARENT_PERMITTED_KEYS.has(permission));
 }
 
 const childPath = (childId: string) => `/me/children/${encodeURIComponent(childId)}`;

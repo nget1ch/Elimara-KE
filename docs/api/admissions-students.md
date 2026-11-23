@@ -30,7 +30,7 @@ match the `X-CSRF-Token` header.
 | `students.transfer.internal.initiate` | Initiate internal branch/class/stream/year transfers; source and destination branch grants are checked independently. |
 | `students.transfer.internal.review` | Review internal transfer requests at the source branch. |
 | `students.transfer.outgoing.initiate` | Initiate an inter-school outgoing transfer at the source branch. |
-| `students.transfer.outgoing.review` | Approve or reject an outgoing transfer at the source branch. |
+| `students.transfer.outgoing.review` | Approve or reject an outgoing transfer at the source branch. The user who initiated the transfer cannot approve it (TD-9 Stage 2). |
 | `students.transfer.incoming.review` | Accept or reject an incoming transfer at the destination branch. |
 | `students.transfer.complete` | Complete an approved transfer at the source branch; internal completion also checks the destination branch. |
 | `students.transfer.cancel` | Cancel an eligible transfer at the source branch. |
@@ -76,7 +76,7 @@ search. Responses use `{ "data": ... }`; paginated responses include
 | `POST /schools/{schoolId}/student-transfers/internal` | `students.transfer.internal.initiate` | Requires an active source student/current placement and independently checks the exact source and destination branch. Body provides destination branch/year/class/optional stream, reason, and effective date. |
 | `POST /schools/{schoolId}/student-transfers/outgoing` | `students.transfer.outgoing.initiate` | Starts a source-school request with destination school UUID, reason, and effective date. The UUID is validated without exposing a school directory; the destination assigns placement on acceptance. |
 | `POST /schools/{schoolId}/student-transfers/{id}/internal-review` | `students.transfer.internal.review` | Source branch approves or rejects a pending internal request; rejection requires a reason. |
-| `POST /schools/{schoolId}/student-transfers/{id}/outgoing-review` | `students.transfer.outgoing.review` | Source branch approves or rejects a pending outgoing request; rejection requires a reason. |
+| `POST /schools/{schoolId}/student-transfers/{id}/outgoing-review` | `students.transfer.outgoing.review` | Source branch approves or rejects a pending outgoing request; rejection requires a reason. Approval by the user who initiated the transfer returns `403 SELF_APPROVAL_NOT_ALLOWED`, whatever permissions they hold (separation of duties, TD-9 Stage 2). |
 | `POST /schools/{schoolId}/student-transfers/{id}/incoming-review` | `students.transfer.incoming.review` | Destination school independently accepts with its own branch/year/class/optional stream or rejects with a reason. |
 | `POST /schools/{schoolId}/student-transfers/{id}/complete` | `students.transfer.complete` | Source completes only after approval, destination acceptance for inter-school requests, and the effective date. Placement/status/student creation is atomic. |
 | `POST /schools/{schoolId}/student-transfers/{id}/cancel` | `students.transfer.cancel` | Source may cancel pending or approved transfers before destination acceptance; reason required. |

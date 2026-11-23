@@ -8,3 +8,7 @@ export function formatKes(amount: string): string {
   const groupedWhole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return `KES ${sign}${groupedWhole}.${fraction.padEnd(2, "0")}`;
 }
+
+export function formatPercentage(percentage: number): string {
+  return `${percentage.toFixed(1)}%`;
+}

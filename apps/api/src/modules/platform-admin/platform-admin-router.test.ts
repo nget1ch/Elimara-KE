@@ -1,3 +1,4 @@
+
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../../app.js";
@@ -88,7 +89,7 @@ async function setup(
     config,
   );
   const app = createApp(config, {
-    checkDatabase: async () => {},
+    checkDatabase: async () => { },
     authService,
     platformAdminService: platformService,
   });
@@ -2155,7 +2156,7 @@ describe("Subscription terms, renewal and policy (TD-5)", () => {
     body?: object,
   ) {
     const call = request(state.app)
-      [method](`/api/v1${path}`)
+    [method](`/api/v1${path}`)
       .set("Cookie", state.cookie)
       .set("X-CSRF-Token", state.session.csrfToken);
     return body ? call.send(body) : call;
@@ -2339,7 +2340,7 @@ describe("Payments, revenue, profile, support contacts and audit filters (TD-5)"
     body: object = {},
   ) {
     return request(state.app)
-      [method](`/api/v1${path}`)
+    [method](`/api/v1${path}`)
       .set("Cookie", state.cookie)
       .set("X-CSRF-Token", state.session.csrfToken)
       .send(body);

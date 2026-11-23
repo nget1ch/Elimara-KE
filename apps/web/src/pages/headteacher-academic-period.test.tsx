@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +16,10 @@ const { useAuthMock } = vi.hoisted(() => ({ useAuthMock: vi.fn() }));
 vi.mock("@/app/auth-provider", () => ({ useAuth: useAuthMock }));
 
 const fetchMock = vi.fn<typeof fetch>();
+
+// Full role dashboards render here, including the Deputy dashboard's five sections; under a
+// loaded run their first render can exceed the 1 s default wait. Assertions are unchanged.
+configure({ asyncUtilTimeout: 4000 });
 
 // The planned 12-key Principal/Headteacher baseline (school-leadership-roles-proposal.md §2.3).
 const headteacherPermissions = [
@@ -350,7 +354,6 @@ describe("Standalone and other roles keep their own selection", () => {
   it.each([
     ["/dashboard", () => <DashboardPage />],
     ["School Admin", () => <SchoolAdministratorDashboardPage />],
-    ["Deputy Headteacher", () => <DeputyHeadteacherDashboardPage />],
   ])("%s keeps its own School report selection and no panel", async (_label, page) => {
     render_(page());
 

@@ -46,6 +46,23 @@ paths:
       responses:
         '204': { description: Fee structure deactivated }
         '404': { $ref: '#/components/responses/Error' }
+    patch:
+      operationId: updateFeeStructure
+      description: Requires finance.fees.manage. Only active fee structures with no posted charges may be edited.
+      parameters:
+        - $ref: '#/components/parameters/schoolId'
+        - $ref: '#/components/parameters/feeStructureId'
+        - $ref: '#/components/parameters/csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeeStructureInput' }
+      responses:
+        '200': { $ref: '#/components/responses/Data' }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /schools/{schoolId}/finance/accounts:
     get:
       operationId: listFinancialAccounts

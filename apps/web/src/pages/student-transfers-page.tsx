@@ -101,7 +101,7 @@ const inputClass =
   "h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 export function StudentTransfersPage() {
-  const { school } = useAuth();
+  const { school, user } = useAuth();
   const queryClient = useQueryClient();
   const schoolPermissions = new Set(school?.permissions ?? []);
   const canReadSchool = schoolPermissions.has(transferPermissions.read);
@@ -593,6 +593,14 @@ export function StudentTransfersPage() {
                       : transferPermissions.outgoingReview,
                     transfer.sourceBranchId,
                   );
+                // TD-9 Stage 2: whoever initiated an outgoing transfer cannot approve it. The
+                // server enforces this; the page only avoids offering an action it would refuse.
+                const initiatedByViewer =
+                  transfer.type === "INTER_SCHOOL" &&
+                  Boolean(user?.id) &&
+                  transfer.events.some(
+                    (event) => event.action === "INITIATED" && event.actorUserId === user?.id,
+                  );
                 const canReviewIncoming =
                   transfer.type === "INTER_SCHOOL" &&
                   transfer.status === "APPROVED" &&
@@ -691,14 +699,20 @@ export function StudentTransfersPage() {
                       <div className="flex flex-wrap gap-2">
                         {canReview && (
                           <>
-                            <Button
-                              onClick={() =>
-                                beginIntent({ kind: "review", transfer, action: "approve" })
-                              }
-                              size="sm"
-                            >
-                              <Check aria-hidden="true" /> Approve
-                            </Button>
+                            {initiatedByViewer ? (
+                              <p className="self-center text-xs text-muted-foreground">
+                                You initiated this transfer, so another reviewer must approve it.
+                              </p>
+                            ) : (
+                              <Button
+                                onClick={() =>
+                                  beginIntent({ kind: "review", transfer, action: "approve" })
+                                }
+                                size="sm"
+                              >
+                                <Check aria-hidden="true" /> Approve
+                              </Button>
+                            )}
                             <Button
                               onClick={() =>
                                 beginIntent({ kind: "review", transfer, action: "reject" })

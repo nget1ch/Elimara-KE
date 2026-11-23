@@ -277,6 +277,8 @@ function mapStoreError(error: AdmissionsStoreError): ApiError {
   switch (error.code) {
     case "CONTACT_REQUIRED":
       return new ApiError(400, error.code, error.message);
+    case "SELF_APPROVAL_NOT_ALLOWED":
+      return new ApiError(403, error.code, error.message);
     case "NOT_FOUND":
     case "PARENT_NOT_FOUND":
       return new ApiError(404, error.code, error.message);

@@ -6,6 +6,7 @@ import { parseEnvironment } from "../../config/env.js";
 import { AuthService } from "../identity/auth-service.js";
 import type { PasswordHasher } from "../identity/identity-store.js";
 import { FakeIdentityStore } from "../identity/test-support/fake-identity-store.js";
+import { createMockPrismaForPortalTests } from "../portal-entitlements/test-support/mock-prisma-for-portal-tests.js";
 import { LibraryService } from "./library-service.js";
 import { FakeLibraryStore } from "./test-support/fake-library-store.js";
 
@@ -59,6 +60,7 @@ function setup(grants: string[] = permissions) {
   const app = createApp(config, {
     authService,
     libraryService: new LibraryService(store),
+    prisma: createMockPrismaForPortalTests(),
     checkDatabase: async () => {},
   });
   return { app, store };

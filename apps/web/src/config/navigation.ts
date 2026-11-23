@@ -6,7 +6,6 @@ import {
   CalendarClock,
   CalendarDays,
   CheckSquare,
-  Clock,
   ClipboardList,
   ClipboardCheck,
   FileBarChart,
@@ -23,12 +22,17 @@ import {
   Waypoints,
 } from "lucide-react";
 import { reportViewPermissions } from "@/config/report-permissions";
+import { hasParentPortalAccess, isParentOnlyAccess } from "@/lib/api/parent-portal";
+import { isTeacherOnlyAccess } from "@/lib/api/teaching";
+import { isAcademicDeanOnlyAccess } from "@/lib/api/academic-dean";
+import type { PortalId } from "@/lib/portal-ids";
 
 export type NavigationItem = {
   label: string;
   href?: string;
   description: string;
   icon: LucideIcon;
+  portalId?: PortalId;
   requiredPermissions?: readonly string[];
   requiredPermissionSets?: readonly (readonly string[])[];
   requiredBranchPermissions?: readonly string[];
@@ -50,6 +54,7 @@ export const navigationItems: NavigationItem[] = [
     href: "/student",
     description: "Your own student record and attendance.",
     icon: UserRound,
+    portalId: "student",
     requiredPermissions: ["portal.self.read"],
   },
   {
@@ -57,6 +62,7 @@ export const navigationItems: NavigationItem[] = [
     href: "/parent",
     description: "Your linked children's records, attendance and fee balance.",
     icon: Users,
+    portalId: "parent",
     requiredPermissions: ["portal.children.read"],
   },
   {
@@ -65,6 +71,7 @@ export const navigationItems: NavigationItem[] = [
     description:
       "A permission-scoped overview of student, guardian, placement, and transfer records.",
     icon: ClipboardList,
+    portalId: "registrar",
     // The registrar workspace needs registrar record access (guardians or transfers), not just
     // student profile reads. `students.profile.read` alone, for example a Headteacher's oversight
     // permissions, opens the Students list below, not this dashboard. Presentation only: the
@@ -77,6 +84,7 @@ export const navigationItems: NavigationItem[] = [
     href: "/students",
     description: "Manage enrolled student profiles and linked guardian records.",
     icon: GraduationCap,
+    portalId: "registrar",
     requiredPermissions: ["students.profile.read"],
     readOnly: {
       label: "Students",
@@ -95,105 +103,16 @@ export const navigationItems: NavigationItem[] = [
     href: "/student-transfers",
     description: "Review and manage authorized internal and inter-school student transfers.",
     icon: ArrowLeftRight,
+    portalId: "registrar",
     requiredPermissions: ["students.transfer.read"],
     requiredBranchPermissions: ["students.transfer.read"],
-  },
-  {
-    label: "Academic Portal",
-    href: "/academic-portal",
-    description: "Executive academic dashboard, assessment pipeline, and performance overview.",
-    icon: GraduationCap,
-    requiredPermissions: ["academics.configuration.read"],
-  },
-  {
-    label: "Library",
-    icon: BookOpen,
-    requiredPermissions: ["library.dashboard.read"],
-    children: [
-      {
-        label: "Dashboard",
-        href: "/library/dashboard",
-        description: "Overview of library activity and key metrics.",
-        icon: LayoutDashboard,
-        requiredPermissions: ["library.dashboard.read"],
-      },
-      {
-        label: "Catalogue & Inventory",
-        href: "/library/catalogue",
-        description: "Manage books, copies, categories and locations.",
-        icon: BookOpen,
-        requiredPermissions: ["library.catalogue.read"],
-      },
-      {
-        label: "Circulation",
-        href: "/library/circulation",
-        description: "Issue, renew and view active loans.",
-        icon: Clock,
-        requiredPermissions: ["library.circulation.read"],
-      },
-      {
-        label: "Returns",
-        href: "/library/returns",
-        description: "Process returned books and update status.",
-        icon: ArrowLeftRight,
-        requiredPermissions: ["library.returns.read"],
-      },
-      {
-        label: "Reservations",
-        href: "/library/reservations",
-        description: "Manage reservation queue and approvals.",
-        icon: Users,
-        requiredPermissions: ["library.reservations.read"],
-      },
-      {
-        label: "Borrowers",
-        href: "/library/borrowers",
-        description: "View borrower details and borrowing history.",
-        icon: User,
-        requiredPermissions: ["library.borrowers.read"],
-      },
-      {
-        label: "Overdue",
-        href: "/library/overdue",
-        description: "Identify and act on overdue items.",
-        icon: CalendarClock,
-        requiredPermissions: ["library.overdue.read"],
-      },
-      {
-        label: "Policies",
-        href: "/library/policies",
-        description: "Configure borrowing limits, loan periods and more.",
-        icon: Settings2,
-        requiredPermissions: ["library.policies.read"],
-      },
-      {
-        label: "Reports",
-        href: "/library/reports",
-        description: "Analytics, usage statistics and custom reports.",
-        icon: FileBarChart,
-        requiredPermissions: ["library.reports.read"],
-      },
-      {
-        label: "Audit Trail",
-        href: "/library/audit",
-        description: "History of key library actions.",
-        icon: Waypoints,
-        requiredPermissions: ["library.audit.read"],
-      },
-      {
-        label: "Settings",
-        href: "/library/settings",
-        description: "General library configuration.",
-        icon: Settings2,
-        requiredPermissions: ["library.settings.read"],
-      },
-    ],
   },
   {
     label: "Academics",
     href: "/academics",
     description: "Manage academic years, terms, classes, streams, and subjects.",
     icon: BookOpen,
+    portalId: "academics",
     requiredPermissions: ["academics.configuration.read"],
   },
   {
@@ -212,8 +131,10 @@ export const navigationItems: NavigationItem[] = [
   },
   {
     label: "Teacher Portal",
+    href: "/teacher",
     description: "Complete teaching and classroom management workspace for teachers.",
     icon: BookOpen,
+    portalId: "teacher",
     requiredPermissions: ["staff.teaching.read"],
     children: [
       {
@@ -471,9 +392,11 @@ export const navigationItems: NavigationItem[] = [
     ],
   },
   {
-    label: "Finance Portal",
-    description: "Complete finance management and reporting for your school.",
+    label: "Finance",
+    href: "/finance",
+    description: "Manage fee structures, accounts, and payment workflows.",
     icon: WalletCards,
+    portalId: "finance",
     requiredPermissions: [
       "finance.accounts.read",
       "finance.fees.read",
@@ -485,49 +408,13 @@ export const navigationItems: NavigationItem[] = [
       "finance.refunds.manage",
       "finance.payments.reconcile",
     ],
-    children: [
-      {
-        label: "Finance Dashboard",
-        href: "/finance?section=dashboard",
-        description: "KPIs, collection trends, and finance overview.",
-        icon: FileBarChart,
-        requiredPermissions: ["finance.reports.read"],
-      },
-      {
-        label: "Fee Structures",
-        href: "/finance?section=structures",
-        description: "Create and manage school fee structures.",
-        icon: WalletCards,
-        requiredPermissions: ["finance.fees.manage"],
-      },
-      {
-        label: "Student Accounts",
-        href: "/finance?section=accounts",
-        description: "View and manage individual student accounts.",
-        icon: Users,
-        requiredPermissions: ["finance.accounts.read"],
-      },
-      {
-        label: "Payments & Receipts",
-        href: "/finance?section=payments",
-        description: "Record payments and manage payment receipts.",
-        icon: WalletCards,
-        requiredPermissions: ["finance.payments.read"],
-      },
-      {
-        label: "Bulk Posting",
-        href: "/finance?section=bulk-charges",
-        description: "Post charges to multiple students at once.",
-        icon: ClipboardList,
-        requiredPermissions: ["finance.charges.post"],
-      },
-    ],
   },
   {
     label: "Library",
     href: "/library",
     description: "Library catalog, circulation, and reservations.",
     icon: BookOpen,
+    portalId: "library",
     requiredPermissions: [
       "library.catalog.read",
       "library.catalog.manage",
@@ -544,6 +431,7 @@ export const navigationItems: NavigationItem[] = [
     href: "/staff",
     description: "Manage staff profiles, departments, employment, and assignments.",
     icon: UsersRound,
+    portalId: "hr",
     requiredPermissions: ["staff.profile.read"],
   },
   {
@@ -622,6 +510,34 @@ export function getVisibleSchoolNavigationItems(
   access: SchoolNavigationAccess,
   branchPermissions: readonly string[] = [],
 ) {
+  if (hasParentPortalAccess(access?.permissions) || isParentOnlyAccess(access?.permissions)) {
+    return navigationItems.filter(
+      (item) => item.href === "/dashboard" || item.href === "/parent",
+    );
+  }
+
+  if (isTeacherOnlyAccess(access?.permissions)) {
+    return navigationItems.filter(
+      (item) =>
+        item.href === "/dashboard" ||
+        item.href === "/teacher" ||
+        item.portalId === "teacher",
+    );
+  }
+
+  if (isAcademicDeanOnlyAccess(access?.permissions)) {
+    return navigationItems.filter(
+      (item) =>
+        item.href === "/dashboard" ||
+        item.href === "/academics" ||
+        item.portalId === "academics",
+    );
+  }
+    return navigationItems.filter(
+      (item) => item.href === "/dashboard" || item.href === "/teacher" || item.portalId === "teacher",
+    );
+  }
+
   const granted = new Set(access?.permissions ?? []);
   const branchGranted = new Set(branchPermissions);
 

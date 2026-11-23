@@ -396,6 +396,15 @@ export function TimetablePage() {
                       <Lock className="mr-1.5 h-4 w-4" /> Publish Timetable
                     </Button>
                   )}
+                  {canManageTimetable && !canPublishTimetable && (
+                    <p
+                      className="text-xs text-muted-foreground"
+                      data-testid="timetable-publish-authority"
+                    >
+                      You can prepare this draft. Publishing needs the timetable publish
+                      permission, which your account does not have.
+                    </p>
+                  )}
                 </>
               ) : canPublishTimetable ? (
                 <Button
@@ -417,6 +426,14 @@ export function TimetablePage() {
                 >
                   <Unlock className="mr-1.5 h-4 w-4" /> Unpublish to Edit
                 </Button>
+              ) : canManageTimetable ? (
+                <p
+                  className="text-xs text-muted-foreground"
+                  data-testid="timetable-publish-authority"
+                >
+                  This timetable is published and locked. Only someone with the timetable publish
+                  permission can unpublish it; you can prepare changes in a new draft.
+                </p>
               ) : null
           )}
           {activeTab === "periods-rooms" && canManageTimetable && (

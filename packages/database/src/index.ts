@@ -99,7 +99,9 @@ export type {
 } from "./contracts.js";
 export type {
   AllocatePaymentInput,
+  BulkPostChargeResult,
   CreateFeeStructureInput,
+  UpdateFeeStructureInput,
   CreateFinancialAdjustmentInput,
   CreatePaymentRefundInput,
   FeeStructureItemRecord,
@@ -113,6 +115,8 @@ export type {
   FinancialPaymentRecord,
   PaymentAllocationRecord,
   PaymentReconciliationRecord,
+  PostBulkChargesInput,
+  ReceiptRecord,
   PostStudentChargeInput,
   ReconcilePaymentInput,
   RecordFinancialPaymentInput,
@@ -122,9 +126,11 @@ export type {
 export {
   amountToMinorUnits,
   calculateAccountBalance,
+  calculateCollectionRate,
   ensureNotExceeding,
   FinanceRuleError,
   formatMinorUnits,
+  getSchoolTodayRange,
 } from "./finance-rules.js";
 export { FinanceStoreError, PrismaFinanceStore } from "./finance-store.js";
 export { SCHOOL_LEADERSHIP_ROLE_KEYS } from "./contracts.js";
@@ -268,6 +274,22 @@ export function createDatabaseClient(databaseUrl: string): PrismaClient {
 export type { SystemPermissionDefinition, SystemPermissionKey } from "./permissions-catalog.js";
 export { SYSTEM_PERMISSIONS, seedSystemPermissions } from "./permissions-catalog.js";
 
+export {
+  FINANCE_OFFICER_ROLE_KEY,
+  FINANCE_OFFICER_BASELINE_PERMISSIONS,
+  type FinanceOfficerBaselinePermission,
+  TEACHER_ROLE_KEY,
+  TEACHER_BASELINE_PERMISSIONS,
+  type TeacherBaselinePermission,
+  type FinanceOfficerSyncResult,
+  syncFinanceOfficerAcademicReadPermission,
+  HEADTEACHER_ROLE_KEY,
+  HEADTEACHER_OPERATIONAL_PERMISSIONS,
+  type HeadteacherOperationalPermission,
+  type HeadteacherAssignmentSyncResult,
+  syncHeadteacherAssignmentPermission,
+} from "./role-baselines.js";
+
 export type { TransactionTimeoutOptions } from "./transaction-options.js";
 export {
   DEFAULT_TRANSACTION_TIMEOUT_MS,
@@ -281,3 +303,79 @@ export * from "./backup/storage.js";
 export * from "./backup/dump-engine.js";
 export * from "./backup/backup-service.js";
 export * from "./subscription-terms.js";
+
+export {
+  LEADERSHIP_PERMISSIONS,
+  LEADERSHIP_REPORT_SECTIONS,
+  type LeadershipContext,
+  type LeadershipMatterEntryRecord,
+  type LeadershipMatterRecord,
+  type LeadershipMatterStatus,
+  type LeadershipMember,
+  type LeadershipOutstandingTask,
+  type LeadershipPage,
+  type LeadershipPageQuery,
+  type LeadershipReportEntryKind,
+  type LeadershipReportEntryRecord,
+  type LeadershipReportInput,
+  type LeadershipReportRecord,
+  type LeadershipReportSection,
+  type LeadershipReportStatus,
+  type LeadershipReportSummary,
+  type LeadershipStore,
+  LeadershipStoreError,
+  type LeadershipStoreErrorCode,
+  type LeadershipTaskAction,
+  type LeadershipTaskEntryKind,
+  type LeadershipTaskEntryRecord,
+  type LeadershipTaskInput,
+  type LeadershipTaskRecord,
+  type LeadershipTaskStatus,
+  type LeadershipTaskUpdate,
+} from "./leadership-contracts.js";
+export * as leadershipRules from "./leadership-rules.js";
+export { PrismaLeadershipStore } from "./leadership-store.js";
+
+export {
+  ATTENDANCE_FOLLOW_UP_LIMITS,
+  type AttendanceFollowUpSetting,
+  type AttendanceFollowUpStore,
+  AttendanceFollowUpStoreError,
+  type AttendanceFollowUpStoreErrorCode,
+  DEFAULT_ATTENDANCE_FOLLOW_UP,
+  type RepeatedAbsenceQuery,
+  type RepeatedAbsenceReport,
+  type RepeatedAbsenceRow,
+} from "./attendance-follow-up-contracts.js";
+export * as attendanceFollowUpRules from "./attendance-follow-up-rules.js";
+export { PrismaAttendanceFollowUpStore } from "./attendance-follow-up-store.js";
+
+export {
+  CALENDAR_EVENT_CATEGORIES,
+  CALENDAR_PERMISSIONS,
+  type CalendarBranchRecord,
+  type CalendarChecklistItemRecord,
+  type CalendarChecklistPatch,
+  type CalendarEventCategory,
+  type CalendarEventFields,
+  type CalendarEventPatch,
+  type CalendarEventQuery,
+  type CalendarEventRecord,
+  type CalendarEventStatus,
+  type CalendarScope,
+  type CalendarStore,
+  CalendarStoreError,
+  type CalendarStoreErrorCode,
+} from "./calendar-contracts.js";
+export * as calendarRules from "./calendar-rules.js";
+export { PrismaCalendarStore } from "./calendar-store.js";
+
+export {
+  SCHOOL_PORTAL_CATALOGUE,
+  PORTAL_KEYS,
+  SCHOOL_PORTALS,
+  isValidPortalKey,
+  type PortalKey,
+  type ProductStatus,
+  type ImplementationStatus,
+} from "./portal-catalog.js";

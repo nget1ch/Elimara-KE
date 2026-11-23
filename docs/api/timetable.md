@@ -17,7 +17,7 @@ These permission keys are definitions only; no role grants are seeded.
 | --- | --- |
 | `timetable.read` | List periods, rooms, availability, timetables, and lessons. |
 | `timetable.manage` | Create periods, rooms, availability windows, timetables, and draft lessons; update draft lessons. |
-| `timetable.publish` | Publish and unpublish a timetable. |
+| `timetable.publish` | Publish and unpublish a timetable. Approved holder (TD-9 Stage 2, 2026-11-19): the Headteacher only; `timetable.manage` (draft preparation) is approved for both the Deputy and the Headteacher. Neither is granted to any role yet. |
 
 Mutations require the existing CSRF header.
 

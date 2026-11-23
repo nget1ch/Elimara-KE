@@ -1,10 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Pencil, Plus, Trash2 } from "lucide-react";
+import { AlertCircle, ArrowUpRight, GraduationCap, Pencil, Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import { useAuth } from "@/app/auth-provider";
 import { RequestError, RequestLoading } from "@/components/api/request-state";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { UnauthorizedState } from "@/components/ui/data-states";
 import {
@@ -18,6 +18,7 @@ import {
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { ApiClientError, apiRequest } from "@/lib/api/client";
 import { useSchoolList } from "@/lib/api/school-data";
+import { cn } from "@/lib/utils";
 
 export type AcademicRecordStatus = "ACTIVE" | "INACTIVE";
 
@@ -274,6 +275,26 @@ export function AcademicsPage() {
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-col gap-3 rounded-xl border border-primary/20 bg-primary/5 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+        <div className="flex items-center gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+            <GraduationCap className="size-5" />
+          </div>
+          <div>
+            <h3 className="font-semibold text-foreground">Executive Academic Portal</h3>
+            <p className="text-sm text-muted-foreground">
+              Assessment moderation pipeline, performance trends, missing marks tracker, and KPI cards.
+            </p>
+          </div>
+        </div>
+        <a
+          className={cn(buttonVariants({ size: "sm", variant: "default" }), "shrink-0")}
+          href="/academic-portal"
+        >
+          Open Academic Portal <ArrowUpRight aria-hidden="true" className="ml-1.5 size-4" />
+        </a>
+      </div>
+
       <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div className="space-y-2">
           <p className="text-sm font-medium text-primary">School structure</p>

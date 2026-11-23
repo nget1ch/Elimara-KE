@@ -516,6 +516,48 @@ describe("AppRouter dashboard entry", () => {
     expect(screen.queryByText("School dashboard content")).toBeNull();
   });
 
+  it("sends a Finance Officer holding academics.configuration.read from the school dashboard to Finance", async () => {
+    mockIdentity([
+      {
+        id: "school-1",
+        name: "Authorized School",
+        permissions: [
+          "finance.fees.read",
+          "finance.fees.manage",
+          "finance.accounts.read",
+          "finance.charges.post",
+          "finance.payments.read",
+          "finance.payments.record",
+          "finance.payments.reconcile",
+          "finance.receipts.read",
+          "finance.reports.read",
+          "reports.finance.read",
+          "academics.configuration.read",
+        ],
+      },
+    ]);
+
+    renderAppRouter("/dashboard");
+
+    expect(await screen.findByText("Finance route content")).toBeTruthy();
+    expect(screen.queryByText("School dashboard content")).toBeNull();
+  });
+
+  it("keeps a Teacher or Academic user on the dashboard when they have academics.configuration.read", async () => {
+    mockIdentity([
+      {
+        id: "school-1",
+        name: "Authorized School",
+        permissions: ["academics.configuration.read", "timetable.read", "results.enter"],
+      },
+    ]);
+
+    renderAppRouter("/dashboard");
+
+    expect(await screen.findByText("School dashboard content")).toBeTruthy();
+    expect(screen.queryByText("Finance route content")).toBeNull();
+  });
+
   it("sends a parent-only account from the school dashboard to the parent portal", async () => {
     mockIdentity([
       { id: "school-1", name: "Authorized School", permissions: ["portal.children.read"] },

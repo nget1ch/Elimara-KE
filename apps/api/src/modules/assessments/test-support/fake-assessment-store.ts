@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   AssessmentStoreError,
   type AcademicSummary,
@@ -25,8 +26,18 @@ export class FakeAssessmentStore implements AssessmentStore {
     return [];
   }
 
-  async createGradingScale(_input: CreateGradingScaleInput): Promise<GradingScaleRecord> {
-    throw new Error("Not implemented in this fake.");
+  readonly gradingScales: GradingScaleRecord[] = [];
+
+  async createGradingScale(input: CreateGradingScaleInput): Promise<GradingScaleRecord> {
+    const scale: GradingScaleRecord = {
+      id: randomUUID(),
+      name: input.name,
+      status: "ACTIVE",
+      createdAt: new Date(),
+      bands: input.bands.map((band, position) => ({ id: randomUUID(), position, ...band })),
+    };
+    this.gradingScales.push(scale);
+    return scale;
   }
 
   async deactivateGradingScale(

@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import { ChevronDown, Menu } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { NavLink } from "react-router";
+import { NavLink, useLocation } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -27,34 +27,73 @@ function NavItem({
   onNavigate?: () => void;
 }) {
   const Icon = item.icon;
-  const [isExpanded, setIsExpanded] = useState(false);
-  const hasChildren = item.children && item.children.length > 0;
+  const location = useLocation();
+  const currentPathWithSearch = `${location.pathname}${location.search}`;
+  const hasChildren = Boolean(item.children && item.children.length > 0);
+  const isChildActive =
+    hasChildren &&
+    Boolean(
+      item.children?.some(
+        (child) =>
+          child.href &&
+          (currentPathWithSearch === child.href ||
+            (child.href.includes("?") && currentPathWithSearch.startsWith(child.href))),
+      ),
+    );
+  const [isExpanded, setIsExpanded] = useState(
+    isChildActive || location.pathname === "/teacher" || false,
+  );
 
-  if (!item.href && hasChildren) {
+  if (hasChildren) {
+    const isParentActive =
+      location.pathname === item.href &&
+      (!location.search || location.search === "?section=dashboard");
+
     return (
       <div>
-        <button
-          onClick={() => setIsExpanded(!isExpanded)}
-          className={cn(
-            "group relative flex min-h-10 min-w-0 w-full items-center gap-3 rounded-lg px-3 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-            "text-muted-foreground hover:bg-muted hover:text-foreground",
-          )}
-        >
-          <Icon
-            aria-hidden="true"
-            className="size-[17px] shrink-0 text-muted-foreground group-hover:text-foreground"
-            strokeWidth={1.8}
-          />
-          <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
-          <ChevronDown
-            aria-hidden="true"
+        <div className="flex items-center justify-between">
+          <NavLink
+            to={item.href ?? item.children?.[0]?.href ?? "/teacher"}
+            onClick={onNavigate}
             className={cn(
-              "size-[17px] shrink-0 transition-transform",
-              isExpanded ? "rotate-180" : "",
+              "group relative flex min-h-10 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+              isParentActive
+                ? "bg-accent text-accent-foreground font-semibold"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
-            strokeWidth={1.8}
-          />
-        </button>
+          >
+            {isParentActive && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-primary"
+              />
+            )}
+            <Icon
+              aria-hidden="true"
+              className={cn(
+                "size-[17px] shrink-0",
+                isParentActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground",
+              )}
+              strokeWidth={1.8}
+            />
+            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+          </NavLink>
+          <button
+            type="button"
+            aria-label={isExpanded ? `Collapse ${item.label}` : `Expand ${item.label}`}
+            onClick={() => setIsExpanded(!isExpanded)}
+            className="flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors mr-1"
+          >
+            <ChevronDown
+              aria-hidden="true"
+              className={cn(
+                "size-4 shrink-0 transition-transform",
+                isExpanded ? "rotate-180" : "",
+              )}
+              strokeWidth={1.8}
+            />
+          </button>
+        </div>
         {isExpanded && (
           <nav className="ml-3 mt-1 space-y-1 border-l border-muted px-3 py-1">
             {item.children?.map((child) => (
@@ -70,6 +109,10 @@ function NavItem({
     return null;
   }
 
+  const isQueryActive = item.href.includes("?")
+    ? currentPathWithSearch === item.href
+    : undefined;
+
   return (
     <NavLink
       to={item.href}
@@ -81,34 +124,38 @@ function NavItem({
             item.href === "/platform"
       }
       onClick={onNavigate}
-      className={({ isActive }) =>
-        cn(
+      className={({ isActive }) => {
+        const active = isQueryActive !== undefined ? isQueryActive : isActive;
+        return cn(
           "group relative flex min-h-10 min-w-0 items-center gap-3 rounded-lg px-3 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-          isActive
+          active
             ? "bg-accent text-accent-foreground"
             : "text-muted-foreground hover:bg-muted hover:text-foreground",
-        )
-      }
+        );
+      }}
     >
-      {({ isActive }) => (
-        <>
-          {isActive && (
-            <span
-              aria-hidden="true"
-              className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-primary"
-            />
-          )}
-          <Icon
-            aria-hidden="true"
-            className={cn(
-              "size-[17px] shrink-0",
-              isActive ? "text-primary" : "text-muted-foreground group-hover:text-foreground",
+      {({ isActive }) => {
+        const active = isQueryActive !== undefined ? isQueryActive : isActive;
+        return (
+          <>
+            {active && (
+              <span
+                aria-hidden="true"
+                className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-primary"
+              />
             )}
-            strokeWidth={1.8}
-          />
-          <span className="min-w-0 flex-1 truncate">{item.label}</span>
-        </>
-      )}
+            <Icon
+              aria-hidden="true"
+              className={cn(
+                "size-[17px] shrink-0",
+                active ? "text-primary" : "text-muted-foreground group-hover:text-foreground",
+              )}
+              strokeWidth={1.8}
+            />
+            <span className="min-w-0 flex-1 truncate">{item.label}</span>
+          </>
+        );
+      }}
     </NavLink>
   );
 }

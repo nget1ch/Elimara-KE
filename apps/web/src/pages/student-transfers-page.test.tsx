@@ -376,6 +376,64 @@ describe("StudentTransfersPage", () => {
     expect(within(incomingRecord).queryByRole("button")).toBeNull();
   });
 
+  // TD-9 Stage 2: the server refuses self-approval; the page does not offer it either.
+  it("does not offer approval of an outgoing transfer to the person who initiated it", async () => {
+    const reviewer = [
+      "students.transfer.read",
+      "students.profile.read",
+      "students.transfer.outgoing.initiate",
+      "students.transfer.outgoing.review",
+    ];
+    useAuthMock.mockReturnValue({
+      school: { id: "school-1", permissions: reviewer },
+      user: { id: "user-initiator" },
+    } as never);
+    const initiated = (id: string, actorUserId: string, familyName: string) => ({
+      ...transfer,
+      id,
+      type: "INTER_SCHOOL",
+      sourceBranchId: null,
+      student: { ...transfer.student, familyName },
+      events: [
+        {
+          id: `event-${id}`,
+          side: "source",
+          actorUserId,
+          fromStatus: null,
+          toStatus: "PENDING",
+          action: "INITIATED",
+          reason: "Family relocation",
+          occurredAt: "2026-11-18T08:00:00.000Z",
+        },
+      ],
+    });
+    fetchMock.mockImplementation(async (input) => {
+      const url = new URL(String(input), "http://local");
+      if (url.pathname.endsWith("/student-transfers")) {
+        return response(
+          [
+            initiated("transfer-mine", "user-initiator", "Mine"),
+            initiated("transfer-other", "user-colleague", "Other"),
+          ],
+          url,
+        );
+      }
+      return response([], url);
+    });
+
+    renderPage();
+
+    const mine = (await screen.findByText("Grace Mine")).closest("article");
+    const other = screen.getByText("Grace Other").closest("article");
+    if (!mine || !other) throw new Error("The transfer records were not rendered.");
+    expect(within(mine).queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(
+      within(mine).getByText("You initiated this transfer, so another reviewer must approve it."),
+    ).toBeTruthy();
+    expect(within(mine).getByRole("button", { name: "Reject" })).toBeTruthy();
+    expect(within(other).getByRole("button", { name: "Approve" })).toBeTruthy();
+  });
+
   it("creates an outgoing request through the API using an active server-searched student", async () => {
     useAuthMock.mockReturnValue({
       school: {

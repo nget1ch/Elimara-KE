@@ -4,6 +4,9 @@ import {
   PrismaAssessmentStore,
   PrismaFinanceStore,
   PrismaIdentityStore,
+  PrismaAttendanceFollowUpStore,
+  PrismaCalendarStore,
+  PrismaLeadershipStore,
   PrismaLibraryStore,
   PrismaNotificationStore,
   PrismaPlatformAdminStore,
@@ -30,6 +33,9 @@ import {
 import { FinanceService } from "./modules/finance/finance-service.js";
 import { AuthService } from "./modules/identity/auth-service.js";
 import { argon2PasswordHasher } from "./modules/identity/password-hasher.js";
+import { AttendanceFollowUpService } from "./modules/attendance-follow-up/attendance-follow-up-service.js";
+import { CalendarService } from "./modules/calendar/calendar-service.js";
+import { LeadershipService } from "./modules/leadership/leadership-service.js";
 import { LibraryService } from "./modules/library/library-service.js";
 import { PlatformAdminService } from "./modules/platform-admin/platform-admin-service.js";
 import { SubscriptionProcessor } from "./modules/platform-admin/subscription-processor.js";
@@ -37,6 +43,10 @@ import { ReportsService } from "./modules/reports/reports-service.js";
 import { SchoolConfigurationService } from "./modules/schools/school-configuration-service.js";
 import { StaffService } from "./modules/staff/staff-service.js";
 import { TimetableService } from "./modules/timetable/timetable-service.js";
+import { PrismaTeachingStore } from "./modules/teaching/teaching-store.js";
+import { TeachingService } from "./modules/teaching/teaching-service.js";
+import { PrismaParentStore } from "./modules/parent/parent-store.js";
+import { ParentService } from "./modules/parent/parent-service.js";
 
 async function startServer() {
   loadEnvironment();
@@ -54,6 +64,7 @@ async function startServer() {
   const financeStore = new PrismaFinanceStore(database);
   const notificationStore = new PrismaNotificationStore(database);
   const libraryStore = new PrismaLibraryStore(database);
+  const leadershipStore = new PrismaLeadershipStore(database);
   const platformAdminStore = new PrismaPlatformAdminStore(database);
   const authService = new AuthService(identityStore, argon2PasswordHasher, config);
   const admissionsService = new AdmissionsService(admissionsStore);
@@ -68,12 +79,19 @@ async function startServer() {
     new NotificationTemplateRegistry(),
   );
   const libraryService = new LibraryService(libraryStore);
+  const leadershipService = new LeadershipService(leadershipStore);
+  const calendarService = new CalendarService(new PrismaCalendarStore(database));
+  const attendanceFollowUpService = new AttendanceFollowUpService(
+    new PrismaAttendanceFollowUpStore(database),
+  );
   const platformAdminService = new PlatformAdminService(
     platformAdminStore,
     identityStore,
     authService,
     config,
   );
+  const teachingService = new TeachingService(new PrismaTeachingStore(database));
+  const parentService = new ParentService(new PrismaParentStore(database));
   const reportsService = new ReportsService({
     admissions: admissionsService,
     attendance: attendanceService,
@@ -115,6 +133,7 @@ async function startServer() {
         throw error;
       }
     },
+    prisma: database,
     logger: createRequestLogger(config, logger),
     authService,
     admissionsService,
@@ -127,7 +146,12 @@ async function startServer() {
     notificationService,
     reportsService,
     libraryService,
+    leadershipService,
+    attendanceFollowUpService,
+    calendarService,
     platformAdminService,
+    teachingService,
+    parentService,
   });
   const server = app.listen(config.PORT, () => {
     logger.info({ port: config.PORT }, "API listening");

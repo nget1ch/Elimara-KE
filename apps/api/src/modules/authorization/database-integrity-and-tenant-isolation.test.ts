@@ -672,14 +672,19 @@ describe("Database Integrity & Tenant Isolation Verification", () => {
       expect(content).toContain("@@id([schoolId, academicYearId])");
     });
 
-    it("verifies migration chronology and integrity across all 22 forward migrations", () => {
+    it("verifies migration chronology and integrity across all 31 forward migrations", () => {
       const migrationsDir = path.resolve(repoRoot, "packages/database/prisma/migrations");
       const migrationFolders = fs
         .readdirSync(migrationsDir)
         .filter((f) => fs.statSync(path.join(migrationsDir, f)).isDirectory())
         .sort();
 
-      expect(migrationFolders.length).toBe(22);
+      expect(migrationFolders.length).toBe(31);
+      expect(migrationFolders).toContain("20261119210000_school_calendar_history_retention");
+      expect(migrationFolders).toContain("20261119190000_school_calendar_foundation");
+      expect(migrationFolders).toContain("20261119170000_attendance_follow_up_settings");
+      expect(migrationFolders).toContain("20261119150000_assessment_grading_permission");
+      expect(migrationFolders).toContain("20261119120000_leadership_reporting_tasks_matters");
       expect(migrationFolders).toContain("20261113120000_platform_payments_profile_support");
       expect(migrationFolders).toContain("20261112120000_school_registration_foundation");
       expect(migrationFolders).toContain("20261113100000_school_status_paused");

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { jsonResponse } from "@/test-utils/mock-response";
-import { PaymentWorkspace } from "./payment-workspace";
+import { PaymentWorkspace, type StudentChoice } from "./payment-workspace";
 
 const student = {
   id: "student-1",
@@ -42,7 +42,9 @@ function renderWorkspace(
     "finance.payments.record",
     "finance.accounts.read",
     "finance.adjustments.manage",
+    "finance.receipts.read",
   ],
+  initialStudent?: StudentChoice | null,
 ) {
   useAuthMock.mockReturnValue({
     school: { id: "school-1", name: "Elimara Academy", permissions },
@@ -58,9 +60,12 @@ function renderWorkspace(
         canManageRefunds={permissions.includes("finance.refunds.manage")}
         canReadAccounts={permissions.includes("finance.accounts.read")}
         canReadPayments={permissions.includes("finance.payments.read")}
+        canReadReceipts={permissions.includes("finance.receipts.read")}
+        canPostCharges={permissions.includes("finance.charges.post")}
         canReconcilePayments={permissions.includes("finance.payments.reconcile")}
         canReadStudents={permissions.includes("students.profile.read")}
         canRecordPayments={permissions.includes("finance.payments.record")}
+        initialStudent={initialStudent}
       />
     </QueryClientProvider>,
   );
@@ -173,6 +178,34 @@ describe("PaymentWorkspace", () => {
     );
   });
 
+  it("retrieves a payment receipt through the existing receipt permission", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname.endsWith("/students")) return Promise.resolve(studentListResponse());
+      if (url.pathname.endsWith("/finance/payments")) return Promise.resolve(paymentListResponse());
+      if (url.pathname.endsWith("/finance/receipts/receipt-1")) {
+        return Promise.resolve(jsonResponse(200, { data: payment }));
+      }
+      return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
+    });
+    renderWorkspace();
+
+    const studentSelect = await screen.findByLabelText<HTMLSelectElement>("Student account");
+    await waitFor(() => expect(studentSelect.disabled).toBe(false));
+    fireEvent.change(studentSelect, { target: { value: student.id } });
+    fireEvent.click(await screen.findByRole("button", { name: "View receipt" }));
+
+    const result = await screen.findByRole("status", { name: "Retrieved receipt" });
+    expect(result.textContent).toContain("Receipt");
+    expect(result.textContent).toContain("receipt-1");
+    expect(result.textContent).toContain("payment-1");
+    expect(
+      fetchMock.mock.calls.some(([input]) =>
+        String(input).includes("/finance/receipts/receipt-1"),
+      ),
+    ).toBe(true);
+  });
+
   it("uses only the student endpoint's supported name and admission-number search", async () => {
     renderWorkspace();
 
@@ -211,6 +244,68 @@ describe("PaymentWorkspace", () => {
       });
       expect(request).toBeTruthy();
     });
+  });
+
+  it("posts an active fee structure as an immutable student charge with idempotency", async () => {
+    let chargeBody: unknown;
+    let chargeKey = "";
+    fetchMock.mockImplementation((input, init) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname.endsWith("/students")) return Promise.resolve(studentListResponse());
+      if (url.pathname.endsWith("/finance/payments")) return Promise.resolve(paymentListResponse());
+      if (url.pathname.endsWith("/finance/charges") && init?.method === "POST") {
+        chargeBody = JSON.parse(String(init.body));
+        chargeKey = String(init.headers && new Headers(init.headers).get("Idempotency-Key"));
+        return Promise.resolve(
+          jsonResponse(201, {
+            data: {
+              id: "charge-1",
+              studentId: student.id,
+              structureName: "Term 1 fees",
+              totalAmount: "2000.00",
+              allocatedAmount: "0.00",
+              allocationReversedAmount: "0.00",
+              outstandingAmount: "2000.00",
+              reversed: false,
+              createdAt: "2026-10-24T10:15:00.000Z",
+            },
+          }),
+        );
+      }
+      if (url.pathname.endsWith("/finance/charges")) return Promise.resolve(chargeListResponse());
+      if (url.pathname.endsWith("/finance/fee-structures")) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            data: [
+              { id: "structure-1", name: "Term 1 fees", status: "ACTIVE" },
+              { id: "structure-old", name: "Old fees", status: "INACTIVE" },
+            ],
+            meta: { limit: 25, offset: 0, total: 2 },
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
+    });
+    renderWorkspace([
+      "students.profile.read",
+      "finance.accounts.read",
+      "finance.payments.read",
+      "finance.charges.post",
+    ]);
+
+    const studentSelect = await screen.findByLabelText<HTMLSelectElement>("Student account");
+    await waitFor(() => expect(studentSelect.disabled).toBe(false));
+    fireEvent.change(studentSelect, { target: { value: student.id } });
+    fireEvent.click(await screen.findByRole("button", { name: "Post fee charge" }));
+
+    const structureSelect = await screen.findByLabelText("Fee structure");
+    fireEvent.change(structureSelect, { target: { value: "structure-1" } });
+    expect(screen.queryByRole("option", { name: "Old fees" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm fee charge" }));
+
+    expect(await screen.findByText(/Fee charge charge-1 was posted/i)).toBeTruthy();
+    expect(chargeBody).toEqual({ feeStructureId: "structure-1" });
+    expect(chargeKey).not.toBe("");
   });
 
   it("records an independently verified manual payment with an idempotency key", async () => {
@@ -573,5 +668,125 @@ describe("PaymentWorkspace", () => {
     expect(await screen.findByText("Payment records could not be loaded.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
     expect(screen.queryByText("No payment records")).toBeNull();
+  });
+
+  // Fix 2: Finance Officers without students.profile.read can search via finance.accounts.read
+
+  it("shows the student search input for Finance Officers who have finance.accounts.read but not students.profile.read", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname.endsWith("/finance/accounts")) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            data: [
+              {
+                accountId: "account-1",
+                studentId: student.id,
+                admissionNumber: student.admissionNumber,
+                studentGivenName: student.givenName,
+                studentFamilyName: student.familyName,
+              },
+            ],
+            meta: { limit: 25, offset: 0, total: 1 },
+          }),
+        );
+      }
+      if (url.pathname.endsWith("/finance/payments")) return Promise.resolve(paymentListResponse());
+      return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
+    });
+
+    renderWorkspace([
+      "finance.accounts.read",
+      "finance.payments.read",
+      "finance.payments.record",
+    ]);
+
+    // The search input must be visible even without students.profile.read
+    expect(await screen.findByLabelText("Search students")).toBeTruthy();
+    // The student status filter is NOT shown (requires students.profile.read)
+    expect(screen.queryByLabelText("Student status")).toBeNull();
+  });
+
+  it("passes the account search term to the finance/accounts endpoint when Finance Officer searches", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname.endsWith("/finance/accounts")) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            data: [],
+            meta: { limit: 25, offset: 0, total: 0 },
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
+    });
+
+    renderWorkspace([
+      "finance.accounts.read",
+      "finance.payments.read",
+    ]);
+
+    const search = await screen.findByLabelText("Search students");
+    fireEvent.change(search, { target: { value: "Amina" } });
+
+    // After debounce (300ms) the search param should appear in the accounts request
+    await waitFor(
+      () => {
+        const accountRequests = fetchMock.mock.calls.filter(([input]) => {
+          const url = new URL(String(input), window.location.origin);
+          return (
+            url.pathname.endsWith("/finance/accounts") &&
+            url.searchParams.get("search") === "Amina"
+          );
+        });
+        expect(accountRequests.length).toBeGreaterThan(0);
+      },
+      { timeout: 1000 },
+    );
+  });
+
+  it("accepts initialStudent and pre-selects that student in the account dropdown", async () => {
+    const secondStudent: StudentChoice = {
+      id: "student-2",
+      admissionNumber: "2026/002",
+      givenName: "Brian",
+      familyName: "Kamau",
+    };
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), window.location.origin);
+      if (url.pathname.endsWith("/finance/accounts")) {
+        return Promise.resolve(
+          jsonResponse(200, {
+            data: [
+              {
+                accountId: "account-1",
+                studentId: student.id,
+                admissionNumber: student.admissionNumber,
+                studentGivenName: student.givenName,
+                studentFamilyName: student.familyName,
+              },
+            ],
+            meta: { limit: 25, offset: 0, total: 1 },
+          }),
+        );
+      }
+      if (url.pathname.endsWith("/finance/payments")) return Promise.resolve(paymentListResponse([]));
+      return Promise.resolve(jsonResponse(404, { error: { message: "Unexpected request" } }));
+    });
+
+    renderWorkspace(
+      ["finance.accounts.read", "finance.payments.read", "finance.payments.record"],
+      secondStudent,
+    );
+
+    // The pre-selected student should appear in the dropdown
+    const studentSelect = await screen.findByLabelText<HTMLSelectElement>("Student account");
+    await waitFor(() => expect(studentSelect.value).toBe(secondStudent.id));
+
+    // The option for the initialStudent must be present
+    const option = Array.from(studentSelect.options).find((o) => o.value === secondStudent.id);
+    expect(option).toBeTruthy();
+    expect(option?.textContent).toContain("Brian");
   });
 });

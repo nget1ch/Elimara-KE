@@ -18,6 +18,10 @@ export type CreateFeeStructureInput = FinanceContext & {
   items: FinanceStructureItemInput[];
 };
 
+export type UpdateFeeStructureInput = CreateFeeStructureInput & {
+  feeStructureId: string;
+};
+
 export type FeeStructureItemRecord = FinanceStructureItemInput & {
   id: string;
   position: number;
@@ -30,6 +34,8 @@ export type FeeStructureRecord = {
   classId: string;
   name: string;
   status: "ACTIVE" | "INACTIVE";
+  editable: boolean;
+  postedChargeCount: number;
   createdAt: Date;
   items: FeeStructureItemRecord[];
 };
@@ -103,6 +109,19 @@ export type PaymentReconciliationRecord = {
   createdAt: Date;
 };
 
+export type ReceiptRecord = {
+  id: string;
+  paymentId: string;
+  admissionNumber: string;
+  studentGivenName: string;
+  studentFamilyName: string;
+  amount: string;
+  method: string;
+  reference: string | null;
+  receivedAt: Date;
+  issuedAt: Date;
+};
+
 export type FinanceReport = {
   from: string;
   to: string;
@@ -112,6 +131,13 @@ export type FinanceReport = {
   outstandingCharges: string;
   unappliedCredit: string;
   reconciliationExceptionCount: number;
+  feesBilled: string;
+  feesCollected: string;
+  collectionRate: string;
+  todayCollections: string;
+  todayPaymentCount: number;
+  studentsWithBalanceCount: number;
+  activeExceptionCount: number;
 };
 
 export type PostStudentChargeInput = FinanceContext & {
@@ -174,12 +200,25 @@ export type ReconcilePaymentInput = FinanceContext & {
   idempotencyKey: string;
 };
 
+export type BulkPostChargeResult = {
+  studentId: string;
+  success: boolean;
+  charge?: FinancialChargeRecord;
+  error?: string;
+};
+
+export type PostBulkChargesInput = FinanceContext & {
+  feeStructureId: string;
+  studentIds: string[];
+};
+
 export interface FinanceStore {
   listFeeStructures(schoolId: string, query: FinancePageQuery): Promise<{
     items: FeeStructureRecord[];
     total: number;
   }>;
   createFeeStructure(input: CreateFeeStructureInput): Promise<FeeStructureRecord>;
+  updateFeeStructure(input: UpdateFeeStructureInput): Promise<FeeStructureRecord | null>;
   deactivateFeeStructure(input: FinanceContext & { feeStructureId: string }): Promise<boolean>;
   getAccountSummary(
     schoolId: string,
@@ -195,6 +234,7 @@ export interface FinanceStore {
     query: FinancePageQuery,
   ): Promise<{ items: FinancialChargeRecord[]; total: number } | null>;
   postCharge(input: PostStudentChargeInput): Promise<FinancialChargeRecord | null>;
+  bulkPostCharges(input: PostBulkChargesInput): Promise<BulkPostChargeResult[]>;
   listPayments(
     schoolId: string,
     studentId: string,
@@ -216,5 +256,9 @@ export interface FinanceStore {
     query: FinancePageQuery,
   ): Promise<{ items: PaymentReconciliationRecord[]; total: number }>;
   getReceipt(schoolId: string, receiptId: string): Promise<FinancialPaymentRecord | null>;
+  listReceipts(
+    schoolId: string,
+    query: FinancePageQuery & { from?: string; to?: string },
+  ): Promise<{ items: ReceiptRecord[]; total: number }>;
   getReport(schoolId: string, from: string, to: string): Promise<FinanceReport>;
 }

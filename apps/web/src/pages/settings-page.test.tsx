@@ -34,6 +34,11 @@ vi.mock("@/lib/api/client", async (importOriginal) => ({
   apiRequest: settingsMocks.apiRequest,
 }));
 
+// The attendance follow-up card has its own tests; these cover the school profile form.
+vi.mock("@/components/settings/attendance-follow-up-setting", () => ({
+  AttendanceFollowUpSettingCard: () => null,
+}));
+
 vi.mock("@/lib/api/school-data", () => ({
   useSchoolData: settingsMocks.useSchoolData,
 }));

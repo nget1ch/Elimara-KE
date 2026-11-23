@@ -216,6 +216,7 @@ model User {
   subscriptionPolicyEdits        PlatformSubscriptionPolicy[]       @relation("PlatformSubscriptionPolicyEditor")
   supportContactEdits            PlatformSupportContacts[]          @relation("PlatformSupportContactsEditor")
   recordedPlatformPayments       PlatformPaymentRecord[]            @relation("PlatformPaymentRecorder")
+  attendanceFollowUpSettingEdits AttendanceFollowUpSetting[]       @relation("AttendanceFollowUpSettingEditor")
   voidedPlatformPayments         PlatformPaymentRecord[]            @relation("PlatformPaymentVoider")
   createdAdmissionApplications  AdmissionApplication[]            @relation("AdmissionApplicationCreator")
   assignedStudentPlacements     StudentPlacement[]                @relation("StudentPlacementAssigner")
@@ -228,6 +229,7 @@ model User {
   studentTransferEvents         StudentTransferEvent[]              @relation("StudentTransferEventActor")
   studentProfileRevisions       StudentProfileRevision[]
   guardianProfileRevisions      GuardianProfileRevision[]
+  guardians                     Guardian[]
   staffStatusEvents             StaffStatusEvent[]
   createdAttendanceRegisters    AttendanceRegister[]              @relation("AttendanceRegisterCreator")
   finalizedAttendanceRegisters  AttendanceRegister[]              @relation("AttendanceRegisterFinalizer")
@@ -252,6 +254,7 @@ model User {
   recordedPaymentRefunds        PaymentRefund[]                   @relation("PaymentRefundActor")
   createdPaymentReconciliations PaymentReconciliation[]           @relation("PaymentReconciliationActor")
   libraryPoliciesUpdated        LibraryPolicy[]
+  createdPortalOverrides        SchoolPortalEntitlementOverride[] @relation("PortalOverrideCreator")
 
   @@map("users")
 }
@@ -273,6 +276,7 @@ model School {
   roles                      SchoolRole[]
   auditEvents                SecurityAuditEvent[]
   subscriptions              SchoolSubscription[]
+  portalEntitlements         SchoolPortalEntitlementOverride[]
   platformPayments           PlatformPaymentRecord[]
   academicYears              AcademicYear[]
   classes                    AcademicClass[]
@@ -322,6 +326,17 @@ model School {
   libraryPolicy              LibraryPolicy?
   libraryLoans               LibraryLoan[]
   libraryReservations        LibraryReservation[]
+  leadershipReports          LeadershipReport[]
+  leadershipReportSections   LeadershipReportSection[]
+  leadershipReportEntries    LeadershipReportEntry[]
+  leadershipTasks            LeadershipTask[]
+  leadershipTaskEntries      LeadershipTaskEntry[]
+  leadershipMatters          LeadershipMatter[]
+  leadershipMatterEntries    LeadershipMatterEntry[]
+  attendanceFollowUpSetting  AttendanceFollowUpSetting?
+  calendarEvents             SchoolCalendarEvent[]
+  calendarEventHistory       SchoolCalendarEventHistory[]
+  calendarChecklistItems     SchoolCalendarChecklistItem[]
 
   @@map("schools")
 }
@@ -474,6 +489,7 @@ model AcademicYear {
   attendanceRegisters    AttendanceRegister[]
   assessments            Assessment[]
   feeStructures          FeeStructure[]
+  leadershipReports      LeadershipReport[]
 
   @@unique([schoolId, id])
   @@unique([schoolId, nameKey], map: "academic_years_school_id_name_key")
@@ -495,6 +511,7 @@ model Term {
   academicYear   AcademicYear         @relation(fields: [schoolId, academicYearId], references: [schoolId, id], onDelete: Restrict)
   assessments    Assessment[]
   feeStructures  FeeStructure[]
+  leadershipReports LeadershipReport[]
 
   @@unique([schoolId, academicYearId, id], map: "terms_school_year_id_key")
   @@unique([schoolId, academicYearId, nameKey], map: "terms_school_id_academic_year_id_name_key")
@@ -1139,6 +1156,7 @@ model AdmissionApplicationGuardian {
 model Guardian {
   id               String                         @id @default(uuid()) @db.Uuid
   schoolId         String                         @map("school_id") @db.Uuid
+  userId           String?                        @map("user_id") @db.Uuid
   givenName        String                         @map("given_name") @db.VarChar(100)
   middleName       String?                        @map("middle_name") @db.VarChar(100)
   familyName       String                         @map("family_name") @db.VarChar(100)
@@ -1147,12 +1165,14 @@ model Guardian {
   createdAt        DateTime                       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime                       @updatedAt @map("updated_at") @db.Timestamptz(6)
   school           School                         @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  user             User?                          @relation(fields: [userId], references: [id], onDelete: SetNull)
   applicationLinks AdmissionApplicationGuardian[]
   studentLinks     StudentGuardian[]
   profileRevisions GuardianProfileRevision[]
 
   @@unique([schoolId, id])
   @@index([schoolId, familyName, givenName])
+  @@index([schoolId, userId])
   @@map("guardians")
 }
 
@@ -1330,6 +1350,7 @@ model Branch {
   roleGrants MembershipRoleGrant[]
   studentPlacements StudentPlacement[]
   destinationTransfers StudentTransfer[] @relation("StudentTransferDestinationBranch")
+  calendarEvents       SchoolCalendarEvent[]
 
   @@unique([schoolId, id])
   @@unique([schoolId, name])
@@ -1420,6 +1441,19 @@ model SchoolMembership {
   roleGrants    MembershipRoleGrant[]
   staffProfiles Staff[]
   notifications Notification[]
+  leadershipReportsAuthored       LeadershipReport[]      @relation("LeadershipReportAuthor")
+  leadershipReportEntriesAuthored LeadershipReportEntry[] @relation("LeadershipReportEntryAuthor")
+  leadershipTasksAssigned         LeadershipTask[]        @relation("LeadershipTaskAssigner")
+  leadershipTasksReceived         LeadershipTask[]        @relation("LeadershipTaskAssignee")
+  leadershipTaskEntriesAuthored   LeadershipTaskEntry[]   @relation("LeadershipTaskEntryAuthor")
+  leadershipMattersRaised         LeadershipMatter[]      @relation("LeadershipMatterRaiser")
+  leadershipMattersReceived       LeadershipMatter[]      @relation("LeadershipMatterAddressee")
+  leadershipMatterEntriesAuthored LeadershipMatterEntry[] @relation("LeadershipMatterEntryAuthor")
+  calendarEventsCreated           SchoolCalendarEvent[]          @relation("SchoolCalendarEventCreator")
+  calendarEventsUpdated           SchoolCalendarEvent[]          @relation("SchoolCalendarEventUpdater")
+  calendarEventHistoryActions     SchoolCalendarEventHistory[]   @relation("SchoolCalendarEventHistoryActor")
+  calendarChecklistItemsCreated   SchoolCalendarChecklistItem[]  @relation("SchoolCalendarChecklistItemCreator")
+  calendarChecklistItemsCompleted SchoolCalendarChecklistItem[]  @relation("SchoolCalendarChecklistItemCompleter")
 
   @@unique([schoolId, userId])
   @@unique([schoolId, id])
@@ -1591,6 +1625,27 @@ model SchoolSubscription {
   @@index([planId, assignedAt], map: "school_subscriptions_plan_assigned_idx")
   @@index([endedAt, termEndsAt], map: "school_subscriptions_open_term_idx")
   @@map("school_subscriptions")
+}
+
+/// Phase 1: Append-only school portal entitlement override history.
+/// Each row is immutable; updates create new rows. Supports GRANT, DENY, RESET actions.
+/// Deterministic ordering: (schoolId, createdAt ASC, id ASC).
+/// RESET action restores inheritance from currently-effective subscription entitlement.
+model SchoolPortalEntitlementOverride {
+  id                String   @id @default(uuid()) @db.Uuid
+  schoolId          String   @map("school_id") @db.Uuid
+  portalKey         String   @map("portal_key") @db.VarChar(50)
+  action            String   @map("action") @db.VarChar(10)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  createdByUserId   String   @map("created_by_user_id") @db.Uuid
+  requestId         String?  @map("request_id") @db.Uuid
+  school            School   @relation(fields: [schoolId], references: [id], onDelete: Cascade, map: "school_portal_entitlements_school_fkey")
+  createdBy         User     @relation("PortalOverrideCreator", fields: [createdByUserId], references: [id], onDelete: Restrict, map: "school_portal_entitlements_creator_fkey")
+
+  @@index([schoolId], map: "idx_school_portal_entitlements_school_id")
+  @@index([schoolId, portalKey, createdAt, id], map: "idx_school_portal_entitlements_school_portal_created")
+  @@unique([schoolId, portalKey, id], map: "school_portal_entitlements_history_unique")
+  @@map("school_portal_entitlement_overrides")
 }
 
 enum PlatformThemePreference {
@@ -2086,4 +2141,330 @@ model Notification {
   @@index([schoolId, recipientUserId, createdAt], map: "notifications_school_recipient_created_idx")
   @@index([status, nextAttemptAt, createdAt], map: "notifications_queue_status_next_attempt_idx")
   @@map("notifications")
+}
+
+// ---------------------------------------------------------------------------------------------
+// TD-9 Stage 1: Deputy-to-Headteacher reporting, delegated tasks and matters.
+// docs/architecture/deputy-headteacher-reporting-proposal.md. Every reference is a composite
+// (school_id, ...) foreign key, so no record can point into another school. History tables are
+// append-only by application convention: the API has no update or delete route for them.
+// ---------------------------------------------------------------------------------------------
+
+enum LeadershipReportStatus {
+  DRAFT
+  SUBMITTED
+  FOLLOW_UP_REQUESTED
+  CLOSED
+}
+
+enum LeadershipReportSectionKey {
+  ACADEMIC
+  STAFF
+  ATTENDANCE_WELFARE
+  DISCIPLINE
+  TIMETABLE_ACTIVITIES
+  DELEGATED_TASKS
+  CONCERNS_RECOMMENDATIONS
+}
+
+enum LeadershipReportEntryKind {
+  RESPONSE
+  FOLLOW_UP_REQUESTED
+  FOLLOW_UP_PROVIDED
+  CLOSED
+}
+
+enum LeadershipTaskStatus {
+  OPEN
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+enum LeadershipTaskEntryKind {
+  ASSIGNED
+  EDITED
+  STARTED
+  NOTE
+  COMPLETED
+  CANCELLED
+}
+
+enum LeadershipMatterStatus {
+  OPEN
+  RESPONDED
+  CLOSED
+}
+
+model LeadershipReport {
+  id                 String                  @id @default(uuid()) @db.Uuid
+  schoolId           String                  @map("school_id") @db.Uuid
+  academicYearId     String?                 @map("academic_year_id") @db.Uuid
+  termId             String?                 @map("term_id") @db.Uuid
+  periodFrom         DateTime                @map("period_from") @db.Date
+  periodTo           DateTime                @map("period_to") @db.Date
+  status             LeadershipReportStatus  @default(DRAFT)
+  authorMembershipId String                  @map("author_membership_id") @db.Uuid
+  submittedAt        DateTime?               @map("submitted_at") @db.Timestamptz(6)
+  supersedesReportId String?                 @map("supersedes_report_id") @db.Uuid
+  /// Server-built counts captured at submission; never client-supplied, never recomputed.
+  figures            Json?
+  createdAt          DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+  school             School                  @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  academicYear       AcademicYear?           @relation(fields: [schoolId, academicYearId], references: [schoolId, id], onDelete: Restrict)
+  term               Term?                   @relation(fields: [schoolId, academicYearId, termId], references: [schoolId, academicYearId, id], onDelete: Restrict)
+  author             SchoolMembership        @relation("LeadershipReportAuthor", fields: [schoolId, authorMembershipId], references: [schoolId, id], onDelete: Restrict)
+  supersedes         LeadershipReport?       @relation("LeadershipReportSupersedes", fields: [schoolId, supersedesReportId], references: [schoolId, id], onDelete: Restrict)
+  supersededBy       LeadershipReport[]      @relation("LeadershipReportSupersedes")
+  sections           LeadershipReportSection[]
+  entries            LeadershipReportEntry[]
+
+  @@unique([schoolId, id])
+  @@index([schoolId, authorMembershipId, status], map: "leadership_reports_school_author_status_idx")
+  @@index([schoolId, status, submittedAt], map: "leadership_reports_school_status_submitted_idx")
+  @@map("leadership_reports")
+}
+
+model LeadershipReportSection {
+  id       String                     @id @default(uuid()) @db.Uuid
+  schoolId String                     @map("school_id") @db.Uuid
+  reportId String                     @map("report_id") @db.Uuid
+  section  LeadershipReportSectionKey
+  body     String                     @db.VarChar(4000)
+  school   School                     @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  report   LeadershipReport           @relation(fields: [schoolId, reportId], references: [schoolId, id], onDelete: Restrict)
+
+  @@unique([reportId, section], map: "leadership_report_sections_report_section_key")
+  @@index([schoolId, reportId], map: "leadership_report_sections_school_report_idx")
+  @@map("leadership_report_sections")
+}
+
+model LeadershipReportEntry {
+  id                 String                    @id @default(uuid()) @db.Uuid
+  schoolId           String                    @map("school_id") @db.Uuid
+  reportId           String                    @map("report_id") @db.Uuid
+  kind               LeadershipReportEntryKind
+  body               String?                   @db.VarChar(2000)
+  authorMembershipId String                    @map("author_membership_id") @db.Uuid
+  createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  school             School                    @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  report             LeadershipReport          @relation(fields: [schoolId, reportId], references: [schoolId, id], onDelete: Restrict)
+  author             SchoolMembership          @relation("LeadershipReportEntryAuthor", fields: [schoolId, authorMembershipId], references: [schoolId, id], onDelete: Restrict)
+
+  @@index([schoolId, reportId, createdAt], map: "leadership_report_entries_school_report_created_idx")
+  @@map("leadership_report_entries")
+}
+
+model LeadershipTask {
+  id                     String                @id @default(uuid()) @db.Uuid
+  schoolId               String                @map("school_id") @db.Uuid
+  title                  String                @db.VarChar(160)
+  detail                 String?               @db.VarChar(2000)
+  assignedByMembershipId String                @map("assigned_by_membership_id") @db.Uuid
+  assigneeMembershipId   String                @map("assignee_membership_id") @db.Uuid
+  dueOn                  DateTime?             @map("due_on") @db.Date
+  status                 LeadershipTaskStatus  @default(OPEN)
+  createdAt              DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  school                 School                @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  assignedBy             SchoolMembership      @relation("LeadershipTaskAssigner", fields: [schoolId, assignedByMembershipId], references: [schoolId, id], onDelete: Restrict)
+  assignee               SchoolMembership      @relation("LeadershipTaskAssignee", fields: [schoolId, assigneeMembershipId], references: [schoolId, id], onDelete: Restrict)
+  entries                LeadershipTaskEntry[]
+  /// TD-9 Stage 4a: optional link to a school calendar event in the same school (composite key).
+  calendarEventId        String?               @map("calendar_event_id") @db.Uuid
+  calendarEvent          SchoolCalendarEvent?  @relation(fields: [schoolId, calendarEventId], references: [schoolId, id], onDelete: Restrict)
+
+  @@unique([schoolId, id])
+  @@index([schoolId, assigneeMembershipId, status], map: "leadership_tasks_school_assignee_status_idx")
+  @@index([schoolId, status, dueOn], map: "leadership_tasks_school_status_due_idx")
+  @@index([schoolId, calendarEventId], map: "leadership_tasks_school_calendar_event_idx")
+  @@map("leadership_tasks")
+}
+
+model LeadershipTaskEntry {
+  id                 String                  @id @default(uuid()) @db.Uuid
+  schoolId           String                  @map("school_id") @db.Uuid
+  taskId             String                  @map("task_id") @db.Uuid
+  kind               LeadershipTaskEntryKind
+  note               String?                 @db.VarChar(1000)
+  authorMembershipId String                  @map("author_membership_id") @db.Uuid
+  createdAt          DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  school             School                  @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  task               LeadershipTask          @relation(fields: [schoolId, taskId], references: [schoolId, id], onDelete: Restrict)
+  author             SchoolMembership        @relation("LeadershipTaskEntryAuthor", fields: [schoolId, authorMembershipId], references: [schoolId, id], onDelete: Restrict)
+
+  @@index([schoolId, taskId, createdAt], map: "leadership_task_entries_school_task_created_idx")
+  @@map("leadership_task_entries")
+}
+
+model LeadershipMatter {
+  id                       String                  @id @default(uuid()) @db.Uuid
+  schoolId                 String                  @map("school_id") @db.Uuid
+  subject                  String                  @db.VarChar(160)
+  raisedByMembershipId     String                  @map("raised_by_membership_id") @db.Uuid
+  addressedToMembershipId  String                  @map("addressed_to_membership_id") @db.Uuid
+  status                   LeadershipMatterStatus  @default(OPEN)
+  createdAt                DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+  school                   School                  @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  raisedBy                 SchoolMembership        @relation("LeadershipMatterRaiser", fields: [schoolId, raisedByMembershipId], references: [schoolId, id], onDelete: Restrict)
+  addressedTo              SchoolMembership        @relation("LeadershipMatterAddressee", fields: [schoolId, addressedToMembershipId], references: [schoolId, id], onDelete: Restrict)
+  entries                  LeadershipMatterEntry[]
+
+  @@unique([schoolId, id])
+  @@index([schoolId, raisedByMembershipId, status], map: "leadership_matters_school_raiser_status_idx")
+  @@index([schoolId, addressedToMembershipId, status], map: "leadership_matters_school_addressee_status_idx")
+  @@map("leadership_matters")
+}
+
+model LeadershipMatterEntry {
+  id                 String           @id @default(uuid()) @db.Uuid
+  schoolId           String           @map("school_id") @db.Uuid
+  matterId           String           @map("matter_id") @db.Uuid
+  body               String           @db.VarChar(2000)
+  closesMatter       Boolean          @default(false) @map("closes_matter")
+  authorMembershipId String           @map("author_membership_id") @db.Uuid
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  school             School           @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  matter             LeadershipMatter @relation(fields: [schoolId, matterId], references: [schoolId, id], onDelete: Restrict)
+  author             SchoolMembership @relation("LeadershipMatterEntryAuthor", fields: [schoolId, authorMembershipId], references: [schoolId, id], onDelete: Restrict)
+
+  @@index([schoolId, matterId, createdAt], map: "leadership_matter_entries_school_matter_created_idx")
+  @@map("leadership_matter_entries")
+}
+
+// ---------------------------------------------------------------------------------------------
+// TD-9 Stage 3a: school-configurable repeated-absence follow-up (system-owner decision,
+// 2026-11-19). One optional row per school; without a row the approved default applies
+// (3 absent school days within the last 20 school days). Counting rules live in
+// packages/database/src/attendance-follow-up-rules.ts.
+// ---------------------------------------------------------------------------------------------
+
+model AttendanceFollowUpSetting {
+  schoolId            String   @id @map("school_id") @db.Uuid
+  absentDaysThreshold Int      @map("absent_days_threshold") @db.SmallInt
+  windowSchoolDays    Int      @map("window_school_days") @db.SmallInt
+  updatedByUserId     String   @map("updated_by_user_id") @db.Uuid
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  school              School   @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  updatedBy           User     @relation("AttendanceFollowUpSettingEditor", fields: [updatedByUserId], references: [id], onDelete: Restrict)
+
+  @@map("attendance_follow_up_settings")
+}
+
+// ---------------------------------------------------------------------------------------------
+// TD-9 Stage 4a: school calendar database foundation (system-owner approved scope, 2026-11-19).
+// Events belong to one school and optionally one branch of that school; every reference is a
+// composite (school_id, ...) key. Times are local wall-clock "HH:mm" strings (no timezone
+// conversion). History holds identifiers, actions and statuses only, never free text, and is
+// append-only in the database (a trigger rejects UPDATE, DELETE and TRUNCATE; rows disappear only
+// with their event). Preparation checklists are owned by the event; delegated work uses the
+// existing leadership_tasks with an optional calendar_event_id.
+// ---------------------------------------------------------------------------------------------
+
+enum SchoolCalendarEventCategory {
+  ACADEMIC
+  EXAMINATION
+  SPORTS
+  CULTURAL
+  MEETING
+  HOLIDAY
+  OTHER
+}
+
+enum SchoolCalendarEventStatus {
+  DRAFT
+  CONFIRMED
+  CANCELLED
+}
+
+enum SchoolCalendarEventHistoryAction {
+  CREATED
+  UPDATED
+  RETURNED_TO_DRAFT
+  CONFIRMED
+  CANCELLED
+  CHECKLIST_ITEM_ADDED
+  CHECKLIST_ITEM_UPDATED
+  CHECKLIST_ITEM_COMPLETED
+  CHECKLIST_ITEM_REOPENED
+}
+
+model SchoolCalendarEvent {
+  id                     String                         @id @default(uuid()) @db.Uuid
+  schoolId               String                         @map("school_id") @db.Uuid
+  branchId               String?                        @map("branch_id") @db.Uuid
+  category               SchoolCalendarEventCategory
+  title                  String                         @db.VarChar(120)
+  startsOn               DateTime                       @map("starts_on") @db.Date
+  endsOn                 DateTime                       @map("ends_on") @db.Date
+  /// Local wall-clock time "HH:mm", optional.
+  startsAt               String?                        @map("starts_at") @db.VarChar(5)
+  endsAt                 String?                        @map("ends_at") @db.VarChar(5)
+  location               String?                        @db.VarChar(120)
+  status                 SchoolCalendarEventStatus      @default(DRAFT)
+  createdByMembershipId  String                         @map("created_by_membership_id") @db.Uuid
+  updatedByMembershipId  String                         @map("updated_by_membership_id") @db.Uuid
+  createdAt              DateTime                       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime                       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  school                 School                         @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  branch                 Branch?                        @relation(fields: [schoolId, branchId], references: [schoolId, id], onDelete: Restrict)
+  createdBy              SchoolMembership               @relation("SchoolCalendarEventCreator", fields: [schoolId, createdByMembershipId], references: [schoolId, id], onDelete: Restrict)
+  updatedBy              SchoolMembership               @relation("SchoolCalendarEventUpdater", fields: [schoolId, updatedByMembershipId], references: [schoolId, id], onDelete: Restrict)
+  history                SchoolCalendarEventHistory[]
+  checklistItems         SchoolCalendarChecklistItem[]
+  leadershipTasks        LeadershipTask[]
+
+  @@unique([schoolId, id])
+  @@index([schoolId, startsOn, endsOn], map: "school_calendar_events_school_dates_idx")
+  @@index([schoolId, branchId, startsOn], map: "school_calendar_events_school_branch_start_idx")
+  @@index([schoolId, status, startsOn], map: "school_calendar_events_school_status_start_idx")
+  @@map("school_calendar_events")
+}
+
+model SchoolCalendarEventHistory {
+  id                String                           @id @default(uuid()) @db.Uuid
+  schoolId          String                           @map("school_id") @db.Uuid
+  eventId           String                           @map("event_id") @db.Uuid
+  action            SchoolCalendarEventHistoryAction
+  fromStatus        SchoolCalendarEventStatus?       @map("from_status")
+  toStatus          SchoolCalendarEventStatus?       @map("to_status")
+  checklistItemId   String?                          @map("checklist_item_id") @db.Uuid
+  actorMembershipId String                           @map("actor_membership_id") @db.Uuid
+  occurredAt        DateTime                         @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  school            School                           @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  /// TD-9 Stage 4c (Option B): RESTRICT, so deleting an event can never remove its history; the
+  /// append-only trigger rejects every UPDATE, DELETE and TRUNCATE of history rows.
+  event             SchoolCalendarEvent              @relation(fields: [schoolId, eventId], references: [schoolId, id], onDelete: Restrict)
+  /// NO ACTION: a checklist item that has history cannot be deleted (history is retained; see the
+  /// event relation above). Checked at the end of the statement.
+  checklistItem     SchoolCalendarChecklistItem?     @relation(fields: [schoolId, eventId, checklistItemId], references: [schoolId, eventId, id], onDelete: NoAction)
+  actor             SchoolMembership                 @relation("SchoolCalendarEventHistoryActor", fields: [schoolId, actorMembershipId], references: [schoolId, id], onDelete: Restrict)
+
+  @@index([schoolId, eventId, occurredAt], map: "school_calendar_event_history_school_event_time_idx")
+  @@map("school_calendar_event_history")
+}
+
+model SchoolCalendarChecklistItem {
+  id                       String                       @id @default(uuid()) @db.Uuid
+  schoolId                 String                       @map("school_id") @db.Uuid
+  eventId                  String                       @map("event_id") @db.Uuid
+  title                    String                       @db.VarChar(120)
+  dueOn                    DateTime                     @map("due_on") @db.Date
+  completedAt              DateTime?                    @map("completed_at") @db.Timestamptz(6)
+  completedByMembershipId  String?                      @map("completed_by_membership_id") @db.Uuid
+  createdByMembershipId    String                       @map("created_by_membership_id") @db.Uuid
+  createdAt                DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  school                   School                       @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  event                    SchoolCalendarEvent          @relation(fields: [schoolId, eventId], references: [schoolId, id], onDelete: Cascade)
+  createdBy                SchoolMembership             @relation("SchoolCalendarChecklistItemCreator", fields: [schoolId, createdByMembershipId], references: [schoolId, id], onDelete: Restrict)
+  completedBy              SchoolMembership?            @relation("SchoolCalendarChecklistItemCompleter", fields: [schoolId, completedByMembershipId], references: [schoolId, id], onDelete: Restrict)
+  history                  SchoolCalendarEventHistory[]
+
+  @@unique([schoolId, id])
+  @@unique([schoolId, eventId, id], map: "school_calendar_checklist_items_school_event_id_key")
+  @@index([schoolId, dueOn, completedAt], map: "school_calendar_checklist_items_school_due_idx")
+  @@map("school_calendar_checklist_items")
 }

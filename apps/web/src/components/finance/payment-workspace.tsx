@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/app/auth-provider";
 import { FinanceCorrections } from "@/components/finance/finance-corrections";
 import { ReconciliationWorkspace } from "@/components/finance/reconciliation-workspace";
@@ -38,7 +38,7 @@ type Student = {
   familyName: string;
 };
 
-type StudentChoice = {
+export type StudentChoice = {
   id: string;
   admissionNumber: string;
   givenName: string;
@@ -80,6 +80,12 @@ type PaymentAllocation = {
   createdAt: string;
 };
 
+type FeeStructure = {
+  id: string;
+  name: string;
+  status: "ACTIVE" | "INACTIVE";
+};
+
 type PaymentBody = {
   amount: string;
   method: string;
@@ -113,30 +119,67 @@ const controlClassName =
 export function PaymentWorkspace({
   canReadAccounts,
   canReadPayments,
+  canReadReceipts,
+  canPostCharges,
   canRecordPayments,
   canManageAllocations,
   canManageRefunds,
   canManageAdjustments,
   canReconcilePayments,
   canReadStudents,
+  initialStudent,
 }: {
   canReadAccounts: boolean;
   canReadPayments: boolean;
+  canReadReceipts: boolean;
+  canPostCharges: boolean;
   canRecordPayments: boolean;
   canManageAllocations: boolean;
   canManageRefunds: boolean;
   canManageAdjustments: boolean;
   canReconcilePayments: boolean;
   canReadStudents: boolean;
+  initialStudent?: StudentChoice | null;
 }) {
   const { school } = useAuth();
   const queryClient = useQueryClient();
+  const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [studentStatus, setStudentStatus] = useState("all");
   const [studentOffset, setStudentOffset] = useState(0);
-  const [selectedStudentId, setSelectedStudentId] = useState("");
+  const [selectedStudentId, setSelectedStudentId] = useState(() => initialStudent?.id ?? "");
+
+  useEffect(() => {
+    const nextSearch = searchInput.trim();
+    if (nextSearch === search) return;
+    const timer = setTimeout(() => {
+      setSearch(nextSearch);
+      setStudentOffset(0);
+      setSelectedStudentId("");
+      setPaymentOffset(0);
+      setPaymentSuccess("");
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput, search]);
+
+  useEffect(() => {
+    if (initialStudent?.id) {
+      setSelectedStudentId(initialStudent.id);
+      setPaymentOffset(0);
+    }
+  }, [initialStudent?.id]);
   const [paymentOffset, setPaymentOffset] = useState(0);
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
+  const [chargeDialogOpen, setChargeDialogOpen] = useState(false);
+  const [selectedFeeStructureId, setSelectedFeeStructureId] = useState("");
+  const [chargeError, setChargeError] = useState<Error | null>(null);
+  const [chargeSuccess, setChargeSuccess] = useState("");
+  const [receiptResult, setReceiptResult] = useState<FinancePayment | null>(null);
+  const [receiptError, setReceiptError] = useState<Error | null>(null);
+  const [receiptLoadingId, setReceiptLoadingId] = useState("");
+  const [savingCharge, setSavingCharge] = useState(false);
+  const chargeSavingRef = useRef(false);
+  const chargeIdempotencyRef = useRef(new Map<string, string>());
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
@@ -178,23 +221,33 @@ export function PaymentWorkspace({
   );
   const accountQuery = useSchoolList<FinanceAccount>(
     "/finance/accounts",
-    { limit: pageSize, offset: studentOffset },
+    {
+      limit: pageSize,
+      offset: studentOffset,
+      search: search.trim() || undefined,
+    },
     { enabled: !canReadStudents && canReadAccounts },
   );
 
-  const studentChoices: StudentChoice[] = canReadStudents
-    ? (studentQuery.data?.data ?? []).map((student) => ({
-        id: student.id,
-        admissionNumber: student.admissionNumber,
-        givenName: student.givenName,
-        familyName: student.familyName,
-      }))
-    : (accountQuery.data?.data ?? []).map((account) => ({
-        id: account.studentId,
-        admissionNumber: account.admissionNumber,
-        givenName: account.studentGivenName,
-        familyName: account.studentFamilyName,
-      }));
+  const studentChoices: StudentChoice[] = useMemo(() => {
+    const list = canReadStudents
+      ? (studentQuery.data?.data ?? []).map((student) => ({
+          id: student.id,
+          admissionNumber: student.admissionNumber,
+          givenName: student.givenName,
+          familyName: student.familyName,
+        }))
+      : (accountQuery.data?.data ?? []).map((account) => ({
+          id: account.studentId,
+          admissionNumber: account.admissionNumber,
+          givenName: account.studentGivenName,
+          familyName: account.studentFamilyName,
+        }));
+    if (initialStudent && !list.some((student) => student.id === initialStudent.id)) {
+      return [initialStudent, ...list];
+    }
+    return list;
+  }, [canReadStudents, studentQuery.data, accountQuery.data, initialStudent]);
   const studentPage = canReadStudents ? studentQuery.data : accountQuery.data;
   const studentQueryPending = canReadStudents ? studentQuery.isPending : accountQuery.isPending;
   const studentQueryFetching = canReadStudents ? studentQuery.isFetching : accountQuery.isFetching;
@@ -203,12 +256,13 @@ export function PaymentWorkspace({
   const studentRefetch = canReadStudents ? studentQuery.refetch : accountQuery.refetch;
 
   useEffect(() => {
-    if (!studentPage) return;
-    if (!studentChoices.some((student) => student.id === selectedStudentId)) {
-      setSelectedStudentId(studentChoices[0]?.id ?? "");
-      setPaymentOffset(0);
+    if (!studentPage && !initialStudent) return;
+    if (selectedStudentId && studentChoices.some((student) => student.id === selectedStudentId)) {
+      return;
     }
-  }, [studentPage, selectedStudentId, studentChoices]);
+    setSelectedStudentId(studentChoices[0]?.id ?? "");
+    setPaymentOffset(0);
+  }, [studentPage, selectedStudentId, studentChoices, initialStudent]);
 
   useEffect(() => {
     if (Object.keys(paymentFieldErrors).length > 0) {
@@ -240,6 +294,11 @@ export function PaymentWorkspace({
         Boolean(selectedStudentId),
     },
   );
+  const feeStructuresQuery = useSchoolList<FeeStructure>(
+    "/finance/fee-structures",
+    { limit: pageSize, offset: 0 },
+    { enabled: chargeDialogOpen && canPostCharges },
+  );
   const canAllocate = canReadAccounts && canReadPayments && canManageAllocations;
   const chargesReady =
     Boolean(chargesQuery.data) && !chargesQuery.isError && !chargesQuery.isFetching;
@@ -247,12 +306,61 @@ export function PaymentWorkspace({
     (charge) => !charge.reversed && toMinorUnits(charge.outstandingAmount) > 0n,
   );
 
-  function handleSearchChange(value: string) {
-    setSearch(value);
-    setStudentOffset(0);
-    setSelectedStudentId("");
-    setPaymentOffset(0);
-    setPaymentSuccess("");
+  async function postFeeCharge() {
+    if (
+      chargeSavingRef.current ||
+      !school ||
+      !selectedStudentId ||
+      !selectedFeeStructureId ||
+      !canPostCharges
+    ) {
+      return;
+    }
+
+    chargeSavingRef.current = true;
+    setSavingCharge(true);
+    setChargeError(null);
+    const fingerprint = JSON.stringify([selectedStudentId, selectedFeeStructureId]);
+    const idempotencyKey = getIdempotencyKey(chargeIdempotencyRef.current, fingerprint);
+    try {
+      const response = await apiRequest<{ data: FinanceCharge }>(
+        `/schools/${encodeURIComponent(school.id)}/students/${encodeURIComponent(selectedStudentId)}/finance/charges`,
+        {
+          method: "POST",
+          headers: { "Idempotency-Key": idempotencyKey },
+          body: { feeStructureId: selectedFeeStructureId },
+        },
+      );
+      chargeIdempotencyRef.current.clear();
+      setChargeSuccess(
+        `Fee charge ${response.data.id} was posted for ${formatKes(response.data.totalAmount)}.`,
+      );
+      setChargeDialogOpen(false);
+      setSelectedFeeStructureId("");
+      await queryClient.invalidateQueries({ queryKey: ["school-data", school.id] });
+    } catch (error) {
+      setChargeError(asError(error, "The fee charge could not be posted."));
+    } finally {
+      chargeSavingRef.current = false;
+      setSavingCharge(false);
+    }
+  }
+
+  async function retrieveReceipt(receiptId: string) {
+    if (!school || !canReadReceipts || receiptLoadingId) return;
+    setReceiptLoadingId(receiptId);
+    setReceiptError(null);
+    setReceiptResult(null);
+    try {
+      const response = await apiRequest<{ data: FinancePayment }>(
+        `/schools/${encodeURIComponent(school.id)}/finance/receipts/${encodeURIComponent(receiptId)}`,
+      );
+      setReceiptResult(response.data);
+    } catch (error) {
+      setReceiptError(asError(error, "The receipt could not be retrieved."));
+    } finally {
+      setReceiptLoadingId("");
+    }
   }
 
   async function handleRecordPayment(event: FormEvent<HTMLFormElement>) {
@@ -469,20 +577,30 @@ export function PaymentWorkspace({
     <div className="space-y-5">
       <section aria-label="Payment student selection" className="space-y-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          {canReadStudents && (
-            <FormField id="payment-student-search" label="Search students">
-              <input
-                autoComplete="off"
-                className={controlClassName}
-                id="payment-student-search"
-                disabled={paymentDialogOpen || savingPayment || Boolean(allocationPayment)}
-                onChange={(event) => handleSearchChange(event.target.value)}
-                placeholder="Search by student name or admission number"
-                type="search"
-                value={search}
-              />
-            </FormField>
-          )}
+          <FormField id="payment-student-search" label="Search students">
+            <input
+              autoComplete="off"
+              className={controlClassName}
+              id="payment-student-search"
+              disabled={paymentDialogOpen || savingPayment || Boolean(allocationPayment)}
+              onChange={(event) => setSearchInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  const next = searchInput.trim();
+                  if (next !== search) {
+                    setSearch(next);
+                    setStudentOffset(0);
+                    setSelectedStudentId("");
+                    setPaymentOffset(0);
+                    setPaymentSuccess("");
+                  }
+                }
+              }}
+              placeholder="Search by student name or admission number"
+              type="search"
+              value={searchInput}
+            />
+          </FormField>
           {canReadStudents && (
             <FormField id="payment-student-status" label="Student status">
               <select
@@ -552,6 +670,21 @@ export function PaymentWorkspace({
               Record manual payment
             </Button>
           )}
+          {canPostCharges && (
+            <Button
+              aria-expanded={chargeDialogOpen}
+              disabled={!selectedStudentId || !selectedStudent || studentQueryIsError}
+              onClick={() => {
+                setChargeError(null);
+                setChargeSuccess("");
+                setChargeDialogOpen(true);
+              }}
+              type="button"
+              variant="outline"
+            >
+              Post fee charge
+            </Button>
+          )}
         </div>
         {canReadStudents && (
           <p className="text-xs text-muted-foreground">
@@ -601,6 +734,14 @@ export function PaymentWorkspace({
           role="status"
         >
           {paymentSuccess}
+        </p>
+      )}
+      {chargeSuccess && (
+        <p
+          className="rounded-md border border-green-700/20 bg-green-700/5 p-3 text-sm"
+          role="status"
+        >
+          {chargeSuccess}
         </p>
       )}
       {allocationSuccess && (
@@ -679,7 +820,7 @@ export function PaymentWorkspace({
                     <th className="px-4 py-3 font-medium" scope="col">
                       Receipt ID
                     </th>
-                    {canAllocate && (
+                    {(canAllocate || canReadReceipts) && (
                       <th className="px-4 py-3 font-medium" scope="col">
                         Action
                       </th>
@@ -722,27 +863,44 @@ export function PaymentWorkspace({
                       </td>
                       <td className="px-4 py-3 font-mono text-xs">{payment.id}</td>
                       <td className="px-4 py-3 font-mono text-xs">{payment.receiptId}</td>
-                      {canAllocate && (
+                      {(canAllocate || canReadReceipts) && (
                         <td className="px-4 py-3">
-                          <Button
-                            disabled={
-                              !isPositiveAmount(payment.unappliedAmount) || savingAllocation
-                            }
-                            onClick={() => {
-                              setAllocationError(null);
-                              setAllocationSuccess("");
-                              setAllocationConfirmation(null);
-                              setAllocationPayment(payment);
-                              setAllocationAmount("");
-                              setAllocationChargeId("");
-                              setChargeOffset(0);
-                            }}
-                            size="sm"
-                            type="button"
-                            variant="outline"
-                          >
-                            Allocate
-                          </Button>
+                          <div className="flex flex-wrap gap-2">
+                            {canReadReceipts && (
+                              <Button
+                                disabled={Boolean(receiptLoadingId)}
+                                onClick={() => void retrieveReceipt(payment.receiptId)}
+                                size="sm"
+                                type="button"
+                                variant="outline"
+                              >
+                                {receiptLoadingId === payment.receiptId
+                                  ? "Retrieving..."
+                                  : "View receipt"}
+                              </Button>
+                            )}
+                            {canAllocate && (
+                              <Button
+                                disabled={
+                                  !isPositiveAmount(payment.unappliedAmount) || savingAllocation
+                                }
+                                onClick={() => {
+                                  setAllocationError(null);
+                                  setAllocationSuccess("");
+                                  setAllocationConfirmation(null);
+                                  setAllocationPayment(payment);
+                                  setAllocationAmount("");
+                                  setAllocationChargeId("");
+                                  setChargeOffset(0);
+                                }}
+                                size="sm"
+                                type="button"
+                                variant="outline"
+                              >
+                                Allocate
+                              </Button>
+                            )}
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -750,6 +908,26 @@ export function PaymentWorkspace({
                 </tbody>
               </table>
             </div>
+            {(receiptResult || receiptError) && (
+              <div
+                aria-label="Retrieved receipt"
+                className="rounded-md border p-3 text-sm"
+                role={receiptError ? "alert" : "status"}
+              >
+                {receiptError ? (
+                  <p className="text-destructive">
+                    {receiptError instanceof ApiClientError && receiptError.status === 403
+                      ? `The server denied receipt access. ${receiptError.message}`
+                      : receiptError.message}
+                  </p>
+                ) : (
+                  <p>
+                    Receipt <strong>{receiptResult?.receiptId}</strong> retrieved for payment{" "}
+                    <strong>{receiptResult?.id}</strong> — {formatKes(receiptResult?.amount ?? "0")}
+                  </p>
+                )}
+              </div>
+            )}
             <p className="text-xs text-muted-foreground">
               Showing {pageRange(paymentOffset, paymentsQuery.data.data.length)} of{" "}
               {paymentsQuery.data.meta.total} records for this student. Payment records are filtered
@@ -976,6 +1154,75 @@ export function PaymentWorkspace({
           )}
         </section>
       )}
+
+      <Dialog
+        onOpenChange={(open) => {
+          if (!savingCharge) setChargeDialogOpen(open);
+        }}
+        open={chargeDialogOpen}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Post fee charge</DialogTitle>
+            <DialogDescription>
+              Post an active fee structure to the selected student account. This creates an immutable
+              charge; it does not edit or replace an existing charge.
+            </DialogDescription>
+          </DialogHeader>
+          {chargeError && <ApiErrorMessage error={chargeError} />}
+          {feeStructuresQuery.isPending ? (
+            <LoadingState className="min-h-20" message="Loading active fee structures..." />
+          ) : feeStructuresQuery.isError ? (
+            <ErrorState
+              message="Fee structures could not be loaded."
+              onRetry={() => void feeStructuresQuery.refetch()}
+            />
+          ) : (
+            <div className="space-y-4">
+              <FormField id="post-charge-fee-structure" label="Fee structure">
+                <select
+                  className={controlClassName}
+                  disabled={savingCharge}
+                  id="post-charge-fee-structure"
+                  onChange={(event) => setSelectedFeeStructureId(event.target.value)}
+                  value={selectedFeeStructureId}
+                >
+                  <option value="">Select an active fee structure</option>
+                  {feeStructuresQuery.data?.data
+                    .filter((structure) => structure.status === "ACTIVE")
+                    .map((structure) => (
+                      <option key={structure.id} value={structure.id}>
+                        {structure.name}
+                      </option>
+                    ))}
+                </select>
+              </FormField>
+              <DialogFooter>
+                <Button
+                  disabled={savingCharge}
+                  onClick={() => setChargeDialogOpen(false)}
+                  type="button"
+                  variant="outline"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  disabled={
+                    savingCharge ||
+                    !canPostCharges ||
+                    !selectedStudentId ||
+                    !selectedFeeStructureId
+                  }
+                  onClick={() => void postFeeCharge()}
+                  type="button"
+                >
+                  {savingCharge ? "Posting..." : "Confirm fee charge"}
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         onOpenChange={(open) => {

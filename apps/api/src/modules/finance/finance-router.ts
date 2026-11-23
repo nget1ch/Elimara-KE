@@ -1,6 +1,7 @@
 import { type Request, type RequestHandler, type Response, Router } from "express";
 import { z } from "zod";
 import type { AppConfig } from "../../config/env.js";
+import type { PrismaClient } from "@elimara/database";
 import { ApiError } from "../../http/errors/api-error.js";
 import { validateRequest } from "../../http/middleware/validate-request.js";
 import {
@@ -9,6 +10,7 @@ import {
   requireSchoolPermission,
 } from "../identity/auth-middleware.js";
 import type { AuthService } from "../identity/auth-service.js";
+import { requirePortalAccess } from "../portal-entitlements/index.js";
 import type { FinanceService } from "./finance-service.js";
 
 const permissions = {
@@ -64,8 +66,28 @@ const feeStructureBody = z
       .min(1)
       .max(100),
   })
-  .strict();
+  .strict()
+  .superRefine((body, context) => {
+    const names = new Set<string>();
+    body.items.forEach((item, index) => {
+      const normalized = item.name.toLocaleLowerCase("en");
+      if (names.has(normalized)) {
+        context.addIssue({
+          code: "custom",
+          path: ["items", index, "name"],
+          message: "Fee item names must be unique within this structure.",
+        });
+      }
+      names.add(normalized);
+    });
+  });
 const postChargeBody = z.object({ feeStructureId: z.uuid() }).strict();
+const bulkChargeBody = z
+  .object({
+    feeStructureId: z.uuid(),
+    studentIds: z.array(z.uuid()).min(1).max(500),
+  })
+  .strict();
 const paymentBody = z
   .object({
     amount: positiveAmount,
@@ -107,6 +129,10 @@ const reconciliationBody = z
     note: z.string().trim().min(1).max(500),
   })
   .strict();
+const receiptListQuery = pageQuery.extend({
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+});
 const reportQuery = z
   .object({
     from: z.iso.date(),
@@ -133,14 +159,18 @@ export function createFinanceRouter(
   service: FinanceService,
   authService: AuthService,
   config: AppConfig,
+  prisma: PrismaClient,
 ): Router {
   const router = Router();
   const authenticate = requireAuthentication(authService, config);
   const csrf = requireCsrf(config);
+  const portalAccess = requirePortalAccess(prisma, "FINANCE");
 
   router.get(
     "/schools/:schoolId/finance/fee-structures",
     authenticate,
+    portalAccess,
+    portalAccess,
     validateRequest({ params: schoolParams, query: pageQuery }),
     requireSchoolPermission(authService, permissions.feeRead),
     route(async (request, response) => {
@@ -156,6 +186,7 @@ export function createFinanceRouter(
   router.post(
     "/schools/:schoolId/finance/fee-structures",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: schoolParams, body: feeStructureBody }),
     requireSchoolPermission(authService, permissions.feeManage),
@@ -171,6 +202,7 @@ export function createFinanceRouter(
   router.post(
     "/schools/:schoolId/finance/fee-structures/:feeStructureId/deactivate",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: structureParams }),
     requireSchoolPermission(authService, permissions.feeManage),
@@ -183,9 +215,27 @@ export function createFinanceRouter(
     }),
   );
 
+  router.patch(
+    "/schools/:schoolId/finance/fee-structures/:feeStructureId",
+    authenticate,
+    portalAccess,
+    csrf,
+    validateRequest({ params: structureParams, body: feeStructureBody }),
+    requireSchoolPermission(authService, permissions.feeManage),
+    route(async (request, response) => {
+      const result = await service.updateFeeStructure({
+        ...context(request, response),
+        feeStructureId: id(request, "feeStructureId"),
+        ...feeStructureBody.parse(request.body),
+      });
+      response.json({ data: serializeStructure(result) });
+    }),
+  );
+
   router.get(
     "/schools/:schoolId/finance/accounts",
     authenticate,
+    portalAccess,
     validateRequest({ params: schoolParams, query: accountListQuery }),
     requireSchoolPermission(authService, permissions.accountRead),
     route(async (request, response) => {
@@ -198,6 +248,7 @@ export function createFinanceRouter(
   router.get(
     "/schools/:schoolId/students/:studentId/finance/account",
     authenticate,
+    portalAccess,
     validateRequest({ params: studentParams }),
     requireSchoolPermission(authService, permissions.accountRead),
     route(async (request, response) => {
@@ -210,6 +261,7 @@ export function createFinanceRouter(
   router.get(
     "/schools/:schoolId/students/:studentId/finance/charges",
     authenticate,
+    portalAccess,
     validateRequest({ params: studentParams, query: pageQuery }),
     requireSchoolPermission(authService, permissions.accountRead),
     route(async (request, response) => {
@@ -222,6 +274,7 @@ export function createFinanceRouter(
   router.post(
     "/schools/:schoolId/students/:studentId/finance/charges",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: studentParams, body: postChargeBody }),
     requireSchoolPermission(authService, permissions.chargePost),
@@ -236,9 +289,28 @@ export function createFinanceRouter(
     }),
   );
 
+  router.post(
+    "/schools/:schoolId/finance/bulk-charges",
+    authenticate,
+    portalAccess,
+    csrf,
+    validateRequest({ params: schoolParams, body: bulkChargeBody }),
+    requireSchoolPermission(authService, permissions.chargePost),
+    route(async (request, response) => {
+      const { feeStructureId, studentIds } = bulkChargeBody.parse(request.body);
+      const results = await service.bulkPostCharges({
+        ...context(request, response),
+        feeStructureId,
+        studentIds,
+      });
+      response.status(201).json({ data: { results } });
+    }),
+  );
+
   router.get(
     "/schools/:schoolId/students/:studentId/finance/payments",
     authenticate,
+    portalAccess,
     validateRequest({ params: studentParams, query: pageQuery }),
     requireSchoolPermission(authService, permissions.paymentRead),
     route(async (request, response) => {
@@ -251,6 +323,7 @@ export function createFinanceRouter(
   router.post(
     "/schools/:schoolId/students/:studentId/finance/payments",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: studentParams, body: paymentBody }),
     requireSchoolPermission(authService, permissions.paymentRecord),
@@ -268,6 +341,7 @@ export function createFinanceRouter(
   router.post(
     "/schools/:schoolId/finance/payments/:paymentId/allocations",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: paymentParams, body: allocationBody }),
     requireSchoolPermission(authService, permissions.adjustment),
@@ -285,6 +359,7 @@ export function createFinanceRouter(
   router.post(
     "/schools/:schoolId/finance/allocations/:allocationId/reverse",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: allocationParams, body: reversalBody }),
     requireSchoolPermission(authService, permissions.adjustment),
@@ -302,6 +377,7 @@ export function createFinanceRouter(
   router.post(
     "/schools/:schoolId/finance/charges/:chargeId/reverse",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: chargeParams, body: chargeReversalBody }),
     requireSchoolPermission(authService, permissions.adjustment),
@@ -319,6 +395,7 @@ export function createFinanceRouter(
   router.post(
     "/schools/:schoolId/students/:studentId/finance/adjustments",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: studentParams, body: adjustmentBody }),
     requireSchoolPermission(authService, permissions.adjustment),
@@ -336,6 +413,7 @@ export function createFinanceRouter(
   router.post(
     "/schools/:schoolId/finance/payments/:paymentId/refunds",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: paymentParams, body: refundBody }),
     requireSchoolPermission(authService, permissions.refund),
@@ -353,6 +431,7 @@ export function createFinanceRouter(
   router.post(
     "/schools/:schoolId/finance/payments/:paymentId/reconciliation",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: paymentParams, body: reconciliationBody }),
     requireSchoolPermission(authService, permissions.reconcile),
@@ -370,6 +449,7 @@ export function createFinanceRouter(
   router.get(
     "/schools/:schoolId/finance/reconciliation/exceptions",
     authenticate,
+    portalAccess,
     validateRequest({ params: schoolParams, query: pageQuery }),
     requireSchoolPermission(authService, permissions.reconcile),
     route(async (request, response) => {
@@ -382,6 +462,7 @@ export function createFinanceRouter(
   router.get(
     "/schools/:schoolId/finance/receipts/:receiptId",
     authenticate,
+    portalAccess,
     validateRequest({ params: receiptParams }),
     requireSchoolPermission(authService, permissions.receiptRead),
     route(async (request, response) => {
@@ -392,8 +473,25 @@ export function createFinanceRouter(
   );
 
   router.get(
+    "/schools/:schoolId/finance/receipts",
+    authenticate,
+    portalAccess,
+    validateRequest({ params: schoolParams, query: receiptListQuery }),
+    requireSchoolPermission(authService, permissions.receiptRead),
+    route(async (request, response) => {
+      const query = receiptListQuery.parse(request.query);
+      const result = await service.listReceipts(schoolId(request), query);
+      response.json({
+        data: result.items,
+        meta: pageMeta(query, result.total),
+      });
+    }),
+  );
+
+  router.get(
     "/schools/:schoolId/finance/reports/summary",
     authenticate,
+    portalAccess,
     validateRequest({ params: schoolParams, query: reportQuery }),
     requireSchoolPermission(authService, permissions.report),
     route(async (request, response) => {

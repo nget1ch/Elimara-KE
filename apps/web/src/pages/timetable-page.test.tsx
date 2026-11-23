@@ -41,12 +41,14 @@ function mockTimetableRequests({
   failPeriodsOnce = false,
   failRoomsOnce = false,
   includeSecondYear = false,
+  timetableStatus = "PUBLISHED",
 }: {
   failLessonsOnce?: boolean;
   failAvailabilityOnce?: boolean;
   failPeriodsOnce?: boolean;
   failRoomsOnce?: boolean;
   includeSecondYear?: boolean;
+  timetableStatus?: "DRAFT" | "PUBLISHED";
 } = {}) {
   let lessonsRequests = 0;
   let availabilityRequests = 0;
@@ -89,7 +91,7 @@ function mockTimetableRequests({
             id: "timetable-1",
             academicYearId: "year-1",
             name: "2026 Weekly Timetable",
-            status: "PUBLISHED",
+            status: timetableStatus,
             publishedAt: null,
             createdAt: "2026-01-01T00:00:00.000Z",
             updatedAt: "2026-01-01T00:00:00.000Z",
@@ -378,5 +380,63 @@ describe("TimetablePage grid reads", () => {
 
     expect(await screen.findByText("No rooms configured yet. Add classrooms and facilities.")).toBeTruthy();
     expect(requests.getRoomsRequests()).toBe(2);
+  });
+});
+
+// The recorded TD-3 Deputy Headteacher baseline (a test fixture only; not activated) can prepare
+// timetables but not publish them: `timetable.publish` is denied.
+describe("TimetablePage preparation without publish authority", () => {
+  const preparePermissions = [...timetableReadPermissions, "timetable.manage"];
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const writes = () =>
+    fetchMock.mock.calls.filter(([, init]) => init?.method && init.method !== "GET");
+
+  it("lets a preparer schedule draft lessons but offers no publishing", async () => {
+    useAuthMock.mockReturnValue({ school: { id: "school-1", permissions: preparePermissions } });
+    mockTimetableRequests({ timetableStatus: "DRAFT" });
+
+    renderTimetablePage();
+
+    expect(await screen.findByRole("button", { name: /Schedule Lesson/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Publish Timetable/ })).toBeNull();
+    expect(screen.getByTestId("timetable-publish-authority").textContent).toContain(
+      "Publishing needs the timetable publish permission",
+    );
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("keeps a published timetable locked for a preparer", async () => {
+    useAuthMock.mockReturnValue({ school: { id: "school-1", permissions: preparePermissions } });
+    mockTimetableRequests({ timetableStatus: "PUBLISHED" });
+
+    renderTimetablePage();
+
+    const note = await screen.findByTestId("timetable-publish-authority");
+    expect(note.textContent).toContain("published and locked");
+    expect(screen.queryByRole("button", { name: /Unpublish to Edit/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Schedule Lesson/ })).toBeNull();
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("offers publishing only when the server grants timetable.publish", async () => {
+    useAuthMock.mockReturnValue({
+      school: { id: "school-1", permissions: timetableManagePermissions },
+    });
+    mockTimetableRequests({ timetableStatus: "DRAFT" });
+
+    renderTimetablePage();
+
+    expect(await screen.findByRole("button", { name: /Publish Timetable/ })).toBeTruthy();
+    expect(screen.queryByTestId("timetable-publish-authority")).toBeNull();
   });
 });

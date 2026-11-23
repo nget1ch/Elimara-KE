@@ -742,11 +742,24 @@ describe("admissions and student API", () => {
     expect(incoming.body.data.sourceSchoolName).toBe("Elimara School");
     expect(admissionsStore.students.size).toBe(1);
 
-    const approved = await agent
+    // TD-9 Stage 2: the initiator cannot approve their own outgoing transfer, so a different
+    // source reviewer approves it.
+    const selfApproval = await agent
       .post(`${sourceTransfers}/${transferId}/outgoing-review`)
       .set("X-CSRF-Token", csrfToken)
       .send({ action: "approve" });
-    expect(approved.status).toBe(200);
+    expect([selfApproval.status, selfApproval.body.error.code]).toEqual([
+      403,
+      "SELF_APPROVAL_NOT_ALLOWED",
+    ]);
+    const approved = await admissionsStore.transitionStudentTransfer({
+      schoolId: schoolAId,
+      actorUserId: "user-source-reviewer",
+      requestId: "test-approval",
+      id: transferId,
+      action: "approve",
+    });
+    expect(approved?.status).toBe("APPROVED");
 
     const incomingBranch = await agent.get(
       `/api/v1/schools/${schoolBId}/branches/${destinationBranchId}/student-transfers`,
@@ -852,11 +865,24 @@ describe("admissions and student API", () => {
       });
     expect(initiated.status).toBe(201);
     const transferId = initiated.body.data.id as string;
-    const approved = await agent
+    // TD-9 Stage 2: the initiator cannot approve their own outgoing transfer, so a different
+    // source reviewer approves it.
+    const selfApproval = await agent
       .post(`${sourceTransfers}/${transferId}/outgoing-review`)
       .set("X-CSRF-Token", csrfToken)
       .send({ action: "approve" });
-    expect(approved.status).toBe(200);
+    expect([selfApproval.status, selfApproval.body.error.code]).toEqual([
+      403,
+      "SELF_APPROVAL_NOT_ALLOWED",
+    ]);
+    const approved = await admissionsStore.transitionStudentTransfer({
+      schoolId: schoolAId,
+      actorUserId: "user-source-reviewer",
+      requestId: "test-approval",
+      id: transferId,
+      action: "approve",
+    });
+    expect(approved?.status).toBe("APPROVED");
 
     const incomingBranchDetail = await agent.get(
       `/api/v1/schools/${schoolBId}/branches/${destinationBranchId}/student-transfers/${transferId}`,

@@ -765,6 +765,115 @@ unresolved. Even after approval:
 
 **Amendment log.** None. TD-8 is not active.
 
+### TD-9: Deputy Headteacher portal delegation
+
+| Field | Record |
+| --- | --- |
+| Status | **Active, temporary.** Effective 2026-11-19. |
+| Authorized by | The Elimara system owner, who confirmed on 2026-11-19 that they act as system owner and authorized TD-9 to become active, effective that day. |
+| Delegated to | Developer B, as implementer. |
+| Basis | Authorized by the system owner alone, because Developer A is unavailable. **Not jointly approved.** Developer A has not reviewed, consented to, or approved TD-9 or anything done under it. |
+| Reason | The approved Deputy portal proposals touch `apps/api`, `packages/database`, the permission catalog and role baselines, which are owned by Developer A or shared. TD-1 to TD-8 do not cover them. |
+| Record | [`2026-11-19-td-9-deputy-headteacher-portal-delegation-proposal.md`](../decisions/2026-11-19-td-9-deputy-headteacher-portal-delegation-proposal.md): scope (§3), boundaries (§4), conditions (§5), and the items still open. |
+
+**Scope.** Stages S1 to S4 of the record, one at a time, each ending with a
+stop and a report:
+
+1. **S1:** Deputy-to-Headteacher reporting, delegated tasks and matters.
+2. **S2:** the authority gaps.
+3. **S3:** welfare and conduct records.
+4. **S4:** the school calendar.
+
+The system owner authorized S1 to begin on 2026-11-19. Each later stage
+starts only on the system owner's instruction.
+
+**Boundaries.** TD-9 does not authorize:
+
+- **Databases:** production, hosted or shared database access. Migrations
+  are applied only to the designated disposable database.
+- **Real environments:** granting or activating any permission there,
+  provisioning real users, or satisfying TD-3 gates G1–G3.
+- **Notifications:** using notifications as messaging, or enabling them for
+  these records.
+- **Other work:** changes to Management Reports v1, TD-6 or
+  `reports.management.*`; platform-plane changes.
+- **Git:** commits, pushes or merges without separate instruction.
+
+**Conditions.**
+
+- Mark all work under TD-9 as delegated work, not joint approval.
+- Each stage needs its open items in the record decided first. Safeguarding
+  work (S3) stays blocked until a privacy and security reviewer is named.
+- Every stage passes its required tests on the disposable database,
+  including school and branch isolation tests.
+- When Developer A becomes available, they review TD-9 and all work under
+  it, and may confirm or object through the normal process.
+- The system owner may revoke TD-9 at any time by recording that here.
+
+**Amendment log.**
+
+- 2026-11-19: activated by the system owner, effective 2026-11-19. S1
+  authorized to begin.
+- 2026-11-19: S1 implemented and reported (contract:
+  [`../api/leadership-coordination.md`](../api/leadership-coordination.md)). Migration
+  applied to the disposable database only; no permission granted and no user
+  provisioned. S2 has not started and waits for the system owner's instruction.
+- 2026-11-19: the system owner approved the S2 authority decisions and
+  authorized S2. Implemented and reported. The decisions and implementation
+  are recorded in the TD-9 record, §6. One permission key was added
+  (`assessments.grading.manage`), granted to no role. The migration was
+  applied to the disposable database only. S3 has not started and waits for
+  the system owner's instruction.
+- 2026-11-19: the system owner approved the S3a repeated-absence default (3
+  absent school days within 20, configurable per school) and authorized S3a.
+  The S3 read-only assessment was delivered beforehand. S3a was implemented
+  and reported, and is recorded in the TD-9 record, §7. One settings table was
+  added; no permission was added or granted. The migration was applied to the
+  disposable database only. S3b and Stage 4 have not started.
+- 2026-11-19: S4 read-only inspection delivered. The system owner approved the
+  S4 scope and decisions and authorized S4a (database foundation only). S4a
+  was implemented and reported, and is recorded in the TD-9 record, §8.
+  Migration `20261119190000_school_calendar_foundation` was applied to the
+  disposable database only. Three calendar keys were registered and granted
+  to no role. S4b–S4e have not started.
+- 2026-11-19: the system owner authorized S4b. The calendar store, rules,
+  service and routes (school and exact-branch scope) were implemented and
+  reported, and are recorded in the TD-9 record, §9. The Stage 4a migration is
+  unchanged, and nothing was granted. The delete-cascade question in §9.2
+  awaits a decision. S4c–S4e have not started.
+- 2026-11-19: the system owner authorized S4c and chose Option B for §9.2:
+  event history is never deleted.
+  - Migration `20261119210000_school_calendar_history_retention` makes the
+    history-to-event reference RESTRICT and removes the trigger's cascade
+    exception. It was applied to the disposable database only, and no
+    privilege changed.
+  - Database integration tests for the calendar store were added. Recorded in
+    the TD-9 record, §10.
+  - Nothing was granted.
+  - S4d (frontend) and S4e have not started.
+- 2026-11-19: S4d read-only inspection delivered. The system owner chose B1(b)
+  and authorized a calendar branch discovery endpoint,
+  `GET /schools/{schoolId}/calendar/branches`.
+  - It was implemented and tested, and is recorded in the TD-9 record, §11
+    and `docs/api/calendar.md`.
+  - It lists only branches with an exact branch-level `calendar.read` grant.
+  - No schema change; nothing was granted.
+  - Developer A's review is pending. The S4d frontend has not started.
+- 2026-11-19: the system owner approved decisions B2–B5 and authorized the S4d
+  frontend.
+  - Built: the shared `/calendar` page with school and exact-branch scopes,
+    drafts, confirm and cancel (calendar.confirm only), checklists, a
+    read-only term overview, read-only dashboard cards, and optional event
+    links on Stage 1 tasks.
+  - Recorded in the TD-9 record, §12. Tested with mocked responses only.
+  - No permission was activated and no user was provisioned.
+  - Developer A's review is pending. S4e has not started.
+- 2026-11-19: a consolidated review handoff for Developer A, covering S1 to S4d,
+  was prepared:
+  [`td-9-developer-a-review-handoff.md`](../development/td-9-developer-a-review-handoff.md).
+  It is documentation only: it authorizes no stage, and Developer A's review
+  is still pending.
+
 ## Completion and integration
 
 For each completed change, report the files changed, commands run, test and

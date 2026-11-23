@@ -17,6 +17,8 @@ import {
   SuperadminAccessGate,
 } from "@/components/superadmin/superadmin-access-gate";
 import { Button } from "@/components/ui/button";
+import { ActivePortalProvider, useActivePortal } from "@/context/active-portal-context";
+import { PORTAL_ROUTES } from "@/lib/portal-ids";
 import { UnauthorizedState } from "@/components/ui/data-states";
 import { getVisibleSchoolNavigationItems } from "@/config/navigation";
 import { platformCapabilityRoles } from "@/config/platform-capabilities";
@@ -25,9 +27,11 @@ import {
   superadminOverviewNavigationItem,
 } from "@/config/superadmin-navigation";
 import { ApiClientError, apiRequest } from "@/lib/api/client";
-import { isParentOnlyAccess } from "@/lib/api/parent-portal";
+import { hasParentPortalAccess, isParentOnlyAccess } from "@/lib/api/parent-portal";
 import type { PlatformAccess } from "@/lib/api/platform-types";
 import { isStudentOnlyAccess } from "@/lib/api/student-portal";
+import { isTeacherOnlyAccess } from "@/lib/api/teaching";
+import { isAcademicDeanOnlyAccess } from "@/lib/api/academic-dean";
 import { ProtectedRoute, PublicOnlyRoute } from "@/lib/auth/protected-route";
 import { PlaceholderPage } from "@/pages/placeholder-page";
 
@@ -78,6 +82,14 @@ const StaffPage = lazy(() =>
 const TeacherPortalPage = lazy(() =>
   import("@/pages/teacher-portal-page").then((module) => ({ default: module.TeacherPortalPage })),
 );
+
+function TeacherRoute() {
+  const { school } = useAuth();
+  if (!school?.permissions.includes("staff.teaching.read")) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return <TeacherPortalPage />;
+}
 const StudentsPage = lazy(() =>
   import("@/pages/students-page").then((module) => ({ default: module.StudentsPage })),
 );
@@ -156,10 +168,39 @@ function LeadershipAwareDashboard() {
 /** Portal-only accounts land on their workspace instead of the school dashboard. */
 function DashboardEntry() {
   const { school } = useAuth();
-  if (isStudentOnlyAccess(school?.permissions)) return <Navigate to="/student" replace />;
-  if (isParentOnlyAccess(school?.permissions)) return <Navigate to="/parent" replace />;
-  if (isLibraryOnlyAccess(school?.permissions)) return <Navigate to="/library" replace />;
-  if (isFinanceOnlyAccess(school?.permissions)) return <Navigate to="/finance" replace />;
+  const { activePortalId } = useActivePortal();
+  const permissions = school?.permissions ?? [];
+
+  // Existing special cases for pure portal-only accounts
+  if (isStudentOnlyAccess(permissions)) {
+    return <Navigate to="/student" replace />;
+  }
+  if (hasParentPortalAccess(permissions) || isParentOnlyAccess(permissions)) {
+    return <Navigate to="/parent" replace />;
+  }
+  if (isLibraryOnlyAccess(permissions)) {
+    return <Navigate to="/library" replace />;
+  }
+  if (isFinanceOnlyAccess(permissions)) {
+    return <Navigate to="/finance" replace />;
+  }
+  if (isTeacherOnlyAccess(permissions)) {
+    return <Navigate to="/teacher" replace />;
+  }
+  if (isAcademicDeanOnlyAccess(permissions)) {
+    return <Navigate to="/academics" replace />;
+  }
+    return <Navigate to="/teacher" replace />;
+  }
+
+  // Active portal already established for this school context
+  if (activePortalId) {
+    const route = PORTAL_ROUTES[activePortalId];
+    if (route && route !== "/dashboard") {
+      return <Navigate to={route} replace />;
+    }
+  }
+
   return <LeadershipAwareDashboard />;
 }
 const TimetablePage = lazy(() =>
@@ -246,7 +287,7 @@ const pageRoutes = [
   { href: "/finance", component: FinancePage },
   { href: "/library", component: LibraryPage },
   { href: "/staff", component: StaffPage },
-  { href: "/teacher", component: TeacherPortalPage },
+  { href: "/teacher", component: TeacherRoute },
   { href: "/timetable", component: TimetablePage },
   { href: "/reports", component: ReportsPage },
   { href: "/leadership-coordination", component: LeadershipCoordinationPage },
@@ -337,94 +378,96 @@ export function AppRouter() {
   }
 
   return (
-    <Routes>
-      <Route path="/platform" element={<Navigate to="/superadmin" replace />} />
-      <Route element={<PublicOnlyRoute />}>
-        <Route path="/login" element={<LazyRoute component={LoginPage} />} />
-      </Route>
+    <ActivePortalProvider>
+      <Routes>
+        <Route path="/platform" element={<Navigate to="/superadmin" replace />} />
+        <Route element={<PublicOnlyRoute />}>
+          <Route path="/login" element={<LazyRoute component={LoginPage} />} />
+        </Route>
 
-      <Route element={<ProtectedRoute />}>
-        <Route path="/superadmin" element={<SuperadminAccessGate />}>
-          <Route element={<SuperadminShell />}>
-            <Route
-              index
-              element={
-                <PlatformRoleRoute allowedRoles={superadminOverviewNavigationItem.allowedRoles}>
-                  <LazyRoute component={SuperadminOverviewPage} />
-                </PlatformRoleRoute>
-              }
-            />
-            {superadminNavigationItems
-              .filter((item) => item.href !== superadminOverviewNavigationItem.href)
-              .map((item) => (
-                <Route
-                  key={item.href}
-                  path={item.href.slice("/superadmin/".length)}
-                  element={
-                    <PlatformRoleRoute allowedRoles={item.allowedRoles}>
-                      {item.href === "/superadmin/schools" ? (
-                        <LazyRoute component={SuperadminSchoolsPage} />
-                      ) : item.href === "/superadmin/platform-users" ? (
-                        <LazyRoute component={PlatformUsersPage} />
-                      ) : item.href === "/superadmin/subscriptions" ? (
-                        <LazyRoute component={PlatformPlansPage} />
-                      ) : item.href === "/superadmin/audit-logs" ? (
-                        <LazyRoute component={PlatformAuditPage} />
-                      ) : item.href === "/superadmin/security" ? (
-                        <LazyRoute component={PlatformSecurityPage} />
-                      ) : item.href === "/superadmin/analytics" ? (
-                        <LazyRoute component={PlatformAnalyticsPage} />
-                      ) : item.href === "/superadmin/settings" ? (
-                        <LazyRoute component={PlatformSettingsPage} />
-                      ) : (
-                        <PlaceholderPage item={item} />
-                      )}
-                    </PlatformRoleRoute>
-                  }
-                />
-              ))}
-            <Route
-              path="schools/:schoolId"
-              element={
-                <PlatformRoleRoute allowedRoles={platformCapabilityRoles.readSchools}>
-                  <LazyRoute component={PlatformSchoolDetailsPage} />
-                </PlatformRoleRoute>
-              }
-            />
+        <Route element={<ProtectedRoute />}>
+          <Route path="/superadmin" element={<SuperadminAccessGate />}>
+            <Route element={<SuperadminShell />}>
+              <Route
+                index
+                element={
+                  <PlatformRoleRoute allowedRoles={superadminOverviewNavigationItem.allowedRoles}>
+                    <LazyRoute component={SuperadminOverviewPage} />
+                  </PlatformRoleRoute>
+                }
+              />
+              {superadminNavigationItems
+                .filter((item) => item.href !== superadminOverviewNavigationItem.href)
+                .map((item) => (
+                  <Route
+                    key={item.href}
+                    path={item.href.slice("/superadmin/".length)}
+                    element={
+                      <PlatformRoleRoute allowedRoles={item.allowedRoles}>
+                        {item.href === "/superadmin/schools" ? (
+                          <LazyRoute component={SuperadminSchoolsPage} />
+                        ) : item.href === "/superadmin/platform-users" ? (
+                          <LazyRoute component={PlatformUsersPage} />
+                        ) : item.href === "/superadmin/subscriptions" ? (
+                          <LazyRoute component={PlatformPlansPage} />
+                        ) : item.href === "/superadmin/audit-logs" ? (
+                          <LazyRoute component={PlatformAuditPage} />
+                        ) : item.href === "/superadmin/security" ? (
+                          <LazyRoute component={PlatformSecurityPage} />
+                        ) : item.href === "/superadmin/analytics" ? (
+                          <LazyRoute component={PlatformAnalyticsPage} />
+                        ) : item.href === "/superadmin/settings" ? (
+                          <LazyRoute component={PlatformSettingsPage} />
+                        ) : (
+                          <PlaceholderPage item={item} />
+                        )}
+                      </PlatformRoleRoute>
+                    }
+                  />
+                ))}
+              <Route
+                path="schools/:schoolId"
+                element={
+                  <PlatformRoleRoute allowedRoles={platformCapabilityRoles.readSchools}>
+                    <LazyRoute component={PlatformSchoolDetailsPage} />
+                  </PlatformRoleRoute>
+                }
+              />
+            </Route>
+            <Route path="*" element={<Navigate to="/superadmin" replace />} />
           </Route>
-          <Route path="*" element={<Navigate to="/superadmin" replace />} />
-        </Route>
 
-        <Route
-          element={
-            <SchoolRoleContextLoader>
-              <AppShell />
-            </SchoolRoleContextLoader>
-          }
-        >
-          <Route index element={<Navigate to="/dashboard" replace />} />
-          {pageRoutes.map(({ href, component }) => (
-            <Route key={href} path={href} element={<LazyRoute component={component} />} />
-          ))}
-          {leadershipDashboardRoutes.map((route) => (
-            <Route
-              key={route.path}
-              path={route.path}
-              element={<LeadershipDashboardRouteElement role={route.role} />}
-            />
-          ))}
           <Route
-            path="/leadership/owner-director/:section"
-            element={<LeadershipDashboardRouteElement role="school_owner_director" />}
-          />
-          {getVisibleSchoolNavigationItems(school)
-            .filter((item) => !pageRoutes.some((route) => route.href === item.href))
-            .map((item) => (
-              <Route key={item.href} path={item.href} element={<PlaceholderPage item={item} />} />
+            element={
+              <SchoolRoleContextLoader>
+                <AppShell />
+              </SchoolRoleContextLoader>
+            }
+          >
+            <Route index element={<Navigate to="/dashboard" replace />} />
+            {pageRoutes.map(({ href, component }) => (
+              <Route key={href} path={href} element={<LazyRoute component={component} />} />
             ))}
-          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+            {leadershipDashboardRoutes.map((route) => (
+              <Route
+                key={route.path}
+                path={route.path}
+                element={<LeadershipDashboardRouteElement role={route.role} />}
+              />
+            ))}
+            <Route
+              path="/leadership/owner-director/:section"
+              element={<LeadershipDashboardRouteElement role="school_owner_director" />}
+            />
+            {getVisibleSchoolNavigationItems(school)
+              .filter((item) => !pageRoutes.some((route) => route.href === item.href))
+              .map((item) => (
+                <Route key={item.href} path={item.href} element={<PlaceholderPage item={item} />} />
+              ))}
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Route>
         </Route>
-      </Route>
-    </Routes>
+      </Routes>
+    </ActivePortalProvider>
   );
 }

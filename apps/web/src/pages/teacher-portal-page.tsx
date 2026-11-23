@@ -1,11 +1,18 @@
 import { BarChart3, BookOpen, CalendarDays, CheckSquare, FileBarChart, MessagesSquare, Users } from "lucide-react";
-import { useState } from "react";
 import { useSearchParams } from "react-router";
+import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/app/auth-provider";
 import { DashboardPageHeading } from "@/components/dashboard/dashboard-primitives";
 import { SummaryCard } from "@/components/dashboard/summary-card";
 import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/data-states";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/data-states";
+import {
+  getTeacherAssessments,
+  getTeacherAttendance,
+  getTeacherClasses,
+  getTeacherStudents,
+  getTeacherTimetable,
+} from "@/lib/api/teaching";
 
 type TeacherSection =
   | "dashboard"
@@ -212,23 +219,7 @@ export function TeacherPortalPage() {
       )}
 
       {/* My Timetable Section */}
-      {activeSection === "timetable" && (
-        <section className="space-y-4">
-          <div>
-            <h3 className="text-base font-semibold">My Timetable</h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Your weekly lesson schedule.
-            </p>
-          </div>
-          <div className="rounded-lg border bg-card p-6 shadow-xs">
-            <EmptyState
-              className="min-h-96"
-              description="Your timetable will appear here once you are assigned to classes."
-              title="No timetable available"
-            />
-          </div>
-        </section>
-      )}
+      {activeSection === "timetable" && <MyTimetableSection schoolId={school?.id ?? ""} />}
 
       {/* My Tasks & Reminders Section */}
       {activeSection === "tasks" && (
@@ -269,35 +260,7 @@ export function TeacherPortalPage() {
       )}
 
       {/* My Classes Section */}
-      {activeSection === "classes" && (
-        <section className="space-y-4">
-          <div>
-            <h3 className="text-base font-semibold">My Classes</h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Classes and streams you are assigned to teach. View class rosters, student details,
-              and teaching statistics.
-            </p>
-          </div>
-          <div className="rounded-lg border bg-card p-6 shadow-xs">
-            <EmptyState
-              className="min-h-96"
-              description="You have not been assigned to any classes yet. Once assigned, you'll see class details, student rosters, and engagement metrics."
-              title="No classes assigned"
-            />
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <div className="rounded-lg border bg-card p-4 shadow-xs">
-              <h4 className="font-semibold text-sm">Class Management</h4>
-              <ul className="mt-3 space-y-2 text-sm text-muted-foreground">
-                <li>• View class roster and student lists</li>
-                <li>• Track attendance by class</li>
-                <li>• View class performance trends</li>
-                <li>• Manage class-specific notices</li>
-              </ul>
-            </div>
-          </div>
-        </section>
-      )}
+      {activeSection === "classes" && <MyClassesSection schoolId={school?.id ?? ""} />}
 
       {/* My Subjects Section */}
       {activeSection === "subjects" && (
@@ -380,61 +343,13 @@ export function TeacherPortalPage() {
       )}
 
       {/* My Students Section */}
-      {activeSection === "students" && (
-        <section className="space-y-4">
-          <div>
-            <h3 className="text-base font-semibold">My Students</h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Student lists from your assigned classes.
-            </p>
-          </div>
-          <div className="rounded-lg border bg-card p-6 shadow-xs">
-            <EmptyState
-              className="min-h-96"
-              description="Your student list will appear once you are assigned to classes."
-              title="No students assigned"
-            />
-          </div>
-        </section>
-      )}
+      {activeSection === "students" && <MyStudentsSection schoolId={school?.id ?? ""} />}
 
       {/* Student Attendance Section */}
-      {activeSection === "attendance" && (
-        <section className="space-y-4">
-          <div>
-            <h3 className="text-base font-semibold">Student Attendance</h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Mark and track student attendance.
-            </p>
-          </div>
-          <div className="rounded-lg border bg-card p-6 shadow-xs">
-            <EmptyState
-              className="min-h-96"
-              description="Attendance marking will be available once classes are assigned."
-              title="No attendance records"
-            />
-          </div>
-        </section>
-      )}
+      {activeSection === "attendance" && <MyAttendanceSection schoolId={school?.id ?? ""} />}
 
       {/* Marks Entry Section */}
-      {activeSection === "marks" && (
-        <section className="space-y-4">
-          <div>
-            <h3 className="text-base font-semibold">Marks Entry</h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Enter and submit student marks and grades.
-            </p>
-          </div>
-          <div className="rounded-lg border bg-card p-6 shadow-xs">
-            <EmptyState
-              className="min-h-96"
-              description="Marks entry will be available when assessments are created."
-              title="No marks to enter"
-            />
-          </div>
-        </section>
-      )}
+      {activeSection === "marks" && <MyMarksSection schoolId={school?.id ?? ""} />}
 
       {/* Assessments Section */}
       {activeSection === "assessments" && (
@@ -2084,7 +1999,7 @@ export function TeacherPortalPage() {
               item={{
                 title: "Active Cases",
                 description: "Students being monitored",
-                icon: User,
+                icon: Users,
                 value: "0",
                 subtext: "None active",
               }}
@@ -2431,5 +2346,501 @@ export function TeacherPortalPage() {
         </section>
       )}
     </div>
+  );
+}
+
+function MyStudentsSection({ schoolId }: { schoolId: string }) {
+  const { data: students, isLoading, error } = useQuery({
+    queryKey: ["teacher-students", schoolId],
+    queryFn: () => getTeacherStudents(schoolId),
+    enabled: !!schoolId,
+  });
+
+  if (isLoading) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">My Students</h3>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <LoadingState message="Loading students..." />
+        </div>
+      </section>
+    );
+  }
+
+  if (error) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">My Students</h3>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <ErrorState message={error instanceof Error ? error.message : "Failed to load students"} />
+        </div>
+      </section>
+    );
+  }
+
+  if (!students || students.length === 0) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">My Students</h3>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <EmptyState
+            className="min-h-96"
+            description="Once you are assigned to classes with enrolled students, they will appear here."
+            title="No students yet"
+          />
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="space-y-4">
+      <div>
+        <h3 className="text-base font-semibold">My Students</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {students.length} student{students.length !== 1 ? "s" : ""} across your classes
+        </p>
+      </div>
+
+      <div className="rounded-lg border bg-card p-6 shadow-xs overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b">
+              <th className="text-left py-3 px-4 font-semibold">Admission No.</th>
+              <th className="text-left py-3 px-4 font-semibold">Name</th>
+              <th className="text-left py-3 px-4 font-semibold">Class</th>
+              <th className="text-left py-3 px-4 font-semibold">Status</th>
+              <th className="text-left py-3 px-4 font-semibold">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {students.map((student) => (
+              <tr key={student.id} className="border-b hover:bg-muted/50">
+                <td className="py-3 px-4">{student.admissionNumber}</td>
+                <td className="py-3 px-4">{student.givenName} {student.familyName}</td>
+                <td className="py-3 px-4">{student.className}</td>
+                <td className="py-3 px-4">
+                  <span className="inline-block px-2 py-1 rounded text-xs bg-emerald-100 text-emerald-800">
+                    {student.status}
+                  </span>
+                </td>
+                <td className="py-3 px-4">
+                  <Button size="sm" variant="ghost" className="text-xs">
+                    View Profile
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function MyClassesSection({ schoolId }: { schoolId: string }) {
+  const { data: classes, isLoading, error } = useQuery({
+    queryKey: ["teacher-classes", schoolId],
+    queryFn: () => getTeacherClasses(schoolId),
+    enabled: !!schoolId,
+  });
+
+  if (isLoading) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">My Classes</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Classes and streams you are assigned to teach.
+          </p>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <LoadingState message="Loading classes..." />
+        </div>
+      </section>
+    );
+  }
+
+  if (error) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">My Classes</h3>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <ErrorState message={error instanceof Error ? error.message : "Failed to load classes"} />
+        </div>
+      </section>
+    );
+  }
+
+  if (!classes || classes.length === 0) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">My Classes</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Classes and streams you are assigned to teach.
+          </p>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <EmptyState
+            className="min-h-96"
+            description="You have not been assigned to any classes yet. Once assigned, you'll see class details, student rosters, and engagement metrics."
+            title="No classes assigned"
+          />
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="space-y-4">
+      <div>
+        <h3 className="text-base font-semibold">My Classes</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {classes.length} class{classes.length !== 1 ? "es" : ""} assigned to you
+        </p>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {classes.map((cls) => (
+          <div
+            key={cls.id}
+            className="rounded-lg border bg-card p-4 shadow-xs hover:shadow-md transition-shadow cursor-pointer"
+          >
+            <div className="space-y-3">
+              <div>
+                <h4 className="font-semibold">{cls.name}</h4>
+                <p className="text-xs text-muted-foreground">
+                  {cls.academicYearName} • Code: {cls.classCode}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 text-sm">
+                <Users className="w-4 h-4 text-muted-foreground" />
+                <span>{cls.studentCount} students</span>
+              </div>
+
+              {cls.subjects.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground">Subjects:</p>
+                  <div className="flex flex-wrap gap-1">
+                    {cls.subjects.map((subj) => (
+                      <span
+                        key={subj.id}
+                        className="inline-block px-2 py-1 rounded bg-primary/10 text-xs text-primary"
+                      >
+                        {subj.name}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-2">
+                <Button size="sm" variant="outline" className="text-xs">
+                  View Students
+                </Button>
+                <Button size="sm" variant="ghost" className="text-xs">
+                  Manage
+                </Button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function MyTimetableSection({ schoolId }: { schoolId: string }) {
+  const { data: lessons, isLoading, error } = useQuery({
+    queryKey: ["teacher-timetable", schoolId],
+    queryFn: () => getTeacherTimetable(schoolId),
+    enabled: !!schoolId,
+  });
+
+  if (isLoading) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">My Timetable</h3>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <LoadingState message="Loading timetable..." />
+        </div>
+      </section>
+    );
+  }
+
+  if (error) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">My Timetable</h3>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <ErrorState message={error instanceof Error ? error.message : "Failed to load timetable"} />
+        </div>
+      </section>
+    );
+  }
+
+  if (!lessons || lessons.length === 0) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">My Timetable</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Your weekly lesson schedule.
+          </p>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <EmptyState
+            className="min-h-96"
+            description="Your timetable will appear here once you are assigned to classes and timetable periods."
+            title="No timetable available"
+          />
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="space-y-4">
+      <div>
+        <h3 className="text-base font-semibold">My Timetable</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {lessons.length} scheduled lesson{lessons.length !== 1 ? "s" : ""} this week
+        </p>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {lessons.map((lesson) => (
+          <div key={lesson.id} className="rounded-lg border bg-card p-4 shadow-xs space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-sm text-primary">{lesson.weekday}</span>
+              <span className="text-xs text-muted-foreground">
+                {lesson.startsAt} – {lesson.endsAt}
+              </span>
+            </div>
+            <div className="space-y-1">
+              <p className="text-sm font-medium">{lesson.className}</p>
+              <p className="text-xs text-muted-foreground">{lesson.subjectName}</p>
+              {lesson.roomName && (
+                <p className="text-xs text-muted-foreground">Room: {lesson.roomName}</p>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function MyAttendanceSection({ schoolId }: { schoolId: string }) {
+  const { data: registers, isLoading, error } = useQuery({
+    queryKey: ["teacher-attendance", schoolId],
+    queryFn: () => getTeacherAttendance(schoolId),
+    enabled: !!schoolId,
+  });
+
+  if (isLoading) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">Student Attendance</h3>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <LoadingState message="Loading attendance records..." />
+        </div>
+      </section>
+    );
+  }
+
+  if (error) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">Student Attendance</h3>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <ErrorState message={error instanceof Error ? error.message : "Failed to load attendance"} />
+        </div>
+      </section>
+    );
+  }
+
+  if (!registers || registers.length === 0) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">Student Attendance</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Mark and track student attendance.
+          </p>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <EmptyState
+            className="min-h-96"
+            description="Attendance registers for your assigned classes will appear here."
+            title="No attendance records"
+          />
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="space-y-4">
+      <div>
+        <h3 className="text-base font-semibold">Student Attendance</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {registers.length} attendance register{registers.length !== 1 ? "s" : ""}
+        </p>
+      </div>
+
+      <div className="rounded-lg border bg-card p-6 shadow-xs overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b">
+              <th className="text-left py-3 px-4 font-semibold">Date</th>
+              <th className="text-left py-3 px-4 font-semibold">Class</th>
+              <th className="text-left py-3 px-4 font-semibold">Status</th>
+              <th className="text-left py-3 px-4 font-semibold">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {registers.map((reg) => (
+              <tr key={reg.id} className="border-b hover:bg-muted/50">
+                <td className="py-3 px-4">{reg.date}</td>
+                <td className="py-3 px-4 font-medium">{reg.className}</td>
+                <td className="py-3 px-4">
+                  <span
+                    className={`inline-block px-2 py-1 rounded text-xs ${
+                      reg.status === "FINALIZED"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {reg.status}
+                  </span>
+                </td>
+                <td className="py-3 px-4">
+                  <Button size="sm" variant="ghost" className="text-xs">
+                    {reg.status === "FINALIZED" ? "View Register" : "Mark Attendance"}
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function MyMarksSection({ schoolId }: { schoolId: string }) {
+  const { data: assessments, isLoading, error } = useQuery({
+    queryKey: ["teacher-assessments", schoolId],
+    queryFn: () => getTeacherAssessments(schoolId),
+    enabled: !!schoolId,
+  });
+
+  if (isLoading) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">Marks Entry</h3>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <LoadingState message="Loading assessments..." />
+        </div>
+      </section>
+    );
+  }
+
+  if (error) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">Marks Entry</h3>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <ErrorState message={error instanceof Error ? error.message : "Failed to load assessments"} />
+        </div>
+      </section>
+    );
+  }
+
+  if (!assessments || assessments.length === 0) {
+    return (
+      <section className="space-y-4">
+        <div>
+          <h3 className="text-base font-semibold">Marks Entry</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Enter and submit student marks and grades.
+          </p>
+        </div>
+        <div className="rounded-lg border bg-card p-6 shadow-xs">
+          <EmptyState
+            className="min-h-96"
+            description="Assessments created for your assigned classes and subjects will appear here."
+            title="No marks to enter"
+          />
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="space-y-4">
+      <div>
+        <h3 className="text-base font-semibold">Marks Entry</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {assessments.length} assessment{assessments.length !== 1 ? "s" : ""} available for grading
+        </p>
+      </div>
+
+      <div className="rounded-lg border bg-card p-6 shadow-xs overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b">
+              <th className="text-left py-3 px-4 font-semibold">Assessment Title</th>
+              <th className="text-left py-3 px-4 font-semibold">Class</th>
+              <th className="text-left py-3 px-4 font-semibold">Subject</th>
+              <th className="text-left py-3 px-4 font-semibold">Status</th>
+              <th className="text-left py-3 px-4 font-semibold">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {assessments.map((a) => (
+              <tr key={a.id} className="border-b hover:bg-muted/50">
+                <td className="py-3 px-4 font-medium">{a.title}</td>
+                <td className="py-3 px-4">{a.className}</td>
+                <td className="py-3 px-4">{a.subjectName}</td>
+                <td className="py-3 px-4">
+                  <span className="inline-block px-2 py-1 rounded text-xs bg-slate-100 text-slate-800">
+                    {a.status}
+                  </span>
+                </td>
+                <td className="py-3 px-4">
+                  <Button size="sm" variant="default" className="text-xs">
+                    Enter Marks
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }

@@ -49,7 +49,8 @@ export class AdmissionsStoreError extends Error {
       | "IDEMPOTENCY_KEY_REUSED"
       | "CONCURRENT_CHANGE"
       | "ADMISSION_NUMBER_EXHAUSTED"
-      | "CONTACT_REQUIRED",
+      | "CONTACT_REQUIRED"
+      | "SELF_APPROVAL_NOT_ALLOWED",
     message: string,
   ) {
     super(message);
@@ -821,6 +822,18 @@ export class PrismaAdmissionsStore implements AdmissionsStore {
           (input.action === "reject" && !sourceReview && !destinationRejection)
         ) {
           throw invalidTransition("This transfer cannot be reviewed in its current state.");
+        }
+        // TD-9 Stage 2 (system-owner decision, 2026-11-19): separation of duties. The person who
+        // initiated an outgoing transfer cannot approve it, whatever permissions they hold.
+        if (
+          input.action === "approve" &&
+          transfer.type === "INTER_SCHOOL" &&
+          transfer.createdByUserId === input.actorUserId
+        ) {
+          throw new AdmissionsStoreError(
+            "SELF_APPROVAL_NOT_ALLOWED",
+            "The person who initiated this outgoing transfer cannot approve it.",
+          );
         }
         const status = input.action === "approve" ? "APPROVED" : "REJECTED";
         const updated = await tx.studentTransfer.update({

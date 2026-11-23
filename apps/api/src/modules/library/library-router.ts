@@ -1,6 +1,7 @@
 import { type Request, type RequestHandler, type Response, Router } from "express";
 import { z } from "zod";
 import type { AppConfig } from "../../config/env.js";
+import type { PrismaClient } from "@elimara/database";
 import { ApiError } from "../../http/errors/api-error.js";
 import { validateRequest } from "../../http/middleware/validate-request.js";
 import {
@@ -8,6 +9,7 @@ import {
   requireCsrf,
   requireSchoolPermission,
 } from "../identity/auth-middleware.js";
+import { requirePortalAccess } from "../portal-entitlements/index.js";
 import type { AuthService } from "../identity/auth-service.js";
 import type { LibraryService } from "./library-service.js";
 
@@ -122,14 +124,17 @@ export function createLibraryRouter(
   service: LibraryService,
   authService: AuthService,
   config: AppConfig,
+  prisma: PrismaClient,
 ): Router {
   const router = Router();
   const authenticate = requireAuthentication(authService, config);
   const csrf = requireCsrf(config);
+  const portalAccess = requirePortalAccess(prisma, "LIBRARIAN");
 
   router.get(
     "/schools/:schoolId/library/categories",
     authenticate,
+    portalAccess,
     validateRequest({ params: schoolParams, query: categoryQuery }),
     requireSchoolPermission(authService, permissions.catalogRead),
     route(async (request, response) => {
@@ -145,6 +150,7 @@ export function createLibraryRouter(
   router.post(
     "/schools/:schoolId/library/categories",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: schoolParams, body: categoryBody }),
     requireSchoolPermission(authService, permissions.catalogManage),
@@ -160,6 +166,7 @@ export function createLibraryRouter(
   router.post(
     "/schools/:schoolId/library/categories/:categoryId/archive",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: categoryParams }),
     requireSchoolPermission(authService, permissions.catalogManage),
@@ -175,6 +182,7 @@ export function createLibraryRouter(
   router.get(
     "/schools/:schoolId/library/catalog/items",
     authenticate,
+    portalAccess,
     validateRequest({ params: schoolParams, query: itemQuery }),
     requireSchoolPermission(authService, permissions.catalogRead),
     route(async (request, response) => {
@@ -187,6 +195,7 @@ export function createLibraryRouter(
   router.post(
     "/schools/:schoolId/library/catalog/items",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: schoolParams, body: createItemBody }),
     requireSchoolPermission(authService, permissions.catalogManage),
@@ -202,6 +211,7 @@ export function createLibraryRouter(
   router.get(
     "/schools/:schoolId/library/catalog/items/:itemId",
     authenticate,
+    portalAccess,
     validateRequest({ params: itemParams }),
     requireSchoolPermission(authService, permissions.catalogRead),
     route(async (request, response) => {
@@ -213,6 +223,7 @@ export function createLibraryRouter(
   router.patch(
     "/schools/:schoolId/library/catalog/items/:itemId",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: itemParams, body: updateItemBody }),
     requireSchoolPermission(authService, permissions.catalogManage),
@@ -229,6 +240,7 @@ export function createLibraryRouter(
   router.post(
     "/schools/:schoolId/library/catalog/items/:itemId/archive",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: itemParams }),
     requireSchoolPermission(authService, permissions.catalogManage),
@@ -241,6 +253,7 @@ export function createLibraryRouter(
   router.get(
     "/schools/:schoolId/library/catalog/items/:itemId/copies",
     authenticate,
+    portalAccess,
     validateRequest({ params: itemParams, query: pageQuery }),
     requireSchoolPermission(authService, permissions.catalogRead),
     route(async (request, response) => {
@@ -253,6 +266,7 @@ export function createLibraryRouter(
   router.post(
     "/schools/:schoolId/library/catalog/items/:itemId/copies",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: itemParams }),
     requireSchoolPermission(authService, permissions.catalogManage),
@@ -268,6 +282,7 @@ export function createLibraryRouter(
   router.post(
     "/schools/:schoolId/library/catalog/items/:itemId/copies/:copyId/archive",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: copyParams }),
     requireSchoolPermission(authService, permissions.catalogManage),
@@ -284,6 +299,7 @@ export function createLibraryRouter(
   router.get(
     "/schools/:schoolId/library/policy",
     authenticate,
+    portalAccess,
     validateRequest({ params: schoolParams }),
     requireSchoolPermission(authService, permissions.policyManage),
     route(async (request, response) => {
@@ -294,6 +310,7 @@ export function createLibraryRouter(
   router.put(
     "/schools/:schoolId/library/policy",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: schoolParams, body: policyBody }),
     requireSchoolPermission(authService, permissions.policyManage),
@@ -309,6 +326,7 @@ export function createLibraryRouter(
   router.get(
     "/schools/:schoolId/library/loans",
     authenticate,
+    portalAccess,
     validateRequest({ params: schoolParams, query: loanQuery }),
     requireSchoolPermission(authService, permissions.loansRead),
     route(async (request, response) => {
@@ -321,6 +339,7 @@ export function createLibraryRouter(
   router.post(
     "/schools/:schoolId/library/loans",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: schoolParams, body: checkoutBody }),
     requireSchoolPermission(authService, permissions.loansManage),
@@ -336,6 +355,7 @@ export function createLibraryRouter(
   router.post(
     "/schools/:schoolId/library/loans/:loanId/return",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: loanParams }),
     requireSchoolPermission(authService, permissions.loansManage),
@@ -351,6 +371,7 @@ export function createLibraryRouter(
   router.post(
     "/schools/:schoolId/library/loans/:loanId/renew",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: loanParams }),
     requireSchoolPermission(authService, permissions.loansManage),
@@ -366,6 +387,7 @@ export function createLibraryRouter(
   router.get(
     "/schools/:schoolId/library/reservations",
     authenticate,
+    portalAccess,
     validateRequest({ params: schoolParams, query: reservationQuery }),
     requireSchoolPermission(authService, permissions.reservationsRead),
     route(async (request, response) => {
@@ -381,6 +403,7 @@ export function createLibraryRouter(
   router.post(
     "/schools/:schoolId/library/reservations",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: schoolParams, body: reservationBody }),
     requireSchoolPermission(authService, permissions.reservationsManage),
@@ -396,6 +419,7 @@ export function createLibraryRouter(
   router.post(
     "/schools/:schoolId/library/reservations/:reservationId/cancel",
     authenticate,
+    portalAccess,
     csrf,
     validateRequest({ params: reservationParams }),
     requireSchoolPermission(authService, permissions.reservationsManage),
@@ -411,6 +435,7 @@ export function createLibraryRouter(
   router.get(
     "/schools/:schoolId/library/reports/loans",
     authenticate,
+    portalAccess,
     validateRequest({ params: schoolParams, query: reportQuery }),
     requireSchoolPermission(authService, permissions.reportsRead),
     route(async (request, response) => {
