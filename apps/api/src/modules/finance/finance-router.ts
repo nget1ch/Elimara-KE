@@ -170,7 +170,6 @@ export function createFinanceRouter(
     "/schools/:schoolId/finance/fee-structures",
     authenticate,
     portalAccess,
-    portalAccess,
     validateRequest({ params: schoolParams, query: pageQuery }),
     requireSchoolPermission(authService, permissions.feeRead),
     route(async (request, response) => {

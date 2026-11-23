@@ -27,5 +27,41 @@ export function createMockPrismaForPortalTests(): PrismaClient {
         },
       ],
     } as any,
+    schoolPortalEntitlementOverride: {
+      findFirst: async () => null,
+    } as any,
+    school: {
+      findUnique: async () => ({
+        id: "school-id",
+        name: "Test School",
+        subscriptions: [
+          {
+            id: "sub-id",
+            planId: "plan-id",
+            status: "ACTIVE",
+            startedOn: new Date().toISOString().split("T")[0],
+          },
+        ],
+      }),
+    } as any,
+    subscriptionPlan: {
+      findUnique: async () => ({
+        id: "plan-id",
+        name: "Test Plan",
+        portalEntitlements: {
+          FINANCE: true,
+          TEACHER: true,
+          HEADTEACHER: true,
+          DEPUTY_HEADTEACHER: true,
+          SCHOOL_ADMIN: true,
+          LIBRARIAN: true,
+          PARENT: true,
+          DIRECTOR: true,
+          ACADEMICS: false,
+          REGISTRAR: false,
+          HR: false,
+        },
+      }),
+    } as any,
   } as any as PrismaClient;
 }
