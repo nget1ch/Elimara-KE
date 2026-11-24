@@ -5,9 +5,10 @@ import { PortalAccessEnforcer } from "../portal-entitlements/portal-access-enfor
 import type { AuthService } from "../identity/auth-service.js";
 
 /**
- * Leadership Portal Middleware: Accept HEADTEACHER or DEPUTY_HEADTEACHER
- * Both roles access the same leadership portal routes with different permissions.
- * Individual route permission middleware enforce role-specific actions.
+ * Leadership Portal Middleware: Role-specific portal enforcement
+ * - HEADTEACHER users require ONLY HEADTEACHER portal (no fallback to DEPUTY)
+ * - DEPUTY_HEADTEACHER users require ONLY DEPUTY_HEADTEACHER portal (no fallback to HEADTEACHER)
+ * - Individual route permission middleware enforce role-specific actions
  *
  * Usage: router.get("/...", authenticate, leadershipPortal, handler);
  */
@@ -33,25 +34,24 @@ export function requireLeadershipPortalAccess(
         throw new ApiError(403, "NO_SCHOOL_ACCESS", "No access to this school.");
       }
 
-      // Check if user has any leadership role (HEADTEACHER or DEPUTY_HEADTEACHER)
+      // Determine user's specific leadership role
       const leadershipRoles = schoolContext.leadershipRoleKeys || [];
-      const hasLeadershipRole =
-        leadershipRoles.includes("principal_headteacher") ||
-        leadershipRoles.includes("deputy_headteacher");
+      const isHeadteacher = leadershipRoles.includes("principal_headteacher");
+      const isDeputyHeadteacher = leadershipRoles.includes("deputy_headteacher");
 
-      if (!hasLeadershipRole) {
-        // User has neither leadership role - deny access
+      // Reject users without either role
+      if (!isHeadteacher && !isDeputyHeadteacher) {
         throw new ApiError(403, "PORTAL_ACCESS_DENIED", "Access to this portal is not available.");
       }
 
-      // For users with leadership roles, check portal entitlements
-      const enforcer = new PortalAccessEnforcer(prisma);
+      // Determine which portal to check based on the user's role (strict, no fallback)
+      const portalToCheck: "HEADTEACHER" | "DEPUTY_HEADTEACHER" = isHeadteacher
+        ? "HEADTEACHER"
+        : "DEPUTY_HEADTEACHER";
 
-      // Try HEADTEACHER first, then DEPUTY_HEADTEACHER
-      let result = await enforcer.checkPortalAccess(auth.user.id, schoolId, "HEADTEACHER");
-      if (!result.allowed) {
-        result = await enforcer.checkPortalAccess(auth.user.id, schoolId, "DEPUTY_HEADTEACHER");
-      }
+      // Check ONLY the portal corresponding to this user's role
+      const enforcer = new PortalAccessEnforcer(prisma);
+      const result = await enforcer.checkPortalAccess(auth.user.id, schoolId, portalToCheck);
 
       if (!result.allowed) {
         throw new ApiError(403, "PORTAL_ACCESS_DENIED", "Access to this portal is not available.");

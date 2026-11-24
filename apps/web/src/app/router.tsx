@@ -68,7 +68,7 @@ const CalendarPage = lazy(() =>
 const LeadershipCoordinationPage = lazy(() =>
   import("@/pages/leadership-coordination-page").then((module) => ({
     default: module.LeadershipCoordinationPage,
-  })),
+)),
 );
 const ReportsPage = lazy(() =>
   import("@/pages/reports-page").then((module) => ({ default: module.ReportsPage })),
@@ -87,7 +87,7 @@ function TeacherRoute() {
   const { school } = useAuth();
   if (!school?.permissions.includes("staff.teaching.read")) {
     return <Navigate to="/dashboard" replace />;
-  }
+
   return <TeacherPortalPage />;
 }
 const StudentsPage = lazy(() =>
@@ -96,23 +96,23 @@ const StudentsPage = lazy(() =>
 const RegistrarDashboardPage = lazy(() =>
   import("@/pages/registrar-dashboard").then((module) => ({
     default: module.RegistrarDashboardPage,
-  })),
+)),
 );
 const StudentTransfersPage = lazy(() =>
   import("@/pages/student-transfers-page").then((module) => ({
     default: module.StudentTransfersPage,
-  })),
+)),
 );
 const StudentPortalPage = lazy(() =>
   import("@/pages/student-portal-page").then((module) => ({
     default: module.StudentPortalPage,
-  })),
+)),
 );
 
 const ParentPortalPage = lazy(() =>
   import("@/pages/parent-portal-page").then((module) => ({
     default: module.ParentPortalPage,
-  })),
+)),
 );
 
 /** An account whose permissions are all Library permissions works only in the Library. */
@@ -149,6 +149,7 @@ export function isFinanceOnlyAccess(permissions: readonly string[] | undefined):
  * the role context resolves — so regular staff see the dashboard without waiting for /access.
  */
 function LeadershipAwareDashboard() {
+
   const roleContext = useSchoolRoleContext();
   const navigate = useNavigate();
 
@@ -159,6 +160,21 @@ function LeadershipAwareDashboard() {
       void navigate(leadershipLanding, { replace: true });
     }
   }, [roleContext, navigate]);
+
+  // Render the standard dashboard immediately; leadership users will be redirected once
+  // the role context resolves. This avoids a blocking loading state for regular staff.
+  return <DashboardPage />;
+}
+
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (roleContext.status === "loading") return;
+    const leadershipLanding = getLeadershipLandingPath(roleContext);
+    if (leadershipLanding) {
+      void navigate(leadershipLanding, { replace: true });
+  
+, [roleContext, navigate]);
 
   // Render the standard dashboard immediately; leadership users will be redirected once
   // the role context resolves. This avoids a blocking loading state for regular staff.
@@ -190,16 +206,17 @@ function DashboardEntry() {
   if (isAcademicDeanOnlyAccess(permissions)) {
     return <Navigate to="/academics" replace />;
   }
-    return <Navigate to="/teacher" replace />;
-  }
+  // fallback for unrecognized portal-only access
+  return <Navigate to="/teacher" replace />;
+}
 
   // Active portal already established for this school context
   if (activePortalId) {
     const route = PORTAL_ROUTES[activePortalId];
     if (route && route !== "/dashboard") {
       return <Navigate to={route} replace />;
-    }
-  }
+  
+
 
   return <LeadershipAwareDashboard />;
 }
@@ -209,47 +226,47 @@ const TimetablePage = lazy(() =>
 const PlatformAnalyticsPage = lazy(() =>
   import("@/pages/superadmin/platform-analytics-page").then((module) => ({
     default: module.PlatformAnalyticsPage,
-  })),
+)),
 );
 const PlatformAuditPage = lazy(() =>
   import("@/pages/superadmin/platform-audit-page").then((module) => ({
     default: module.PlatformAuditPage,
-  })),
+)),
 );
 const PlatformPlansPage = lazy(() =>
   import("@/pages/superadmin/platform-plans-page").then((module) => ({
     default: module.PlatformPlansPage,
-  })),
+)),
 );
 const PlatformSchoolDetailsPage = lazy(() =>
   import("@/pages/superadmin/platform-school-details-page").then((module) => ({
     default: module.PlatformSchoolDetailsPage,
-  })),
+)),
 );
 const PlatformSecurityPage = lazy(() =>
   import("@/pages/superadmin/platform-security-page").then((module) => ({
     default: module.PlatformSecurityPage,
-  })),
+)),
 );
 const PlatformSettingsPage = lazy(() =>
   import("@/pages/superadmin/platform-settings-page").then((module) => ({
     default: module.PlatformSettingsPage,
-  })),
+)),
 );
 const PlatformUsersPage = lazy(() =>
   import("@/pages/superadmin/platform-users-page").then((module) => ({
     default: module.PlatformUsersPage,
-  })),
+)),
 );
 const SuperadminOverviewPage = lazy(() =>
   import("@/pages/superadmin/superadmin-overview-page").then((module) => ({
     default: module.SuperadminOverviewPage,
-  })),
+)),
 );
 const SuperadminSchoolsPage = lazy(() =>
   import("@/pages/superadmin/superadmin-schools-page").then((module) => ({
     default: module.SuperadminSchoolsPage,
-  })),
+)),
 );
 
 function LazyRoute({ component: Page }: { component: ComponentType }) {
@@ -264,7 +281,7 @@ function LazyRoute({ component: Page }: { component: ComponentType }) {
         >
           Loading page...
         </div>
-      }
+    
     >
       <Page />
     </Suspense>
@@ -307,7 +324,7 @@ function WorkspaceSelection() {
         />
       </main>
     );
-  }
+
 
   return (
     <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-4 p-6">
@@ -331,7 +348,7 @@ function NoSchoolWorkspaceEntry() {
     queryKey: ["platform-access"],
     queryFn: ({ signal }) => apiRequest<{ data: PlatformAccess }>("/platform/access", { signal }),
     retry: false,
-  });
+);
   const requiresMfa =
     platformAccess.error instanceof ApiClientError &&
     platformAccess.error.code === "PLATFORM_MFA_REQUIRED";
@@ -342,7 +359,7 @@ function NoSchoolWorkspaceEntry() {
         Checking platform access...
       </main>
     );
-  }
+
   if (platformAccess.isSuccess || requiresMfa) return <Navigate to="/superadmin" replace />;
   if (
     platformAccess.error instanceof ApiClientError &&
@@ -350,7 +367,7 @@ function NoSchoolWorkspaceEntry() {
     platformAccess.error.code === "FORBIDDEN"
   ) {
     return <WorkspaceSelection />;
-  }
+
 
   return (
     <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center gap-4 p-6 text-center">
@@ -371,11 +388,11 @@ export function AppRouter() {
 
   if (loading) {
     return <main className="p-8 text-sm text-muted-foreground">Checking your session...</main>;
-  }
+
   if (!user && pathname !== "/login") return <Navigate to="/login" replace />;
   if (user && !school && !pathname.startsWith("/superadmin") && pathname !== "/platform") {
     return schools.length === 0 ? <NoSchoolWorkspaceEntry /> : <WorkspaceSelection />;
-  }
+
 
   return (
     <ActivePortalProvider>
@@ -394,7 +411,7 @@ export function AppRouter() {
                   <PlatformRoleRoute allowedRoles={superadminOverviewNavigationItem.allowedRoles}>
                     <LazyRoute component={SuperadminOverviewPage} />
                   </PlatformRoleRoute>
-                }
+              
               />
               {superadminNavigationItems
                 .filter((item) => item.href !== superadminOverviewNavigationItem.href)
@@ -422,7 +439,7 @@ export function AppRouter() {
                           <PlaceholderPage item={item} />
                         )}
                       </PlatformRoleRoute>
-                    }
+                  
                   />
                 ))}
               <Route
@@ -431,7 +448,7 @@ export function AppRouter() {
                   <PlatformRoleRoute allowedRoles={platformCapabilityRoles.readSchools}>
                     <LazyRoute component={PlatformSchoolDetailsPage} />
                   </PlatformRoleRoute>
-                }
+              
               />
             </Route>
             <Route path="*" element={<Navigate to="/superadmin" replace />} />
@@ -442,7 +459,7 @@ export function AppRouter() {
               <SchoolRoleContextLoader>
                 <AppShell />
               </SchoolRoleContextLoader>
-            }
+          
           >
             <Route index element={<Navigate to="/dashboard" replace />} />
             {pageRoutes.map(({ href, component }) => (
