@@ -151,7 +151,7 @@ export function isFinanceOnlyAccess(permissions: readonly string[] | undefined):
 function LeadershipAwareDashboard() {
 
   const roleContext = useSchoolRoleContext();
-  const navigate = useNavigate();
+
 
   useEffect(() => {
     if (roleContext.status === "loading") return;
@@ -166,7 +166,7 @@ function LeadershipAwareDashboard() {
   return <DashboardPage />;
 }
 
-  const navigate = useNavigate();
+
 
   useEffect(() => {
     if (roleContext.status === "loading") return;
