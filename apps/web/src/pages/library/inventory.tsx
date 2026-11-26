@@ -1,8 +1,8 @@
 // apps/web/src/pages/library/inventory.tsx
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { BookOpen, XCircle, CheckCircle, AlertTriangle } from "lucide-react";
+import { BookOpen } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { libraryApi } from "@/lib/libraryApi";
 
@@ -24,7 +24,14 @@ export default function LibraryInventory() {
     if (!canView) return;
     libraryApi.getCopies()
       .then(res => {
-        setCopies(res.data as unknown as CopyItem[]);
+        setCopies(
+          res.map((copy) => ({
+            id: copy.id,
+            bookTitle: copy.bookId,
+            location: copy.location ?? "Unassigned",
+            status: copy.status,
+          })),
+        );
         setLoading(false);
       })
       .catch(err => {

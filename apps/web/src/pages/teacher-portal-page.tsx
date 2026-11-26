@@ -1,5 +1,5 @@
 import { BarChart3, BookOpen, CalendarDays, CheckSquare, FileBarChart, MessagesSquare, Users } from "lucide-react";
-import { useSearchParams } from "react-router";
+import { Navigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/app/auth-provider";
 import { DashboardPageHeading } from "@/components/dashboard/dashboard-primitives";
@@ -101,14 +101,7 @@ export function TeacherPortalPage() {
       : "dashboard";
 
   if (!canTeach) {
-    return (
-      <div className="mx-auto max-w-3xl rounded-xl border p-8">
-        <EmptyState
-          description="Teacher access is not available for your account."
-          title="Teacher portal unavailable"
-        />
-      </div>
-    );
+    return <Navigate to="/dashboard" replace />;
   }
 
   return (

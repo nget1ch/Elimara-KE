@@ -1,7 +1,6 @@
 // apps/web/src/pages/library/catalogue.tsx
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { BookOpen, Search } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
@@ -27,7 +26,7 @@ export default function LibraryCatalogue() {
     if (!canView) return;
     libraryApi.getBooks()
       .then(res => {
-        setBooks(res.data as unknown as BookItem[]);
+        setBooks(res);
         setLoading(false);
       })
       .catch(err => {
@@ -48,18 +47,18 @@ export default function LibraryCatalogue() {
       <header className="mb-8 flex items-center justify-between">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Book Catalogue</h1>
         {canEdit && (
-          <Button variant="primary" className="text-indigo-600 border-indigo-600">
+          <Button variant="default" className="text-indigo-600 border-indigo-600">
             Add New Book
           </Button>
         )}
       </header>
 
       <div className="mb-6 flex items-center gap-2">
-        <Input
+        <input
           placeholder="Search by title or author"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          className="flex-1"
+          className="flex h-10 w-full flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
         />
         <Search className="h-5 w-5 text-slate-400" />
       </div>

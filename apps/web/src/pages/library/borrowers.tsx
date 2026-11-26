@@ -1,17 +1,14 @@
 // apps/web/src/pages/library/borrowers.tsx
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { User } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { libraryApi } from "@/lib/libraryApi";
+import type { Borrower } from "../../../../../packages/database/src/models/library";
 
-interface BorrowerItem {
-  id: string;
-  name: string;
-  type: "student" | "staff";
-  email?: string;
-  activeLoans: number;
+interface BorrowerItem extends Borrower {
+  activeLoans?: number;
 }
 
 export default function LibraryBorrowers() {
@@ -49,7 +46,7 @@ export default function LibraryBorrowers() {
       <header className="mb-8 flex items-center justify-between">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Borrower Management</h1>
         {canEdit && (
-          <Button variant="primary" className="text-indigo-600 border-indigo-600">
+          <Button variant="default" className="text-indigo-600 border-indigo-600">
             Add Borrower
           </Button>
         )}
@@ -74,7 +71,7 @@ export default function LibraryBorrowers() {
               <CardContent className="mt-2">
                 <p className="text-sm text-slate-600">Type: {b.type}</p>
                 {b.email && <p className="text-xs text-slate-500 mt-1">{b.email}</p>}
-                <p className="text-sm text-slate-600 mt-1">Active Loans: {b.activeLoans}</p>
+                <p className="text-sm text-slate-600 mt-1">Active Loans: {b.activeLoans ?? 0}</p>
                 {canEdit && (
                   <Button variant="outline" size="sm" className="mt-3 text-indigo-600 border-indigo-600">
                     Edit

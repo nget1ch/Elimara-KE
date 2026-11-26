@@ -1,12 +1,10 @@
 // apps/web/src/pages/library/audit.tsx
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { Waypoints } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { libraryApi } from "@/lib/libraryApi";
-import { libraryApi } from "@/lib/libraryApi";
-import { AuditEntry } from "@/../packages/database/src/models/library";
+import type { AuditEntry } from "../../../../../packages/database/src/models/library";
 
 export default function LibraryAuditTrail() {
   const { permissions } = useAuth();

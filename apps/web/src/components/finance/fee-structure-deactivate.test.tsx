@@ -116,7 +116,20 @@ describe("Finance fee structure list", () => {
     structureRow("structure-2", "Old Term", "INACTIVE"),
   ];
 
-  function renderFinance() {
+  async function renderFinance() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <FinancePage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  // Wait for the Fee structures tab to appear before clicking
+  const feeTab = await screen.findByRole("button", { name: "Fee structures" });
+  fireEvent.click(feeTab);
+}
+
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>

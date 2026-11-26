@@ -1,9 +1,7 @@
 // apps/web/src/pages/library.tsx
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/useAuth";
 import { BookOpen, Clock, BarChart2, Users } from "lucide-react";
 
@@ -69,33 +67,57 @@ export default function LibraryPage() {
       <header className="mb-8">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Library</h1>
       </header>
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList className="bg-white border border-slate-200/80 shadow-xs">
+      <div className="space-y-6">
+        <div role="tablist" className="inline-flex h-10 items-center justify-center rounded-md bg-white p-1 border border-slate-200/80 shadow-xs">
           {canViewCatalog && (
-            <TabsTrigger value="catalog" className="flex items-center gap-2">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "catalog"}
+              onClick={() => setActiveTab("catalog")}
+              className={`inline-flex items-center gap-2 rounded-sm px-3 py-1.5 text-sm font-medium ${activeTab === "catalog" ? "bg-slate-100 text-slate-900" : "text-slate-600"}`}
+            >
               <BookOpen className="h-4 w-4 text-indigo-600" /> Catalog
-            </TabsTrigger>
+            </button>
           )}
           {canViewCirculation && (
-            <TabsTrigger value="circulation" className="flex items-center gap-2">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "circulation"}
+              onClick={() => setActiveTab("circulation")}
+              className={`inline-flex items-center gap-2 rounded-sm px-3 py-1.5 text-sm font-medium ${activeTab === "circulation" ? "bg-slate-100 text-slate-900" : "text-slate-600"}`}
+            >
               <Clock className="h-4 w-4 text-indigo-600" /> Circulation
-            </TabsTrigger>
+            </button>
           )}
           {canViewReservations && (
-            <TabsTrigger value="reservations" className="flex items-center gap-2">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "reservations"}
+              onClick={() => setActiveTab("reservations")}
+              className={`inline-flex items-center gap-2 rounded-sm px-3 py-1.5 text-sm font-medium ${activeTab === "reservations" ? "bg-slate-100 text-slate-900" : "text-slate-600"}`}
+            >
               <Users className="h-4 w-4 text-indigo-600" /> Reservations
-            </TabsTrigger>
+            </button>
           )}
           {canViewReports && (
-            <TabsTrigger value="reports" className="flex items-center gap-2">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "reports"}
+              onClick={() => setActiveTab("reports")}
+              className={`inline-flex items-center gap-2 rounded-sm px-3 py-1.5 text-sm font-medium ${activeTab === "reports" ? "bg-slate-100 text-slate-900" : "text-slate-600"}`}
+            >
               <BarChart2 className="h-4 w-4 text-indigo-600" /> Reports
-            </TabsTrigger>
+            </button>
           )}
-        </TabsList>
+        </div>
 
         {/* Catalog Tab */}
-        {canViewCatalog && (
-          <TabsContent value="catalog" className="space-y-4">
+        {canViewCatalog && activeTab === "catalog" && (
+          <div role="tabpanel" className="space-y-4">
             {loading ? (
               <div className="animate-pulse space-y-2">
                 <div className="h-6 bg-slate-200 rounded w-3/4" />
@@ -117,12 +139,12 @@ export default function LibraryPage() {
                 ))}
               </div>
             )}
-          </TabsContent>
+          </div>
         )}
 
         {/* Circulation Tab */}
-        {canViewCirculation && (
-          <TabsContent value="circulation" className="space-y-4">
+        {canViewCirculation && activeTab === "circulation" && (
+          <div role="tabpanel" className="space-y-4">
             {loading ? (
               <div className="animate-pulse space-y-2">
                 <div className="h-6 bg-slate-200 rounded w-3/4" />
@@ -144,12 +166,12 @@ export default function LibraryPage() {
                 ))}
               </div>
             )}
-          </TabsContent>
+          </div>
         )}
 
         {/* Reservations Tab */}
-        {canViewReservations && (
-          <TabsContent value="reservations" className="space-y-4">
+        {canViewReservations && activeTab === "reservations" && (
+          <div role="tabpanel" className="space-y-4">
             {loading ? (
               <div className="animate-pulse space-y-2">
                 <div className="h-6 bg-slate-200 rounded w-3/4" />
@@ -171,12 +193,12 @@ export default function LibraryPage() {
                 ))}
               </div>
             )}
-          </TabsContent>
+          </div>
         )}
 
         {/* Reports Tab */}
-        {canViewReports && (
-          <TabsContent value="reports" className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {canViewReports && activeTab === "reports" && (
+          <div role="tabpanel" className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Example analytics cards – max 3 data points per card */}
             <Card className="bg-white border-slate-200/80 shadow-xs p-4">
               <CardHeader>
@@ -202,9 +224,9 @@ export default function LibraryPage() {
                 <p className="text-2xl font-bold text-slate-900">0</p>
               </CardContent>
             </Card>
-          </TabsContent>
+          </div>
         )}
-      </Tabs>
+      </div>
     </div>
   );
 }

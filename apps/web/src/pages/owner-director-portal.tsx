@@ -474,7 +474,7 @@ export function OwnerDirectorPortal() {
                   <div>
                     <div className="text-xs font-medium text-muted-foreground">Attendance Marks</div>
                     <div className="mt-1 text-2xl font-bold tracking-tight">
-                      {attendanceTotal === "unavailable" ? (
+                      {attendance.isError || attendanceTotal === null ? (
                         <span className="text-sm font-normal text-muted-foreground">Unavailable</span>
                       ) : attendanceTotal === "no-records" ? (
                         <span>0 marks</span>

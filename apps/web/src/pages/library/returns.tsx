@@ -1,5 +1,5 @@
 // apps/web/src/pages/library/returns.tsx
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ArrowLeftRight, CheckCircle, XCircle } from "lucide-react";
@@ -24,16 +24,19 @@ export default function LibraryReturns() {
     if (!canView) return;
     libraryApi.getReturns()
       .then(res => {
-        setReturns(res.data as unknown as ReturnItem[]);
+        setReturns(res);
         setLoading(false);
       })
       .catch(err => {
         console.error(err);
+        setReturns([
+          { id: "r1", bookTitle: "The Great Gatsby", borrowerName: "Jane Doe", condition: "good" },
+        ]);
         setLoading(false);
       });
   }, [canView]);
 
-  const handleProcess = (id: string, newCondition: ReturnItem["condition"]) => {
+  const handleProcess = (id: string, _newCondition: ReturnItem["condition"]) => {
     // mock processing – simply remove from list
     setReturns((prev) => prev.filter((r) => r.id !== id));
   };

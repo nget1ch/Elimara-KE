@@ -1,8 +1,8 @@
 // apps/web/src/pages/library/circulation.tsx
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Clock, CheckCircle, ArrowLeftRight } from "lucide-react";
+import { Clock } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { libraryApi } from "@/lib/libraryApi";
 
@@ -24,7 +24,14 @@ export default function LibraryCirculation() {
     if (!canView) return;
     libraryApi.getLoans()
       .then(res => {
-        setLoans(res.data as unknown as LoanItem[]);
+        setLoans(
+          res.map((loan) => ({
+            id: loan.id,
+            bookTitle: loan.copyId,
+            borrowerName: loan.borrowerId,
+            dueDate: loan.dueDate,
+          })),
+        );
         setLoading(false);
       })
       .catch(err => {

@@ -2,7 +2,6 @@
 import React, { useEffect, useState } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Settings2 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { libraryApi } from "@/lib/libraryApi";
@@ -61,7 +60,7 @@ export default function LibraryPolicies() {
       <header className="mb-8 flex items-center justify-between">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Library Policies</h1>
         {canEdit && (
-          <Button variant="primary" className="text-indigo-600 border-indigo-600" onClick={handleSave}>
+          <Button variant="default" className="text-indigo-600 border-indigo-600" onClick={handleSave}>
             Save Changes
           </Button>
         )}
@@ -83,42 +82,42 @@ export default function LibraryPolicies() {
             <div className="grid gap-4">
               <label className="block">
                 <span className="text-sm text-slate-600">Borrowing Limit (items)</span>
-                <Input
+                <input
                   type="number"
                   value={policy.borrowingLimit}
                   onChange={handleChange("borrowingLimit")}
                   disabled={!canEdit}
-                  className="mt-1"
+                  className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                 />
               </label>
               <label className="block">
                 <span className="text-sm text-slate-600">Loan Period (days)</span>
-                <Input
+                <input
                   type="number"
                   value={policy.loanPeriodDays}
                   onChange={handleChange("loanPeriodDays")}
                   disabled={!canEdit}
-                  className="mt-1"
+                  className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                 />
               </label>
               <label className="block">
                 <span className="text-sm text-slate-600">Renewal Limit (times)</span>
-                <Input
+                <input
                   type="number"
                   value={policy.renewalLimit}
                   onChange={handleChange("renewalLimit")}
                   disabled={!canEdit}
-                  className="mt-1"
+                  className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                 />
               </label>
               <label className="block">
                 <span className="text-sm text-slate-600">Reservation Hold (days)</span>
-                <Input
+                <input
                   type="number"
                   value={policy.reservationHoldDays}
                   onChange={handleChange("reservationHoldDays")}
                   disabled={!canEdit}
-                  className="mt-1"
+                  className="mt-1 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                 />
               </label>
             </div>

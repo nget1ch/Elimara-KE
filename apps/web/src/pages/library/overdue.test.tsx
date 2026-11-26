@@ -1,23 +1,22 @@
 // apps/web/src/pages/library/overdue.test.tsx
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { expect, test } from "vitest";
 import LibraryOverdue from "./overdue";
-import { AuthContext } from "@/hooks/useAuth";
+import { AuthProvider } from "@/hooks/useAuth";
 
 test("renders overdue list and allows mark contacted", async () => {
   render(
-    <AuthContext.Provider
-      value={{ user: null, permissions: ["library.overdue.read", "library.overdue.manage"] }}
-    >
+    <AuthProvider permissions={["library.overdue.read", "library.overdue.manage"]}>
       <LibraryOverdue />
-    </AuthContext.Provider>
+    </AuthProvider>
   );
 
   // Header appears
-  expect(screen.getByText(/Overdue Management/i)).toBeInTheDocument();
+  expect(screen.getByText(/Overdue Management/i)).toBeTruthy();
 
   // Wait for mock items to load
   await waitFor(() => {
-    expect(screen.getByText(/1984 – John Doe/i)).toBeInTheDocument();
+    expect(screen.getByText(/1984 – John Doe/i)).toBeTruthy();
   });
 
   const btn = screen.getByRole("button", { name: /Mark Contacted/i });
@@ -30,9 +29,9 @@ test("renders overdue list and allows mark contacted", async () => {
 
 test("does not render without read permission", () => {
   const { container } = render(
-    <AuthContext.Provider value={{ user: null, permissions: [] }}>
+    <AuthProvider permissions={[]}>
       <LibraryOverdue />
-    </AuthContext.Provider>
+    </AuthProvider>
   );
   expect(container.firstChild).toBeNull();
 });

@@ -1,33 +1,34 @@
 // apps/web/src/pages/library/reservations.test.tsx
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { expect, test } from "vitest";
 import LibraryReservations from "./reservations";
-import { AuthContext } from "@/hooks/useAuth";
+import { AuthProvider } from "@/hooks/useAuth";
 
 test("renders reservations and allows approve/reject", async () => {
   render(
-    <AuthContext.Provider value={{ user: null, permissions: ["library.reservations.read", "library.reservations.manage"] }}>
+    <AuthProvider permissions={["library.reservations.read", "library.reservations.manage"]}>
       <LibraryReservations />
-    </AuthContext.Provider>
+    </AuthProvider>
   );
 
   // Loading skeleton first
-  expect(screen.getByText(/Reservations/i)).toBeInTheDocument();
+  expect(screen.getByText(/Reservations/i)).toBeTruthy();
   await waitFor(() => {
-    expect(screen.getByText(/Alice/)).toBeInTheDocument();
+    expect(screen.getByText(/Alice/)).toBeTruthy();
   });
 
-  const approveBtn = screen.getByRole("button", { name: /Approve/i });
-  fireEvent.click(approveBtn);
+  const approveBtns = screen.getAllByRole("button", { name: /Approve/i });
+  fireEvent.click(approveBtns[0]);
   await waitFor(() => {
-    expect(screen.getByText(/approved/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/approved/i)[0]).toBeTruthy();
   });
 });
 
 test("does not render without permission", () => {
   const { container } = render(
-    <AuthContext.Provider value={{ user: null, permissions: [] }}>
+    <AuthProvider permissions={[]}>
       <LibraryReservations />
-    </AuthContext.Provider>
+    </AuthProvider>
   );
   expect(container.firstChild).toBeNull();
 });

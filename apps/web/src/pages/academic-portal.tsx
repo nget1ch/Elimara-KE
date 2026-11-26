@@ -26,6 +26,7 @@ import {
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useAuth } from "@/app/auth-provider";
+import { AcademicPortalLayout, type AcademicPortalTabId } from "@/components/layout/academic-portal-layout";
 import { Badge } from "@/components/ui/badge";
 import { useSchoolData, useSchoolList } from "@/lib/api/school-data";
 
@@ -198,22 +199,17 @@ export function AcademicPortal() {
     ? school.name.replace(/Development Academy|School|Academy/gi, "").trim() || "Head of Academics"
     : "Head of Academics";
 
-  return (
+  const contentPages = (
     <div className="space-y-6">
       {/* 1. Header Banner with Year/Term Filter */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex size-11 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm dark:bg-blue-500">
-            <GraduationCap className="size-6" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-              Academic Portal
-            </h1>
-            <p className="mt-0.5 text-sm text-muted-foreground">
-              Welcome back, {userDisplayName}. Here&apos;s your academic governance overview.
-            </p>
-          </div>
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+            Academic Portal
+          </h1>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Welcome back, {userDisplayName}. Here&apos;s your academic governance overview.
+          </p>
         </div>
 
         {/* Academic Calendar Period Filter */}
@@ -261,37 +257,6 @@ export function AcademicPortal() {
             </select>
           </div>
         </div>
-      </div>
-
-      {/* 2. Structured Portal Navigation Tabs (Overview & Pillars) */}
-      <div
-        aria-label="Academic Portal Sections"
-        className="flex gap-1 overflow-x-auto border-b pb-1"
-        role="tablist"
-      >
-        {portalTabs.map((tab) => {
-          const Icon = tab.icon;
-          const isSelected = activeTab === tab.id;
-          return (
-            <button
-              aria-controls={`portal-panel-${tab.id}`}
-              aria-selected={isSelected}
-              className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-medium transition-all ${
-                isSelected
-                  ? "bg-primary text-primary-foreground shadow-xs"
-                  : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-              }`}
-              id={`portal-tab-${tab.id}`}
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as PortalTabId)}
-              role="tab"
-              type="button"
-            >
-              <Icon className="size-4" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
       </div>
 
       {/* 3. Professional Standards Notification Banner */}
@@ -1461,5 +1426,14 @@ export function AcademicPortal() {
         </div>
       )}
     </div>
+  );
+
+  return (
+    <AcademicPortalLayout
+      activeTab={activeTab as AcademicPortalTabId}
+      onTabChange={(tab) => setActiveTab(tab as PortalTabId)}
+    >
+      {contentPages}
+    </AcademicPortalLayout>
   );
 }

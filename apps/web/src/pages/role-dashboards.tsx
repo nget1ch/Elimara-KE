@@ -2,10 +2,8 @@ import type { LucideIcon } from "lucide-react";
 import {
   BookOpen,
   Building2,
-  CalendarDays,
   ClipboardList,
   GraduationCap,
-  Layers,
   LibraryBig,
   ShieldCheck,
   UserRound,
@@ -432,126 +430,6 @@ export function DeputyHeadteacherDashboardPage() {
 // -----------------------------------------------------------------------------
 // 3. Academic Dean
 // -----------------------------------------------------------------------------
-
-function AcademicDeanWorkspace() {
-  const { school } = useAuth();
-  const canReadAcademics = school?.permissions.includes("academics.configuration.read") ?? false;
-  const canReadAssessments = school?.permissions.includes("assessments.read") ?? false;
-  const canReadTimetable = school?.permissions.includes("timetable.read") ?? false;
-  const canReadAttendance = school?.permissions.includes("attendance.register.read") ?? false;
-
-  const yearsQuery = useSchoolList<{ id: string; name: string; status: string }>(
-    "/academic-years",
-    { limit: 10, offset: 0 },
-    { enabled: canReadAcademics && Boolean(school?.id) },
-  );
-
-  return (
-    <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="shadow-none">
-          <CardHeader className="flex-row items-center justify-between pb-2">
-            <span className="text-sm font-medium text-muted-foreground">Academic Structure</span>
-            <BookOpen className="size-4 text-primary" />
-          </CardHeader>
-          <CardContent>
-            {!canReadAcademics ? (
-              <p className="text-xs text-muted-foreground">Permission required</p>
-            ) : yearsQuery.isLoading ? (
-              <p className="text-xs text-muted-foreground">Loading calendar...</p>
-            ) : yearsQuery.isError ? (
-              <p className="text-xs text-destructive">Failed to load structure</p>
-            ) : (
-              <div>
-                <div className="text-2xl font-bold">
-                  {yearsQuery.data?.meta.total ?? yearsQuery.data?.data.length ?? 0}
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">Configured academic years</p>
-              </div>
-            )}
-            <Link
-              to="/academics"
-              className="mt-3 block text-xs font-medium text-primary hover:underline"
-            >
-              Manage structure &rarr;
-            </Link>
-          </CardContent>
-        </Card>
-
-        <Card className="shadow-none">
-          <CardHeader className="flex-row items-center justify-between pb-2">
-            <span className="text-sm font-medium text-muted-foreground">Master Timetable</span>
-            <CalendarDays className="size-4 text-primary" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{canReadTimetable ? "Active" : "Protected"}</div>
-            <p className="mt-1 text-xs text-muted-foreground">Lesson schedules & rooms</p>
-            <Link
-              to="/timetable"
-              className="mt-3 block text-xs font-medium text-primary hover:underline"
-            >
-              View timetable &rarr;
-            </Link>
-          </CardContent>
-        </Card>
-
-        <Card className="shadow-none">
-          <CardHeader className="flex-row items-center justify-between pb-2">
-            <span className="text-sm font-medium text-muted-foreground">Assessments Framework</span>
-            <GraduationCap className="size-4 text-primary" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">{canReadAssessments ? "Ready" : "Restricted"}</div>
-            <p className="mt-1 text-xs text-muted-foreground">Grading cycles & report cards</p>
-            <Link
-              to="/examinations"
-              className="mt-3 block text-xs font-medium text-primary hover:underline"
-            >
-              Review assessments &rarr;
-            </Link>
-          </CardContent>
-        </Card>
-
-        <Card className="shadow-none">
-          <CardHeader className="flex-row items-center justify-between pb-2">
-            <span className="text-sm font-medium text-muted-foreground">Class Attendance</span>
-            <ClipboardList className="size-4 text-primary" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold">
-              {canReadAttendance ? "Enforced" : "Restricted"}
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">Registers & student tracking</p>
-            <Link
-              to="/attendance"
-              className="mt-3 block text-xs font-medium text-primary hover:underline"
-            >
-              Inspect registers &rarr;
-            </Link>
-          </CardContent>
-        </Card>
-      </div>
-
-      <Card className="border-dashed bg-muted/10 shadow-none">
-        <CardContent className="p-5">
-          <div className="flex items-start gap-4">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <Layers className="size-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-semibold">Academic Dean Governance Overview</h3>
-              <p className="mt-1 text-sm leading-6 text-muted-foreground">
-                Curriculum governance coordinates class and stream allocations with teacher subject
-                assignments. Use the modules below to verify academic terms, monitor assessment
-                completeness, and review school examination reports.
-              </p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
 
 export function AcademicDeanDashboardPage() {
   return (

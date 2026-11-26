@@ -18,7 +18,7 @@ import {
   WalletCards,
 } from "lucide-react";
 import { useRef, useState } from "react";
-import { Link, useLocation } from "react-router";
+import { Link, useLocation, Outlet } from "react-router";
 import { useAuth } from "@/app/auth-provider";
 import {
   getLeadershipDashboardLinks,
@@ -373,6 +373,8 @@ export function AppShell() {
     hasParentPortalAccess(school?.permissions) &&
     (currentPath.startsWith("/parent") || isParentOnlyAccess(school?.permissions));
 
+  const isAcademic = currentPath.startsWith("/academics") && !currentPath.startsWith("/academics/configure");
+
   const isOwnerDirector =
     roleContext.status === "resolved" &&
     roleContext.landingRoleKey === "school_owner_director";
@@ -386,18 +388,11 @@ export function AppShell() {
       }))
     : [];
 
-  const effectiveLeadershipItems = isOwnerDirector ? [] : leadershipItems;
+  const effectiveLeadershipItems = leadershipItems;
 
   const navigation = getVisibleSchoolNavigationItems(school, branchPermissions);
 
-  function isItemAccessible(item: ReturnType<typeof getVisibleSchoolNavigationItems>[0]): boolean {
-    if (isOwnerDirector) {
-      return item.href === "/reports" || item.href === "/settings";
-    }
-    return true;
-  }
-
-  const items = navigation.filter(isItemAccessible);
+  const items = navigation;
 
   function findActiveInChildren(
     items: readonly ReturnType<typeof getVisibleSchoolNavigationItems>[0][],
@@ -498,6 +493,11 @@ export function AppShell() {
       </div>
     </header>
   ) : undefined;
+
+  // For academic portal, render with its own layout (sidebar handled by the portal page)
+  if (isAcademic) {
+    return <Outlet />;
+  }
 
   return (
     <DashboardWorkspaceLayout

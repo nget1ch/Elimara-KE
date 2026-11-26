@@ -101,7 +101,9 @@ describe("Deputy Headteacher authorization boundaries: navigation", () => {
     for (const href of ["/finance", "/library", "/admissions", "/settings"]) {
       expect(hrefs).not.toContain(href);
     }
-    expect(hrefs.some((href) => href.startsWith("/superadmin"))).toBe(false);
+    expect(hrefs.some((href) => typeof href === "string" && href.startsWith("/superadmin"))).toBe(
+      false,
+    );
   });
 
   it("does not turn branch-only Deputy permissions into school-wide modules", () => {

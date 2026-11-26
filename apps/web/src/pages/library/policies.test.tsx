@@ -1,23 +1,22 @@
 // apps/web/src/pages/library/policies.test.tsx
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { expect, test } from "vitest";
 import LibraryPolicies from "./policies";
-import { AuthContext } from "@/hooks/useAuth";
+import { AuthProvider } from "@/hooks/useAuth";
 
 test("renders policy form with permission and allows edit", async () => {
   render(
-    <AuthContext.Provider
-      value={{ user: null, permissions: ["library.policies.read", "library.policies.manage"] }}
-    >
+    <AuthProvider permissions={["library.policies.read", "library.policies.manage"]}>
       <LibraryPolicies />
-    </AuthContext.Provider>
+    </AuthProvider>
   );
 
   // Header appears immediately
-  expect(screen.getByText(/Library Policies/i)).toBeInTheDocument();
+  expect(screen.getByText(/Library Policies/i)).toBeTruthy();
 
   // Wait for mock data to load
   await waitFor(() => {
-    expect(screen.getByLabelText(/Borrowing Limit/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Borrowing Limit/i)).toBeTruthy();
   });
 
   const limitInput = screen.getByLabelText(/Borrowing Limit/i) as HTMLInputElement;
@@ -28,9 +27,9 @@ test("renders policy form with permission and allows edit", async () => {
 
 test("does not render without read permission", () => {
   const { container } = render(
-    <AuthContext.Provider value={{ user: null, permissions: [] }}>
+    <AuthProvider permissions={[]}>
       <LibraryPolicies />
-    </AuthContext.Provider>
+    </AuthProvider>
   );
   expect(container.firstChild).toBeNull();
 });

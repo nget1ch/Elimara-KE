@@ -1,6 +1,6 @@
 // apps/web/src/lib/libraryApi.ts
 import { apiClient } from "@/lib/apiClient";
-import { Book, BookCopy, Borrower, Loan, Reservation, LibraryPolicy, AuditEntry } from "@/../packages/database/src/models/library";
+import type { Book, BookCopy, Borrower, Loan, Reservation, LibraryPolicy, AuditEntry } from "../../../../packages/database/src/models/library";
 
 export const libraryApi = {
   // GET endpoints

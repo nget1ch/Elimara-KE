@@ -1,29 +1,28 @@
 // apps/web/src/pages/library/audit.test.tsx
 import { render, screen, waitFor } from "@testing-library/react";
+import { expect, test } from "vitest";
 import LibraryAuditTrail from "./audit";
-import { AuthContext } from "@/hooks/useAuth";
+import { AuthProvider } from "@/hooks/useAuth";
 
 test("renders audit entries when permission granted", async () => {
   render(
-    <AuthContext.Provider
-      value={{ user: null, permissions: ["library.audit.read"] }}
-    >
+    <AuthProvider permissions={["library.audit.read"]}>
       <LibraryAuditTrail />
-    </AuthContext.Provider>
+    </AuthProvider>
   );
 
-  expect(screen.getByText(/Library Audit Trail/i)).toBeInTheDocument();
+  expect(screen.getByText(/Library Audit Trail/i)).toBeTruthy();
   await waitFor(() => {
-    expect(screen.getByText(/book.created/i)).toBeInTheDocument();
-    expect(screen.getByText(/loan.issued/i)).toBeInTheDocument();
+    expect(screen.getByText(/book.created/i)).toBeTruthy();
+    expect(screen.getByText(/loan.issued/i)).toBeTruthy();
   });
 });
 
 test("does not render without permission", () => {
   const { container } = render(
-    <AuthContext.Provider value={{ user: null, permissions: [] }}>
+    <AuthProvider permissions={[]}>
       <LibraryAuditTrail />
-    </AuthContext.Provider>
+    </AuthProvider>
   );
   expect(container.firstChild).toBeNull();
 });

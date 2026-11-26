@@ -1,28 +1,29 @@
 // apps/web/src/pages/library/borrowers.test.tsx
 import { render, screen, waitFor } from "@testing-library/react";
+import { expect, test } from "vitest";
 import LibraryBorrowers from "./borrowers";
-import { AuthContext } from "@/hooks/useAuth";
+import { AuthProvider } from "@/hooks/useAuth";
 
 test("renders borrower list with permission", async () => {
   render(
-    <AuthContext.Provider value={{ user: null, permissions: ["library.borrowers.read", "library.borrowers.manage"] }}>
+    <AuthProvider permissions={["library.borrowers.read", "library.borrowers.manage"]}>
       <LibraryBorrowers />
-    </AuthContext.Provider>
+    </AuthProvider>
   );
 
   // loading skeleton appears first
-  expect(screen.getByText(/Borrower Management/i)).toBeInTheDocument();
+  expect(screen.getByText(/Borrower Management/i)).toBeTruthy();
   await waitFor(() => {
-    expect(screen.getByText(/John Doe/)).toBeInTheDocument();
-    expect(screen.getByText(/Active Loans: 2/)).toBeInTheDocument();
+    expect(screen.getByText(/John Doe/)).toBeTruthy();
+    expect(screen.getByText(/Active Loans: 2/)).toBeTruthy();
   });
 });
 
 test("does not render without permission", () => {
   const { container } = render(
-    <AuthContext.Provider value={{ user: null, permissions: [] }}>
+    <AuthProvider permissions={[]}>
       <LibraryBorrowers />
-    </AuthContext.Provider>
+    </AuthProvider>
   );
   expect(container.firstChild).toBeNull();
 });
