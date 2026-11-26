@@ -28,11 +28,11 @@ import { isAcademicDeanOnlyAccess } from "@/lib/api/academic-dean";
 import type { PortalId } from "@/lib/portal-ids";
 
 export type NavigationItem = {
+  portalId?: PortalId;
   label: string;
   href?: string;
   description: string;
   icon: LucideIcon;
-  portalId?: PortalId;
   requiredPermissions?: readonly string[];
   requiredPermissionSets?: readonly (readonly string[])[];
   requiredBranchPermissions?: readonly string[];
@@ -110,7 +110,7 @@ export const navigationItems: NavigationItem[] = [
   {
     label: "Academics",
     href: "/academics",
-    description: "Manage academic years, terms, classes, streams, and subjects.",
+    description: "Academic portal with dashboards, assessments, results, and configuration.",
     icon: BookOpen,
     portalId: "academics",
     requiredPermissions: ["academics.configuration.read"],
@@ -531,10 +531,6 @@ export function getVisibleSchoolNavigationItems(
         item.href === "/dashboard" ||
         item.href === "/academics" ||
         item.portalId === "academics",
-    );
-  }
-    return navigationItems.filter(
-      (item) => item.href === "/dashboard" || item.href === "/teacher" || item.portalId === "teacher",
     );
   }
 

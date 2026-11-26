@@ -1,18 +1,14 @@
 import {
   AlertCircle,
-  ArrowRight,
   Award,
   BookOpen,
   Calendar,
   CalendarClock,
-  CalendarDays,
   CheckCircle2,
-  ChevronRight,
   Clock,
   FileBarChart,
   FileCheck,
   FileText,
-  Filter,
   FolderKanban,
   GraduationCap,
   Layers,
@@ -20,27 +16,17 @@ import {
   LineChart,
   ListChecks,
   Pencil,
-  Plus,
-  RefreshCw,
-  Search,
   Settings,
   ShieldAlert,
   ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-  TrendingDown,
   TrendingUp,
   UserCheck,
   Users,
 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useAuth } from "@/app/auth-provider";
-import { RequestError } from "@/components/api/request-state";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ApiClientError } from "@/lib/api/client";
 import { useSchoolData, useSchoolList } from "@/lib/api/school-data";
 
 type AcademicYear = { id: string; name: string; status: "ACTIVE" | "INACTIVE" };
@@ -99,7 +85,6 @@ export function AcademicPortal() {
   const canReadAcademics = permissions.has("academics.configuration.read");
   const canReadAssessments = permissions.has("assessments.read");
   const canReadAttendance = permissions.has("attendance.register.read");
-  const canReadTimetable = permissions.has("timetable.read");
   const canReadReports = permissions.has("reports.academics.read");
 
   // Active Tab State
@@ -185,7 +170,6 @@ export function AcademicPortal() {
   const summary = academicSummaryQuery.data;
   const totalEligibleMarks = summary?.eligibleCount ?? assessments.reduce((acc, a) => acc + (a.rosterCount || 0), 0);
   const totalEnteredMarks = summary?.enteredCount ?? assessments.reduce((acc, a) => acc + (a.enteredCount || 0), 0);
-  const totalMissingMarks = summary?.missingCount ?? assessments.reduce((acc, a) => acc + (a.missingCount || 0), 0);
 
   // Completion rate percentage
   const marksCompletionRate =
@@ -909,7 +893,7 @@ export function AcademicPortal() {
               <div className="pt-2">
                 <Link
                   className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-                  to="/academics"
+                  to="/academics/configure"
                 >
                   Configure Academic Years &amp; Terms →
                 </Link>
@@ -936,7 +920,7 @@ export function AcademicPortal() {
               <div className="pt-2 flex items-center gap-4">
                 <Link
                   className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-                  to="/academics"
+                  to="/academics/configure"
                 >
                   Manage Classes &amp; Streams →
                 </Link>
@@ -963,7 +947,7 @@ export function AcademicPortal() {
               <div className="pt-2">
                 <Link
                   className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-                  to="/academics"
+                  to="/academics/configure"
                 >
                   View Subject Catalog →
                 </Link>
@@ -990,7 +974,7 @@ export function AcademicPortal() {
               <div className="pt-2">
                 <Link
                   className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-                  to="/academics"
+                  to="/academics/configure"
                 >
                   Manage Class-Subject Allocations →
                 </Link>
