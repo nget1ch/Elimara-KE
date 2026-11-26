@@ -196,13 +196,13 @@ describe("AcademicPortal Component", () => {
     expect(screen.getByText("Teacher-Subject Allocation")).toBeTruthy();
 
     const yearsLink = screen.getByRole("link", { name: /Configure Academic Years & Terms/i });
-    expect(yearsLink.getAttribute("href")).toBe("/academics");
+    expect(yearsLink.getAttribute("href")).toBe("/academics/configure");
 
     const classesLink = screen.getByRole("link", { name: /Manage Classes & Streams/i });
-    expect(classesLink.getAttribute("href")).toBe("/academics");
+    expect(classesLink.getAttribute("href")).toBe("/academics/configure");
 
     const subjectsLink = screen.getByRole("link", { name: /View Subject Catalog/i });
-    expect(subjectsLink.getAttribute("href")).toBe("/academics");
+    expect(subjectsLink.getAttribute("href")).toBe("/academics/configure");
   });
 
   it("switches to Teaching & Learning tab and verifies timetable and curriculum coverage", async () => {
