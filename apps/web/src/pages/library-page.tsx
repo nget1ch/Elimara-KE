@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { BookOpen, LibraryBig, TriangleAlert } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useAuth } from "@/app/auth-provider";
+import { LibraryPortalLayout, type LibraryPortalTabId } from "@/components/layout/library-portal-layout";
 import { SummaryCard, type SummaryCardItem } from "@/components/dashboard/summary-card";
 import { LibraryCatalogWorkspace } from "@/components/library/library-catalog-workspace";
 import { LibraryLoanWorkspace } from "@/components/library/library-loan-workspace";
@@ -71,6 +72,7 @@ function validateReportRange(from: string, to: string) {
 export function LibraryPage() {
   const { school } = useAuth();
   const queryClient = useQueryClient();
+  const [activeTab, setActiveTab] = useState<LibraryPortalTabId>("dashboard");
   const permissions = new Set(school?.permissions ?? []);
   const canReadCatalog = permissions.has("library.catalog.read");
   const canManageCatalog = permissions.has("library.catalog.manage");
@@ -121,12 +123,14 @@ export function LibraryPage() {
 
   if (!canReadLibrary) {
     return (
-      <div className="mx-auto max-w-3xl rounded-xl border p-8">
-        <UnauthorizedState
-          description="The server returned no library catalog, loan, reservation, policy, or report permission for this school context. Contact an administrator if access is expected."
-          title="Library access unavailable"
-        />
-      </div>
+      <LibraryPortalLayout activeTab={activeTab} onTabChange={setActiveTab}>
+        <div className="mx-auto max-w-3xl rounded-xl border p-8">
+          <UnauthorizedState
+            description="The server returned no library catalog, loan, reservation, policy, or report permission for this school context. Contact an administrator if access is expected."
+            title="Library access unavailable"
+          />
+        </div>
+      </LibraryPortalLayout>
     );
   }
 
@@ -243,46 +247,47 @@ export function LibraryPage() {
   ];
 
   return (
-    <div className="space-y-6 sm:space-y-8">
-      <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div className="space-y-2">
-          <Badge variant="secondary">School library</Badge>
-          <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">Library overview</h2>
-          <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-            Catalog and circulation information available to the active school context. This page
-            does not infer a Librarian role.
-          </p>
-        </div>
-        <Button
-          onClick={() => {
-            if (canReadCatalog) {
-              void queryClient.invalidateQueries({
-                queryKey: ["school-data", school?.id, "/library/catalog/items"],
-              });
-            }
-            if (canReadLoans || canManageLoans) {
-              void queryClient.invalidateQueries({
-                queryKey: ["school-data", school?.id, "/library/loans"],
-              });
-            }
-            if (canManagePolicy) {
-              void queryClient.invalidateQueries({
-                queryKey: ["school-data", school?.id, "/library/policy"],
-              });
-            }
-            if (canReadReservations) {
-              void queryClient.invalidateQueries({
-                queryKey: ["school-data", school?.id, "/library/reservations"],
-              });
-            }
-            if (canReadReport) void reportQuery.refetch();
-          }}
-          size="sm"
-          variant="outline"
-        >
-          Refresh
-        </Button>
-      </section>
+    <LibraryPortalLayout activeTab={activeTab} onTabChange={setActiveTab}>
+      <div className="space-y-6 sm:space-y-8">
+        <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div className="space-y-2">
+            <Badge variant="secondary">School library</Badge>
+            <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">Library overview</h2>
+            <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+              Catalog and circulation information available to the active school context. This page
+              does not infer a Librarian role.
+            </p>
+          </div>
+          <Button
+            onClick={() => {
+              if (canReadCatalog) {
+                void queryClient.invalidateQueries({
+                  queryKey: ["school-data", school?.id, "/library/catalog/items"],
+                });
+              }
+              if (canReadLoans || canManageLoans) {
+                void queryClient.invalidateQueries({
+                  queryKey: ["school-data", school?.id, "/library/loans"],
+                });
+              }
+              if (canManagePolicy) {
+                void queryClient.invalidateQueries({
+                  queryKey: ["school-data", school?.id, "/library/policy"],
+                });
+              }
+              if (canReadReservations) {
+                void queryClient.invalidateQueries({
+                  queryKey: ["school-data", school?.id, "/library/reservations"],
+                });
+              }
+              if (canReadReport) void reportQuery.refetch();
+            }}
+            size="sm"
+            variant="outline"
+          >
+            Refresh
+          </Button>
+        </section>
 
       {canReadReport && (
         <form
@@ -446,6 +451,7 @@ export function LibraryPage() {
             onRetry={() => void reportQuery.refetch()}
           />
         ))}
-    </div>
+      </div>
+    </LibraryPortalLayout>
   );
 }

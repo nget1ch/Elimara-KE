@@ -1,11 +1,4 @@
-import {
-  BookMarked,
-  LogOut,
-  User,
-  Search,
-  RotateCcw,
-  FileText,
-} from "lucide-react";
+import { BookMarked, LogOut, User, Search, RotateCcw, FileText, Home } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { useAuth } from "@/app/auth-provider";
@@ -27,7 +20,7 @@ type LibraryPortalLayoutProps = {
 };
 
 const libraryPortalNavItems = [
-  { id: "dashboard" as const, label: "Dashboard", icon: BookMarked },
+  { id: "dashboard" as const, label: "Dashboard", icon: Home },
   { id: "catalogue" as const, label: "Catalogue", icon: Search },
   { id: "checkouts" as const, label: "Check-Outs", icon: RotateCcw },
   { id: "returns" as const, label: "Returns", icon: BookMarked },
