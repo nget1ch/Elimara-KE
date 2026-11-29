@@ -67,6 +67,26 @@ describe("Portal Landing Logic", () => {
       const path = getPortalLandingPath(permissions);
       expect(path).toBeNull(); // HR has no dedicated route
     });
+
+    it("should land Finance Officer with guardians.profile.read on /finance (not registrar)", () => {
+      const permissions = [
+        "finance.fees.read",
+        "finance.payments.read",
+        "guardians.profile.read", // For billing, but shouldn't trigger registrar
+      ];
+      const path = getPortalLandingPath(permissions);
+      expect(path).toBe("/finance");
+    });
+
+    it("should land librarian-only users on /library even with extra read permissions", () => {
+      const permissions = [
+        "library.catalog.read",
+        "library.loans.read",
+        "reports.library.read", // Extra read permission
+      ];
+      const path = getPortalLandingPath(permissions);
+      expect(path).toBe("/library");
+    });
   });
 
   describe("shouldShowPortalSelection", () => {
