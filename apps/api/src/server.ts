@@ -103,6 +103,7 @@ async function startServer() {
     notificationStore,
     [new InAppNotificationProvider()],
     {
+      pollIntervalMilliseconds: 300_000,
       onError: (errorName) => logger.error({ errorName }, "Notification worker failure"),
     },
   );

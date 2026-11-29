@@ -374,6 +374,12 @@ export function AppShell() {
     (currentPath.startsWith("/parent") || isParentOnlyAccess(school?.permissions));
 
   const isAcademic = currentPath.startsWith("/academics") && !currentPath.startsWith("/academics/configure");
+  const isFinance = currentPath.startsWith("/finance");
+  const isTeaching = currentPath.startsWith("/teacher");
+  const isLibrary = currentPath.startsWith("/library");
+  
+  const isStaff = currentPath.startsWith("/staff");
+  const isLeadership = currentPath.startsWith("/leadership-coordination");
 
   const isOwnerDirector =
     roleContext.status === "resolved" &&
@@ -494,8 +500,8 @@ export function AppShell() {
     </header>
   ) : undefined;
 
-  // For academic portal, render with its own layout (sidebar handled by the portal page)
-  if (isAcademic) {
+  // For portal pages with dedicated layouts, render with Outlet only (sidebar handled by the portal)
+  if (isAcademic || isFinance || isTeaching || isLibrary || isParent || isStaff || isLeadership) {
     return <Outlet />;
   }
 

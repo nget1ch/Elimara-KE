@@ -7,6 +7,7 @@ import {
   DashboardPageHeading,
 } from "@/components/dashboard/dashboard-primitives";
 import { SummaryCard } from "@/components/dashboard/summary-card";
+import { FinancePortalLayout, type FinancePortalTabId } from "@/components/layout/finance-portal-layout";
 import { FeeStructureDeactivateButton } from "@/components/finance/fee-structure-deactivate";
 import { FeeStructureEditor } from "@/components/finance/fee-structure-editor";
 import { PaymentWorkspace, type StudentChoice } from "@/components/finance/payment-workspace";
@@ -92,6 +93,7 @@ function localDate(value: Date) {
 export function FinancePage() {
   const { school } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState<FinancePortalTabId>("dashboard");
   const permissions = new Set(school?.permissions ?? []);
   const canReadStructures = permissions.has("finance.fees.read");
   const canManageStructures = permissions.has("finance.fees.manage");
@@ -139,6 +141,10 @@ export function FinancePage() {
                     : canReadAccounts
                       ? "accounts"
                       : "payments";
+
+  useEffect(() => {
+    setActiveTab(activeSection as FinancePortalTabId);
+  }, [activeSection]);
   const [to, setTo] = useState(() => localDate(new Date()));
   const [structureOffset, setStructureOffset] = useState(0);
   const [accountOffset, setAccountOffset] = useState(0);
@@ -229,12 +235,20 @@ export function FinancePage() {
   }
 
   return (
-    <div className="space-y-6">
-      <DashboardPageHeading
-        eyebrow="School finance"
-        title="Finance"
-        description="Review permitted fee structures, student balances, payment records, and finance summaries. Payment entries are staff-reported manual records, not gateway confirmations."
-      />
+    <FinancePortalLayout
+      activeTab={activeTab as FinancePortalTabId}
+      onTabChange={(tab) => {
+        const newParams = new URLSearchParams(searchParams);
+        newParams.set("section", tab);
+        setSearchParams(newParams);
+      }}
+    >
+      <div className="space-y-6">
+        <DashboardPageHeading
+          eyebrow="School finance"
+          title="Finance"
+          description="Review permitted fee structures, student balances, payment records, and finance summaries. Payment entries are staff-reported manual records, not gateway confirmations."
+        />
 
       {canReadReport && (
         <section aria-label="Finance summary" className="space-y-4">
@@ -682,7 +696,8 @@ export function FinancePage() {
           onClose={() => setSelectedReceipt(null)}
         />
       )}
-    </div>
+      </div>
+    </FinancePortalLayout>
   );
 }
 

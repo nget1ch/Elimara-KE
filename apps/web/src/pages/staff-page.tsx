@@ -2,15 +2,14 @@ import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   Briefcase,
-  Building2,
   Edit2,
   GraduationCap,
   Plus,
   Search,
-  Users,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useState, useEffect } from "react";
 import { useAuth } from "@/app/auth-provider";
+import { StaffPortalLayout, type StaffPortalTabId } from "@/components/layout/staff-portal-layout";
 import { RequestError, RequestLoading } from "@/components/api/request-state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -158,7 +157,14 @@ export function StaffPage() {
       school?.permissions.includes(permission),
     );
   const defaultPageSize = 25;
-  const [activeTab, setActiveTab] = useState<"staff" | "departments">("staff");
+  const [activeTab, setActiveTab] = useState<StaffPortalTabId>("directory");
+  const [pageTab, setPageTab] = useState<"staff" | "documents">("staff");
+
+  useEffect(() => {
+    // Map layout tabs to page tabs
+    if (activeTab === "directory") setPageTab("staff");
+    else if (activeTab === "documents") setPageTab("documents");
+  }, [activeTab]);
 
   // Staff search & filters
   const [staffSearch, setStaffSearch] = useState("");
@@ -215,85 +221,39 @@ export function StaffPage() {
   }
 
   return (
-    <div className="space-y-8">
-      {/* Header */}
-      <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div className="max-w-2xl space-y-2">
-          <p className="text-sm font-medium text-primary">People operations</p>
-          <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-            Staff, Teachers & Assignments
-          </h2>
-          <p className="text-sm leading-6 text-muted-foreground sm:text-base">
-            {canChangeStaffRecords
-              ? "Manage school personnel profiles, employment tenures, academic departments, and teaching assignments."
-              : "View school personnel profiles, academic departments, and teaching assignments."}
-          </p>
-        </div>
+    <StaffPortalLayout
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+    >
+      <div className="space-y-8">
+        {/* Header */}
+        <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+          <div className="max-w-2xl space-y-2">
+            <p className="text-sm font-medium text-primary">People operations</p>
+            <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+              Staff, Teachers & Assignments
+            </h2>
+            <p className="text-sm leading-6 text-muted-foreground sm:text-base">
+              {canChangeStaffRecords
+                ? "Manage school personnel profiles, employment tenures, academic departments, and teaching assignments."
+                : "View school personnel profiles, academic departments, and teaching assignments."}
+            </p>
+          </div>
 
-        <div className="flex items-center gap-3">
-          {activeTab === "staff" && canManageStaff ? (
-            <Button className="gap-2" onClick={() => setIsCreateStaffOpen(true)}>
-              <Plus className="size-4" />
-              New Staff Profile
-            </Button>
-          ) : activeTab === "departments" && canManageStaff ? (
-            <Button className="gap-2" onClick={() => setIsCreateDeptOpen(true)}>
-              <Plus className="size-4" />
-              New Department
-            </Button>
-          ) : null}
-        </div>
-      </section>
-
-      {/* Tabs */}
-      <div className="border-b">
-        <nav className="flex space-x-8" aria-label="Tabs">
-          <button
-            aria-pressed={activeTab === "staff"}
-            className={`border-b-2 py-4 px-1 text-sm font-medium transition-colors flex items-center gap-2 ${
-              activeTab === "staff"
-                ? "border-primary text-primary"
-                : "border-transparent text-muted-foreground hover:border-gray-300 hover:text-foreground"
-            }`}
-            onClick={() => setActiveTab("staff")}
-            type="button"
-          >
-            <Users className="size-4" />
-            Staff & Teachers Directory
-            {staffQuery.isError ? (
-              <span className="ml-1 rounded-full bg-muted px-2 py-0.5 text-xs">Unavailable</span>
-            ) : staffQuery.data ? (
-              <span className="ml-1 rounded-full bg-muted px-2 py-0.5 text-xs">
-                {staffQuery.data.meta.total}
-              </span>
+          <div className="flex items-center gap-3">
+            {pageTab === "staff" && canManageStaff ? (
+              <Button className="gap-2" onClick={() => setIsCreateStaffOpen(true)}>
+                <Plus className="size-4" />
+                New Staff Profile
+              </Button>
             ) : null}
-          </button>
+          </div>
+        </section>
 
-          <button
-            aria-pressed={activeTab === "departments"}
-            className={`border-b-2 py-4 px-1 text-sm font-medium transition-colors flex items-center gap-2 ${
-              activeTab === "departments"
-                ? "border-primary text-primary"
-                : "border-transparent text-muted-foreground hover:border-gray-300 hover:text-foreground"
-            }`}
-            onClick={() => setActiveTab("departments")}
-            type="button"
-          >
-            <Building2 className="size-4" />
-            Departments
-            {departmentsQuery.isError ? (
-              <span className="ml-1 rounded-full bg-muted px-2 py-0.5 text-xs">Unavailable</span>
-            ) : departmentsQuery.data ? (
-              <span className="ml-1 rounded-full bg-muted px-2 py-0.5 text-xs">
-                {departmentsQuery.data.meta.total}
-              </span>
-            ) : null}
-          </button>
-        </nav>
-      </div>
+        {/* Note: Horizontal tabs removed - navigation now in portal sidebar */}
 
-      {/* Tab 1: Staff & Teachers Directory */}
-      {activeTab === "staff" && (
+      {/* Staff & Teachers Directory */}
+      {pageTab === "staff" && (
         <section aria-labelledby="staff-directory-heading" className="space-y-4">
           <Card className="shadow-none">
             <CardContent className="space-y-5 p-4 sm:p-5">
@@ -486,8 +446,8 @@ export function StaffPage() {
         </section>
       )}
 
-      {/* Tab 2: Departments Directory */}
-      {activeTab === "departments" && (
+      {/* Departments Directory - Hidden from sidebar navigation */}
+      {false && (
         <section aria-labelledby="departments-heading" className="space-y-4">
           <Card className="shadow-none">
             <CardContent className="space-y-5 p-4 sm:p-5">
@@ -546,14 +506,14 @@ export function StaffPage() {
                         <tr><td colSpan={4}><RequestLoading /></td></tr>
                       ) : departmentsQuery.isError ? (
                         <tr><td colSpan={4}><RequestError error={departmentsQuery.error} /></td></tr>
-                      ) : departmentsQuery.data.data.length === 0 ? (
+                      ) : departmentsQuery.data?.data.length === 0 ? (
                         <tr>
                           <td className="px-4 py-12 text-center text-sm text-muted-foreground" colSpan={4}>
                             No departments found.
                           </td>
                         </tr>
-                      ) : (
-                        departmentsQuery.data.data.map((dept) => (
+                      ) : departmentsQuery.data?.data ? (
+                        departmentsQuery.data!.data.map((dept) => (
                           <tr className="border-t" key={dept.id}>
                             <td className="px-4 py-3 font-medium text-foreground">{dept.name}</td>
                             <td className="px-4 py-3 text-muted-foreground">
@@ -587,28 +547,30 @@ export function StaffPage() {
                             </td>
                           </tr>
                         ))
-                      )}
+                      ) : null}
                     </tbody>
                   </table>
                 </div>
               </div>
-              {!departmentsQuery.isError && !departmentsQuery.isPending && (
+              {!departmentsQuery.isError && !departmentsQuery.isPending && departmentsQuery.data ? (() => {
+                const data = departmentsQuery.data!;
+                return (
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <p aria-live="polite" className="text-xs text-muted-foreground">
                     Showing{" "}
-                    {departmentsQuery.data.meta.total === 0 ? 0 : departmentsQuery.data.meta.offset + 1}–
-                    {departmentsQuery.data.meta.offset + departmentsQuery.data.data.length} of{" "}
-                    {departmentsQuery.data.meta.total} departments.
+                    {data.meta.total === 0 ? 0 : data.meta.offset + 1}–
+                    {data.meta.offset + data.data.length} of{" "}
+                    {data.meta.total} departments.
                   </p>
                   <div className="flex items-center gap-2">
                     <Button
-                      disabled={departmentsQuery.data.meta.offset === 0}
+                      disabled={data.meta.offset === 0}
                       onClick={() => {
-                        setDepartmentPageSize(departmentsQuery.data.meta.limit);
+                        setDepartmentPageSize(data.meta.limit);
                         setDepartmentOffset(
                           Math.max(
                             0,
-                            departmentsQuery.data.meta.offset - departmentsQuery.data.meta.limit,
+                            data.meta.offset - data.meta.limit,
                           ),
                         );
                       }}
@@ -619,13 +581,13 @@ export function StaffPage() {
                     </Button>
                     <Button
                       disabled={
-                        departmentsQuery.data.meta.offset + departmentsQuery.data.data.length >=
-                        departmentsQuery.data.meta.total
+                        data.meta.offset + data.data.length >=
+                        data.meta.total
                       }
                       onClick={() => {
-                        setDepartmentPageSize(departmentsQuery.data.meta.limit);
+                        setDepartmentPageSize(data.meta.limit);
                         setDepartmentOffset(
-                          departmentsQuery.data.meta.offset + departmentsQuery.data.meta.limit,
+                          data.meta.offset + data.meta.limit,
                         );
                       }}
                       size="sm"
@@ -635,7 +597,8 @@ export function StaffPage() {
                     </Button>
                   </div>
                 </div>
-              )}
+                );
+              })() : null}
             </CardContent>
           </Card>
         </section>
@@ -686,7 +649,8 @@ export function StaffPage() {
           open={Boolean(deactivatingDepartment)}
         />
       )}
-    </div>
+      </div>
+    </StaffPortalLayout>
   );
 }
 

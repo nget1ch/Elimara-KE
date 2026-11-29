@@ -33,12 +33,11 @@ ON CONFLICT (key) DO NOTHING;
 
 -- Step 2: Grant staff.assignment.manage to all active principal_headteacher roles.
 -- Verified role key: 'principal_headteacher' (from SCHOOL_LEADERSHIP_ROLE_KEYS in contracts.ts).
-INSERT INTO school_role_permissions (school_id, role_id, permission_key, created_at)
+INSERT INTO school_role_permissions (school_id, role_id, permission_key)
 SELECT
   sr.school_id,
   sr.id,
-  'staff.assignment.manage',
-  now()
+  'staff.assignment.manage'
 FROM school_roles sr
 WHERE sr.key = 'principal_headteacher'
   AND sr.active = true

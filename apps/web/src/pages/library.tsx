@@ -2,8 +2,8 @@
 import { useState, useEffect } from "react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { useAuth } from "@/hooks/useAuth";
-import { BookOpen, Clock, BarChart2, Users } from "lucide-react";
+import { useAuth } from "@/app/auth-provider";
+import { LibraryPortalLayout, type LibraryPortalTabId } from "@/components/layout/library-portal-layout";
 
 // Mock data types
 interface Book {
@@ -23,8 +23,9 @@ interface Reservation {
 }
 
 export default function LibraryPage() {
-  const { permissions } = useAuth();
-  const [activeTab, setActiveTab] = useState("catalog");
+  const { school } = useAuth();
+  const permissions = new Set(school?.permissions ?? []);
+  const [activeTab, setActiveTab] = useState<LibraryPortalTabId>("catalogue");
   const [loading, setLoading] = useState(true);
   const [books, setBooks] = useState<Book[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
@@ -57,66 +58,23 @@ export default function LibraryPage() {
   }, []);
 
   // Permission helpers
-  const canViewCatalog = permissions?.includes("library.catalog.view");
-  const canViewCirculation = permissions?.includes("library.circulation.view");
-  const canViewReservations = permissions?.includes("library.reservations.view");
-  const canViewReports = permissions?.includes("library.reports.view");
+  const canViewCatalog = permissions.has("library.catalog.view");
+  const canViewCirculation = permissions.has("library.circulation.view");
+  const canViewReservations = permissions.has("library.reservations.view");
+  const canViewReports = permissions.has("library.reports.view");
+
+  // Map activeTab to actual section names for content display
+  const displaySection = activeTab === "catalogue" ? "catalog" : activeTab === "checkouts" ? "circulation" : activeTab;
 
   return (
-    <div className="p-8 bg-slate-50 min-h-screen">
-      <header className="mb-8">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Library</h1>
-      </header>
+    <LibraryPortalLayout
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+    >
       <div className="space-y-6">
-        <div role="tablist" className="inline-flex h-10 items-center justify-center rounded-md bg-white p-1 border border-slate-200/80 shadow-xs">
-          {canViewCatalog && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "catalog"}
-              onClick={() => setActiveTab("catalog")}
-              className={`inline-flex items-center gap-2 rounded-sm px-3 py-1.5 text-sm font-medium ${activeTab === "catalog" ? "bg-slate-100 text-slate-900" : "text-slate-600"}`}
-            >
-              <BookOpen className="h-4 w-4 text-indigo-600" /> Catalog
-            </button>
-          )}
-          {canViewCirculation && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "circulation"}
-              onClick={() => setActiveTab("circulation")}
-              className={`inline-flex items-center gap-2 rounded-sm px-3 py-1.5 text-sm font-medium ${activeTab === "circulation" ? "bg-slate-100 text-slate-900" : "text-slate-600"}`}
-            >
-              <Clock className="h-4 w-4 text-indigo-600" /> Circulation
-            </button>
-          )}
-          {canViewReservations && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "reservations"}
-              onClick={() => setActiveTab("reservations")}
-              className={`inline-flex items-center gap-2 rounded-sm px-3 py-1.5 text-sm font-medium ${activeTab === "reservations" ? "bg-slate-100 text-slate-900" : "text-slate-600"}`}
-            >
-              <Users className="h-4 w-4 text-indigo-600" /> Reservations
-            </button>
-          )}
-          {canViewReports && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "reports"}
-              onClick={() => setActiveTab("reports")}
-              className={`inline-flex items-center gap-2 rounded-sm px-3 py-1.5 text-sm font-medium ${activeTab === "reports" ? "bg-slate-100 text-slate-900" : "text-slate-600"}`}
-            >
-              <BarChart2 className="h-4 w-4 text-indigo-600" /> Reports
-            </button>
-          )}
-        </div>
 
         {/* Catalog Tab */}
-        {canViewCatalog && activeTab === "catalog" && (
+        {canViewCatalog && (displaySection === "catalog") && (
           <div role="tabpanel" className="space-y-4">
             {loading ? (
               <div className="animate-pulse space-y-2">
@@ -142,8 +100,8 @@ export default function LibraryPage() {
           </div>
         )}
 
-        {/* Circulation Tab */}
-        {canViewCirculation && activeTab === "circulation" && (
+        {/* Circulation/Checkouts Tab */}
+        {canViewCirculation && (displaySection === "circulation") && (
           <div role="tabpanel" className="space-y-4">
             {loading ? (
               <div className="animate-pulse space-y-2">
@@ -170,7 +128,7 @@ export default function LibraryPage() {
         )}
 
         {/* Reservations Tab */}
-        {canViewReservations && activeTab === "reservations" && (
+        {canViewReservations && (displaySection === "reservations") && (
           <div role="tabpanel" className="space-y-4">
             {loading ? (
               <div className="animate-pulse space-y-2">
@@ -197,7 +155,7 @@ export default function LibraryPage() {
         )}
 
         {/* Reports Tab */}
-        {canViewReports && activeTab === "reports" && (
+        {canViewReports && (displaySection === "reports") && (
           <div role="tabpanel" className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Example analytics cards – max 3 data points per card */}
             <Card className="bg-white border-slate-200/80 shadow-xs p-4">
@@ -227,6 +185,6 @@ export default function LibraryPage() {
           </div>
         )}
       </div>
-    </div>
+    </LibraryPortalLayout>
   );
 }

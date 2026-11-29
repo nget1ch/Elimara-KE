@@ -88,7 +88,7 @@ function writePortalStorage(portalId: PortalId, userId?: string, schoolId?: stri
 }
 
 export function ActivePortalProvider({ children }: { children: ReactNode }) {
-  const { user, school } = useAuth();
+  const { user, school, loading } = useAuth();
   const userId = user?.id;
   const schoolId = school?.id;
 
@@ -99,8 +99,10 @@ export function ActivePortalProvider({ children }: { children: ReactNode }) {
   const prevUserIdRef = useRef<string | undefined>(userId);
   const prevSchoolIdRef = useRef<string | undefined>(schoolId);
 
-  // Clear when user logs out or user changes
+  // Restore or clear when auth finishes loading, user logs out, or user changes
   useEffect(() => {
+    if (loading) return;
+
     const prevUserId = prevUserIdRef.current;
     prevUserIdRef.current = userId;
 
@@ -114,8 +116,15 @@ export function ActivePortalProvider({ children }: { children: ReactNode }) {
       // User changed to a different authenticated user! Prevent inheriting prior selection
       setActivePortalIdState(null);
       clearPortalStorage();
+      return;
     }
-  }, [userId]);
+
+    // Auth finished loading with a valid user: restore stored portal if valid for user & school
+    const restored = readValidStoredPortal(userId, schoolId);
+    if (restored) {
+      setActivePortalIdState(restored);
+    }
+  }, [loading, userId, schoolId]);
 
   // Reset or revalidate when school context changes
   useEffect(() => {

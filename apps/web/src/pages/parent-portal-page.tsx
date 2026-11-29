@@ -20,9 +20,10 @@ import {
   Wallet,
   Zap,
 } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useMemo, useState, useEffect } from "react";
 import { useSearchParams } from "react-router";
 import { type CurrentUser, useAuth } from "@/app/auth-provider";
+import { ParentPortalLayout, type ParentPortalTabId } from "@/components/layout/parent-portal-layout";
 import { ParentChildAttendanceSection } from "@/components/dashboard/parent-child-attendance-section";
 import { FormField } from "@/components/students/form-field";
 import { Badge } from "@/components/ui/badge";
@@ -126,8 +127,13 @@ function ParentPortal() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [payFeesOpen, setPayFeesOpen] = useState(false);
   const [statementOpen, setStatementOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<ParentPortalTabId>("dashboard");
 
   const section = (searchParams.get("section") as ParentPortalSection) || "dashboard";
+
+  useEffect(() => {
+    setActiveTab((section as unknown as ParentPortalTabId) || "dashboard");
+  }, [section]);
 
   function setSection(next: ParentPortalSection) {
     setSearchParams((prev) => {
@@ -185,52 +191,12 @@ function ParentPortal() {
   ).split(" ")[0];
 
   return (
-    <div className="space-y-6">
-      {/* Mobile Tab Navigation for Context Switching */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:hidden border-b">
-        <Button
-          size="sm"
-          variant={section === "dashboard" ? "default" : "outline"}
-          onClick={() => setSection("dashboard")}
-        >
-          Dashboard
-        </Button>
-        <Button
-          size="sm"
-          variant={section === "children" ? "default" : "outline"}
-          onClick={() => setSection("children")}
-        >
-          My Children
-        </Button>
-        <Button
-          size="sm"
-          variant={section === "fees" ? "default" : "outline"}
-          onClick={() => setSection("fees")}
-        >
-          School Fees
-        </Button>
-        <Button
-          size="sm"
-          variant={section === "learning" ? "default" : "outline"}
-          onClick={() => setSection("learning")}
-        >
-          Learning
-        </Button>
-        <Button
-          size="sm"
-          variant={section === "updates" ? "default" : "outline"}
-          onClick={() => setSection("updates")}
-        >
-          Updates
-        </Button>
-        <Button
-          size="sm"
-          variant={section === "communication" ? "default" : "outline"}
-          onClick={() => setSection("communication")}
-        >
-          Communication
-        </Button>
-      </div>
+    <ParentPortalLayout
+      activeTab={activeTab as ParentPortalTabId}
+      onTabChange={(tab) => setSection(tab as unknown as ParentPortalSection)}
+    >
+      <div className="space-y-6">
+        {/* Mobile navigation removed - portal sidebar handles all navigation */}
 
       {section === "dashboard" && (
         <ParentDashboardView
@@ -295,7 +261,8 @@ function ParentPortal() {
           setPayFeesOpen(true);
         }}
       />
-    </div>
+      </div>
+    </ParentPortalLayout>
   );
 }
 
@@ -737,9 +704,9 @@ function ParentDashboardView({
           </ul>
         </CardContent>
       </Card>
-    </div>
-  );
-}
+      </div>
+    );
+  }
 
 // ─── ATTENDANCE SUMMARY CARD ────────────────────────────────────────────────
 

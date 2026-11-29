@@ -8,4 +8,7 @@ coverage/
 .DS_Store
 Thumbs.db
 .vscode/
+backups/
+test-results/
+playwright-report/
 elimara-docs-diff.txt

@@ -7,12 +7,10 @@ import {
   CheckCircle2,
   Clock,
   FileBarChart,
-  FileCheck,
   FileText,
   FolderKanban,
   GraduationCap,
   Layers,
-  LayoutDashboard,
   LineChart,
   ListChecks,
   Pencil,
@@ -68,16 +66,6 @@ export type PortalTabId =
   | "results"
   | "reporting"
   | "admin";
-
-const portalTabs = [
-  { id: "overview", label: "Dashboard", icon: LayoutDashboard },
-  { id: "organisation", label: "Academic Organisation", icon: Layers },
-  { id: "teaching", label: "Teaching & Learning", icon: BookOpen },
-  { id: "assessments", label: "Assessment & Exams", icon: FileCheck },
-  { id: "results", label: "Results & Progress", icon: Award },
-  { id: "reporting", label: "Monitoring & Reports", icon: LineChart },
-  { id: "admin", label: "Administration & Audit", icon: Settings },
-] as const;
 
 export function AcademicPortal() {
   const { school } = useAuth();

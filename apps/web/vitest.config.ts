@@ -17,6 +17,7 @@ export default defineConfig(({ mode }) => {
     test: {
       clearMocks: true,
       environment: "jsdom",
+      exclude: ["**/node_modules/**", "**/dist/**", "e2e/**"],
       restoreMocks: true,
     },
   });

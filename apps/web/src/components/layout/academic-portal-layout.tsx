@@ -9,8 +9,8 @@ import {
   Settings,
   User,
 } from "lucide-react";
-import { ReactNode, useState } from "react";
-import { Link, useLocation } from "react-router";
+import type { ReactNode } from "react";
+import { useState } from "react";
 import { useAuth } from "@/app/auth-provider";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";

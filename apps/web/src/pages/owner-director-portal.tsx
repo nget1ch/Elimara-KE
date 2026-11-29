@@ -17,6 +17,7 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { useAuth } from "@/app/auth-provider";
+import { LeadershipPortalLayout, type LeadershipPortalTabId } from "@/components/layout/leadership-portal-layout";
 import { RequestError } from "@/components/api/request-state";
 import {
   type OversightDataState,
@@ -332,6 +333,7 @@ export function OwnerDirectorPortal() {
   const [section, setSection] = useState<OwnerSection>(
     () => ownerSections.find((s) => s.id === sectionParam)?.id ?? "dashboard",
   );
+  const [activeTab, setActiveTab] = useState<LeadershipPortalTabId>("dashboard");
 
   useEffect(() => {
     if (sectionParam) {
@@ -339,6 +341,10 @@ export function OwnerDirectorPortal() {
       if (match) setSection(match.id);
     }
   }, [sectionParam]);
+
+  useEffect(() => {
+    setActiveTab(section as LeadershipPortalTabId);
+  }, [section]);
 
   const [academicYearId, setAcademicYearId] = useState("");
   const [termId, setTermId] = useState("");
@@ -394,30 +400,14 @@ export function OwnerDirectorPortal() {
   const hasExistingReports = canReadAnyReport;
 
   return (
-    <div className="space-y-6">
-      <nav aria-label="School Owner portal sections" className="overflow-x-auto pb-1">
-        <div className="flex min-w-max gap-2 border-b" role="tablist">
-          {ownerSections.map(({ id, label, icon: Icon }) => (
-            <button
-              aria-controls={`owner-panel-${id}`}
-              aria-selected={section === id}
-              className={`inline-flex items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium transition-colors ${
-                section === id
-                  ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-              id={`owner-tab-${id}`}
-              key={id}
-              onClick={() => setSection(id)}
-              role="tab"
-              type="button"
-            >
-              <Icon aria-hidden="true" className="size-4" />
-              {label}
-            </button>
-          ))}
-        </div>
-      </nav>
+    <LeadershipPortalLayout
+      activeTab={activeTab}
+      onTabChange={(tab) => {
+        setSection(tab as OwnerSection);
+      }}
+    >
+      <div className="space-y-6">
+        {/* Horizontal tabs removed - navigation now in portal sidebar */}
 
       <section
         aria-labelledby={`owner-tab-${section}`}
@@ -1089,6 +1079,7 @@ export function OwnerDirectorPortal() {
       <p className="sr-only" aria-live="polite">
         {ownerSections.find((item) => item.id === section)?.label} section selected.
       </p>
-    </div>
+      </div>
+    </LeadershipPortalLayout>
   );
 }

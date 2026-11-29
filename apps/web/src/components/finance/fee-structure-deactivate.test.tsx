@@ -117,19 +117,6 @@ describe("Finance fee structure list", () => {
   ];
 
   async function renderFinance() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <FinancePage />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-  // Wait for the Fee structures tab to appear before clicking
-  const feeTab = await screen.findByRole("button", { name: "Fee structures" });
-  fireEvent.click(feeTab);
-}
-
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={queryClient}>
@@ -138,7 +125,9 @@ describe("Finance fee structure list", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Fee structures" }));
+    // Wait for the Fee structures tab to appear before clicking
+    const feeTab = await screen.findByRole("button", { name: "Fee structures" });
+    fireEvent.click(feeTab);
   }
 
   beforeEach(() => {

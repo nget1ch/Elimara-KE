@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ComponentType, lazy, Suspense, useEffect } from "react";
-import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
+import { type ComponentType, lazy, Suspense } from "react";
+import { Navigate, Route, Routes, useLocation } from "react-router";
 import { useAuth } from "@/app/auth-provider";
 import { RequestError } from "@/components/api/request-state";
 import { AppShell } from "@/components/layout/app-shell";
@@ -12,6 +12,8 @@ import {
   SchoolRoleContextLoader,
   useSchoolRoleContext,
 } from "@/components/leadership/school-leadership-route";
+import { getPortalLandingPath, getPortalSelectionOptions } from "@/lib/portal-landing";
+import { PortalSelection } from "@/components/portal-selection";
 import {
   PlatformRoleRoute,
   SuperadminAccessGate,
@@ -24,13 +26,11 @@ import {
   superadminNavigationItems,
   superadminOverviewNavigationItem,
 } from "@/config/superadmin-navigation";
+import { useActivePortal } from "@/context/active-portal-context";
 import { ApiClientError, apiRequest } from "@/lib/api/client";
-import { isAcademicDeanOnlyAccess } from "@/lib/api/academic-dean";
-import { isParentOnlyAccess } from "@/lib/api/parent-portal";
 import type { PlatformAccess } from "@/lib/api/platform-types";
-import { isStudentOnlyAccess } from "@/lib/api/student-portal";
-import { isTeacherOnlyAccess } from "@/lib/api/teaching";
 import { ProtectedRoute, PublicOnlyRoute } from "@/lib/auth/protected-route";
+import { getAuthorizedPortals } from "@/lib/portal-utils";
 import { PlaceholderPage } from "@/pages/placeholder-page";
 
 const AcademicsPage = lazy(() =>
@@ -130,41 +130,59 @@ export function isFinanceOnlyAccess(permissions: readonly string[] | undefined):
   );
 }
 
-/**
- * Checks if the authenticated user holds a leadership role and redirects them to their
- * dedicated executive dashboard. For all other school users, renders the standard dashboard.
- * This is kept as a separate component so the hook call is unconditional (Rules of Hooks).
- *
- * Renders DashboardPage immediately (non-blocking) and performs an imperative redirect once
- * the role context resolves — so regular staff see the dashboard without waiting for /access.
- */
-function LeadershipAwareDashboard() {
-  const roleContext = useSchoolRoleContext();
-  const navigate = useNavigate();
-
-  useEffect(() => {
-    if (roleContext.status === "loading") return;
-    const leadershipLanding = getLeadershipLandingPath(roleContext);
-    if (leadershipLanding) {
-      void navigate(leadershipLanding, { replace: true });
-    }
-  }, [roleContext, navigate]);
-
-  // Render the standard dashboard immediately; leadership users will be redirected once
-  // the role context resolves. This avoids a blocking loading state for regular staff.
-  return <DashboardPage />;
+/** An account whose permissions are staff/HR permissions (without teaching) works only in Staff. */
+export function isStaffOnlyAccess(permissions: readonly string[] | undefined): boolean {
+  const granted = permissions ?? [];
+  return (
+    granted.some(
+      (permission) => permission.startsWith("staff.") && permission !== "staff.teaching.read",
+    ) &&
+    granted.every(
+      (permission) =>
+        (permission.startsWith("staff.") && permission !== "staff.teaching.read") ||
+        permission === "reports.staff.read" ||
+        permission === "school.profile.read",
+    )
+  );
 }
 
-/** Portal-only accounts land on their workspace instead of the school dashboard. */
+/**
+ * Shared post-login landing decision.
+ *
+ * Waits for authoritative school role/access context to finish loading before redirecting,
+ * restores a previously selected portal only if still authorized, routes single-portal users
+ * directly to their portal, presents PortalSelection for multi-portal users, and falls back
+ * to the generic school dashboard otherwise.
+ */
 function DashboardEntry() {
   const { school } = useAuth();
-  if (isStudentOnlyAccess(school?.permissions)) return <Navigate to="/student" replace />;
-  if (isParentOnlyAccess(school?.permissions)) return <Navigate to="/parent" replace />;
-  if (isLibraryOnlyAccess(school?.permissions)) return <Navigate to="/library" replace />;
-  if (isFinanceOnlyAccess(school?.permissions)) return <Navigate to="/finance" replace />;
-  if (isAcademicDeanOnlyAccess(school?.permissions)) return <Navigate to="/academics" replace />;
-  if (isTeacherOnlyAccess(school?.permissions)) return <Navigate to="/teacher" replace />;
-  return <LeadershipAwareDashboard />;
+  const roleContext = useSchoolRoleContext();
+  const { activePortalId } = useActivePortal();
+
+  if (school && roleContext.status === "loading") {
+    return (
+      <div
+        aria-busy="true"
+        aria-live="polite"
+        className="flex min-h-48 items-center justify-center p-8 text-sm text-muted-foreground"
+      >
+        Loading workspace...
+      </div>
+    );
+  }
+
+  const landingPath = getPortalLandingPath(school?.permissions, roleContext, activePortalId);
+
+  if (landingPath) {
+    return <Navigate to={landingPath} replace />;
+  }
+
+  const selectablePortals = getPortalSelectionOptions(school?.permissions, roleContext);
+  if (selectablePortals.length > 1) {
+    return <PortalSelection portals={selectablePortals} />;
+  }
+
+  return <DashboardPage />;
 }
 const TimetablePage = lazy(() =>
   import("@/pages/timetable-page").then((module) => ({ default: module.TimetablePage })),

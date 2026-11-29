@@ -1,9 +1,11 @@
 import { BarChart3, BookOpen, CalendarDays, CheckSquare, FileBarChart, MessagesSquare, Users } from "lucide-react";
 import { Navigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/app/auth-provider";
 import { DashboardPageHeading } from "@/components/dashboard/dashboard-primitives";
 import { SummaryCard } from "@/components/dashboard/summary-card";
+import { TeachingPortalLayout, type TeachingPortalTabId } from "@/components/layout/teaching-portal-layout";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/data-states";
 import {
@@ -55,6 +57,7 @@ type TeacherSection =
 export function TeacherPortalPage() {
   const { school } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [activeTab, setActiveTab] = useState<TeachingPortalTabId>("dashboard");
   const permissions = new Set(school?.permissions ?? []);
 
   const canTeach = permissions.has("staff.teaching.read");
@@ -100,17 +103,31 @@ export function TeacherPortalPage() {
       ? urlSection
       : "dashboard";
 
+  useEffect(() => {
+    if (["dashboard", "timetable", "tasks", "notices", "classes", "students", "attendance", "marks"].includes(activeSection)) {
+      setActiveTab(activeSection as TeachingPortalTabId);
+    }
+  }, [activeSection]);
+
   if (!canTeach) {
     return <Navigate to="/dashboard" replace />;
   }
 
   return (
-    <div className="space-y-6">
-      <DashboardPageHeading
-        eyebrow="Teaching workspace"
-        title="Teacher Portal"
-        description="Manage your classes, lessons, students, and assessments all in one place."
-      />
+    <TeachingPortalLayout
+      activeTab={activeTab as TeachingPortalTabId}
+      onTabChange={(tab) => {
+        const params = new URLSearchParams(searchParams);
+        params.set("section", tab);
+        setSearchParams(params);
+      }}
+    >
+      <div className="space-y-6">
+        <DashboardPageHeading
+          eyebrow="Teaching workspace"
+          title="Teacher Portal"
+          description="Manage your classes, lessons, students, and assessments all in one place."
+        />
 
       {/* Dashboard Section */}
       {activeSection === "dashboard" && (
@@ -2338,7 +2355,8 @@ export function TeacherPortalPage() {
           </div>
         </section>
       )}
-    </div>
+      </div>
+    </TeachingPortalLayout>
   );
 }
 

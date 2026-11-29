@@ -50,7 +50,6 @@ SELECT
   sr.id,
   'staff.teaching.read'
 FROM school_roles sr
-FROM school_roles sr
 WHERE sr.key IN ('principal_headteacher', 'deputy_headteacher')
 AND sr.active = true
 ON CONFLICT (school_id, role_id, permission_key) DO NOTHING;

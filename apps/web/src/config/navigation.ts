@@ -511,26 +511,18 @@ export function getVisibleSchoolNavigationItems(
   branchPermissions: readonly string[] = [],
 ) {
   if (hasParentPortalAccess(access?.permissions) || isParentOnlyAccess(access?.permissions)) {
-    return navigationItems.filter(
-      (item) => item.href === "/dashboard" || item.href === "/parent",
-    );
+    return navigationItems.filter((item) => item.href === "/parent");
   }
 
   if (isTeacherOnlyAccess(access?.permissions)) {
     return navigationItems.filter(
-      (item) =>
-        item.href === "/dashboard" ||
-        item.href === "/teacher" ||
-        item.portalId === "teacher",
+      (item) => item.href === "/teacher" || item.portalId === "teacher",
     );
   }
 
   if (isAcademicDeanOnlyAccess(access?.permissions)) {
     return navigationItems.filter(
-      (item) =>
-        item.href === "/dashboard" ||
-        item.href === "/academics" ||
-        item.portalId === "academics",
+      (item) => item.href === "/academics" || item.portalId === "academics",
     );
   }
 

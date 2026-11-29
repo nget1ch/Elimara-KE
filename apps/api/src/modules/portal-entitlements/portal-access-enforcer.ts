@@ -72,7 +72,9 @@ export class PortalAccessEnforcer {
     // Step 4: Check if any user role maps to this portal
     let userHasPortalRole = false;
     for (const grant of roleGrants) {
-      const mappedPortal = ROLE_TO_PORTAL_MAPPING[grant.role.key as keyof typeof ROLE_TO_PORTAL_MAPPING];
+      const mappedPortal =
+        ROLE_TO_PORTAL_MAPPING[grant.role.key as keyof typeof ROLE_TO_PORTAL_MAPPING] ??
+        (grant.role.key === "parent" ? "PARENT" : null);
       if (mappedPortal === portalKey) {
         userHasPortalRole = true;
         break;
