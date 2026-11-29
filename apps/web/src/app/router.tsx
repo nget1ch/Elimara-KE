@@ -6,7 +6,6 @@ import { RequestError } from "@/components/api/request-state";
 import { AppShell } from "@/components/layout/app-shell";
 import { SuperadminShell } from "@/components/layout/superadmin-shell";
 import {
-  getLeadershipLandingPath,
   LeadershipDashboardRouteElement,
   leadershipDashboardRoutes,
   SchoolRoleContextLoader,
@@ -30,7 +29,6 @@ import { useActivePortal } from "@/context/active-portal-context";
 import { ApiClientError, apiRequest } from "@/lib/api/client";
 import type { PlatformAccess } from "@/lib/api/platform-types";
 import { ProtectedRoute, PublicOnlyRoute } from "@/lib/auth/protected-route";
-import { getAuthorizedPortals } from "@/lib/portal-utils";
 import { PlaceholderPage } from "@/pages/placeholder-page";
 
 const AcademicsPage = lazy(() =>

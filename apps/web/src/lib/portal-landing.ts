@@ -9,8 +9,6 @@
 
 import type { SchoolRoleContext } from "@/lib/auth/school-role-context";
 import { getAuthorizedPortals } from "@/lib/portal-utils";
-import { holdsSchoolLeadershipRole } from "@/lib/auth/school-role-context";
-import { getLeadershipLandingPath } from "@/components/leadership/school-leadership-route";
 
 /**
  * Determines the correct landing path for an authenticated user.
@@ -42,6 +40,8 @@ export function getPortalLandingPath(
     if (restoredPortal?.href) {
       return restoredPortal.href;
     }
+    // If we tried to restore but couldn't find it, return null (don't auto-redirect to something else)
+    return null;
   }
 
   // Filter to portals with dedicated routes (excludes modular navigation portals like school-admin, hr)
@@ -49,7 +49,7 @@ export function getPortalLandingPath(
     (portal) => portal.hasDedicatedRoute && portal.href,
   );
 
-  // Rule 2: Single portal user - land directly on their portal
+  // Rule 2: Single portal user - land directly on their portal (only when not restoring)
   if (portalsWithRoutes.length === 1) {
     return portalsWithRoutes[0].href;
   }
@@ -70,21 +70,17 @@ export function shouldShowPortalSelection(
   roleContext?: SchoolRoleContext,
   activePortalId?: string | null,
 ): boolean {
-  // If there's a valid landing path, don't show portal selection
+  // If there's a valid landing path (single portal or restored), don't show portal selection
   if (getPortalLandingPath(permissions, roleContext, activePortalId)) {
     return false;
   }
 
-  // If we cleared the restored portal but there are multiple portals, show selection
-  if (activePortalId) {
-    const authorizedPortals = getAuthorizedPortals(permissions, undefined, roleContext);
-    const portalsWithRoutes = authorizedPortals.filter(
-      (portal) => portal.hasDedicatedRoute && portal.href,
-    );
-    return portalsWithRoutes.length > 1;
-  }
-
-  return false;
+  // Otherwise, check if user has multiple portals - if so, show selection
+  const authorizedPortals = getAuthorizedPortals(permissions, undefined, roleContext);
+  const portalsWithRoutes = authorizedPortals.filter(
+    (portal) => portal.hasDedicatedRoute && portal.href,
+  );
+  return portalsWithRoutes.length > 1;
 }
 
 /**
