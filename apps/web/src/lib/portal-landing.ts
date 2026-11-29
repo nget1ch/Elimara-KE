@@ -29,8 +29,12 @@ export function getPortalLandingPath(
   roleContext?: SchoolRoleContext,
   activePortalId?: string | null,
 ): string | null {
+  // Extract server-issued primary role key for non-leadership users (presentation only).
+  const primaryRoleKey =
+    roleContext?.status === "resolved" ? roleContext.rawPrimaryRoleKey : undefined;
+
   // Get all authorized portals for this user
-  const authorizedPortals = getAuthorizedPortals(permissions, undefined, roleContext);
+  const authorizedPortals = getAuthorizedPortals(permissions, primaryRoleKey ?? undefined, roleContext);
 
   // Rule 1: Try to restore previously active portal if still authorized and has a route
   if (activePortalId) {
@@ -49,12 +53,37 @@ export function getPortalLandingPath(
     (portal) => portal.hasDedicatedRoute && portal.href,
   );
 
-  // Rule 2: Single portal user - land directly on their portal (only when not restoring)
+  // Rule 2: If user has a primary role, prefer landing on that role's portal (single-role user priority)
+  if (primaryRoleKey && portalsWithRoutes.length > 0) {
+    const primaryRolePortal = portalsWithRoutes.find(
+      (portal) => {
+        // Map primary role key to portal id
+        const normalizedRole = primaryRoleKey.toLowerCase().replace(/[._]/g, "-");
+        return portal.id === normalizedRole ||
+               portal.id === "finance" && (primaryRoleKey === "finance.officer" || primaryRoleKey === "finance") ||
+               portal.id === "library" && (primaryRoleKey === "librarian" || primaryRoleKey === "library") ||
+               portal.id === "registrar" && primaryRoleKey === "registrar" ||
+               portal.id === "teacher" && primaryRoleKey === "teacher" ||
+               portal.id === "parent" && primaryRoleKey === "parent" ||
+               portal.id === "student" && primaryRoleKey === "student" ||
+               portal.id === "headteacher" && primaryRoleKey === "principal_headteacher" ||
+               portal.id === "deputy-headteacher" && primaryRoleKey === "deputy_headteacher" ||
+               portal.id === "school-owner-director" && (primaryRoleKey === "school_owner_director" || primaryRoleKey === "school-owner-director") ||
+               portal.id === "academics" && (primaryRoleKey === "academic-dean" || primaryRoleKey === "academics");
+      }
+    );
+
+    if (primaryRolePortal?.href) {
+      return primaryRolePortal.href;
+    }
+  }
+
+  // Rule 3: Single portal user - land directly on their portal
   if (portalsWithRoutes.length === 1) {
     return portalsWithRoutes[0].href;
   }
 
-  // Rule 3 & 4: Multi-portal user or no portals with routes - return null for portal selection or dashboard
+  // Rule 4: Multi-portal user or no portals with routes - return null for portal selection or dashboard
   return null;
 }
 
@@ -70,17 +99,22 @@ export function shouldShowPortalSelection(
   roleContext?: SchoolRoleContext,
   activePortalId?: string | null,
 ): boolean {
-  // If there's a valid landing path (single portal or restored), don't show portal selection
+  // If there's a valid landing path (single portal or restored or primary role), don't show portal selection
   if (getPortalLandingPath(permissions, roleContext, activePortalId)) {
     return false;
   }
 
   // Otherwise, check if user has multiple portals - if so, show selection
-  const authorizedPortals = getAuthorizedPortals(permissions, undefined, roleContext);
+  // This should only be true for multi-role users (e.g., School Admin) without a primary role
+  const primaryRoleKey =
+    roleContext?.status === "resolved" ? roleContext.rawPrimaryRoleKey : undefined;
+  const authorizedPortals = getAuthorizedPortals(permissions, primaryRoleKey ?? undefined, roleContext);
   const portalsWithRoutes = authorizedPortals.filter(
     (portal) => portal.hasDedicatedRoute && portal.href,
   );
-  return portalsWithRoutes.length > 1;
+
+  // Only show selection if no primary role AND multiple portals
+  return !primaryRoleKey && portalsWithRoutes.length > 1;
 }
 
 /**
@@ -90,6 +124,8 @@ export function getPortalSelectionOptions(
   permissions: readonly string[] = [],
   roleContext?: SchoolRoleContext,
 ) {
-  const authorizedPortals = getAuthorizedPortals(permissions, undefined, roleContext);
+  const primaryRoleKey =
+    roleContext?.status === "resolved" ? roleContext.rawPrimaryRoleKey : undefined;
+  const authorizedPortals = getAuthorizedPortals(permissions, primaryRoleKey ?? undefined, roleContext);
   return authorizedPortals.filter((portal) => portal.hasDedicatedRoute && portal.href);
 }

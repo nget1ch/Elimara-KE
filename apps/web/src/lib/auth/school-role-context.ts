@@ -42,6 +42,14 @@ export type SchoolRoleContext =
       roles: readonly SchoolRoleGrant[];
       /** Server-chosen landing role. Presentation and navigation only; never authorization. */
       landingRoleKey: SchoolLeadershipRoleKey | null;
+      /**
+       * Raw `presentation.primaryRoleKey` from the server for non-leadership roles
+       * (e.g. "finance.officer", "registrar", "librarian").
+       * Presentation and portal-routing only; never used for authorization decisions.
+       * Null when the server omits the field or the key is a leadership role (those are
+       * already represented in `landingRoleKey`).
+       */
+      rawPrimaryRoleKey: string | null;
     };
 
 export const unavailableSchoolRoleContext: SchoolRoleContext = { status: "unavailable" };
@@ -99,6 +107,7 @@ export function parseSchoolRoleContext(
   }
 
   let landingRoleKey: SchoolLeadershipRoleKey | null = null;
+  let rawPrimaryRoleKey: string | null = null;
   if (data.presentation !== undefined) {
     if (!isRecord(data.presentation)) return invalid;
     const primary = data.presentation.primaryRoleKey;
@@ -108,10 +117,13 @@ export function parseSchoolRoleContext(
       roles.some((role) => role.key === primary && role.scope.type === "school")
     ) {
       landingRoleKey = primary;
+    } else if (typeof primary === "string" && primary.trim().length > 0) {
+      // Non-leadership primary role key – preserved for portal routing only, never authorization.
+      rawPrimaryRoleKey = primary.trim();
     }
   }
 
-  return { status: "resolved", schoolId: selectedSchoolId, roles, landingRoleKey };
+  return { status: "resolved", schoolId: selectedSchoolId, roles, landingRoleKey, rawPrimaryRoleKey };
 }
 
 /** True only for a resolved context holding the leadership role at school-wide scope. */

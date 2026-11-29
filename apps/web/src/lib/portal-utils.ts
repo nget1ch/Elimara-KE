@@ -107,8 +107,17 @@ export function getAuthorizedPortals(
   }
 
   // 6. Registrar / Student Records: requires registrar guardian/transfer/status permissions
+  // `guardians.profile.read` alone does NOT grant Registrar access when the user's primary role
+  // already resolves to a different portal (e.g. finance.officer needs guardian data for billing,
+  // but that is not a Registrar function). The standalone shortcut is only applied when no
+  // authoritative primaryRoleKey maps to another portal.
+  const primaryPortalId = primaryRoleKey ? normalizePortalId(primaryRoleKey) : null;
+  const primaryRoleIsNonRegistrar =
+    primaryPortalId !== null && primaryPortalId !== "registrar";
   if (
-    (!granted.has("portal.children.read") && granted.has("guardians.profile.read")) ||
+    (!primaryRoleIsNonRegistrar &&
+      !granted.has("portal.children.read") &&
+      granted.has("guardians.profile.read")) ||
     granted.has("students.transfer.read") ||
     primaryRoleKey === "registrar"
   ) {
