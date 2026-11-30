@@ -111,7 +111,40 @@ export function getAuthorizedPortals(
   // already resolves to a different portal (e.g. finance.officer needs guardian data for billing,
   // but that is not a Registrar function). The standalone shortcut is only applied when no
   // authoritative primaryRoleKey maps to another portal.
-  const primaryPortalId = primaryRoleKey ? normalizePortalId(primaryRoleKey) : null;
+
+  let primaryPortalId = primaryRoleKey ? normalizePortalId(primaryRoleKey) : null;
+
+  // If primaryRoleKey is missing, infer primary role from permission pattern to prevent
+  // incorrectly adding Registrar for single-role users like Finance Officer with guardians.profile.read
+  if (!primaryPortalId && primaryRoleKey === null) {
+    // Check if user has finance-only permission pattern (finance.* + minimal read-only)
+    const financeOnly = Array.from(granted).every(
+      (p) =>
+        p.startsWith("finance.") ||
+        p === "reports.finance.read" ||
+        p === "academics.configuration.read" ||
+        p === "guardians.profile.read" // For billing purposes, not registrar
+    ) && Array.from(granted).some((p) => p.startsWith("finance."));
+
+    if (financeOnly) {
+      primaryPortalId = "finance";
+    }
+
+    // Check if user has library-only permission pattern
+    const libraryOnly = Array.from(granted).every((p) => p.startsWith("library.")) && granted.size > 0;
+    if (!primaryPortalId && libraryOnly) {
+      primaryPortalId = "library";
+    }
+
+    // Check if user has teacher-only permission pattern (staff.teaching.read without other staff permissions)
+    const teacherOnly =
+      granted.has("staff.teaching.read") &&
+      !Array.from(granted).some((p) => p.startsWith("staff.") && p !== "staff.teaching.read");
+    if (!primaryPortalId && teacherOnly) {
+      primaryPortalId = "teacher";
+    }
+  }
+
   const primaryRoleIsNonRegistrar =
     primaryPortalId !== null && primaryPortalId !== "registrar";
   if (
