@@ -1,0 +1,21 @@
+{
+  "name": "elimara",
+  "private": true,
+  "packageManager": "pnpm@12.14.0",
+  "scripts": {
+    "build": "corepack pnpm --filter @elimara/database build && corepack pnpm --filter @elimara/api build && corepack pnpm --filter @elimara/web build",
+    "dev": "corepack pnpm --filter @elimara/api dev",
+    "dev:web": "corepack pnpm --filter @elimara/web dev",
+    "dev:all": "corepack pnpm --parallel --filter @elimara/api --filter @elimara/web dev",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "lint": "biome lint .",
+    "test": "corepack pnpm --filter @elimara/api test",
+    "test:integration": "corepack pnpm --filter @elimara/api test:integration",
+    "typecheck": "corepack pnpm --filter @elimara/database typecheck && corepack pnpm --filter @elimara/api typecheck && corepack pnpm --filter @elimara/web typecheck"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.2.4",
+    "typescript": "^5.9.2"
+  }
+}
