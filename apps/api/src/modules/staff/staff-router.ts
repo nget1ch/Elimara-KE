@@ -105,7 +105,8 @@ export function createStaffRouter(
   const router = Router();
   const authenticate = requireAuthentication(authService, config);
   const csrf = requireCsrf(config);
-  const portalAccess = requirePortalAccess(prisma, "SCHOOL_ADMIN");
+  // Staff management is the HR workspace as well as part of School Admin.
+  const portalAccess = requirePortalAccess(prisma, ["SCHOOL_ADMIN", "HR"]);
 
   router.get(
     "/schools/:schoolId/departments",

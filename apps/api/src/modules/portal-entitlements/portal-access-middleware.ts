@@ -17,8 +17,15 @@ import { PortalAccessEnforcer } from "./portal-access-enforcer.js";
  *
  * Returns 403 FORBIDDEN with generic message if portal access is denied.
  * Does not expose internal subscription state or entitlement details to unauthorized users.
+ *
+ * A list of portals allows a module shared by several portals (e.g. Staff, used by School Admin
+ * and HR): access is granted when the user can enter any one of them.
  */
-export function requirePortalAccess(prisma: PrismaClient, portalKey: PortalKey): RequestHandler {
+export function requirePortalAccess(
+  prisma: PrismaClient,
+  portalKeys: PortalKey | readonly PortalKey[],
+): RequestHandler {
+  const keys: readonly PortalKey[] = typeof portalKeys === "string" ? [portalKeys] : portalKeys;
   return async (request, response, next) => {
     try {
       const auth = response.locals.auth;
@@ -41,9 +48,16 @@ export function requirePortalAccess(prisma: PrismaClient, portalKey: PortalKey):
       }
 
       const enforcer = new PortalAccessEnforcer(prisma);
-      const result = await enforcer.checkPortalAccess(auth.user.id, schoolId, portalKey);
+      let allowed = false;
+      for (const key of keys) {
+        const result = await enforcer.checkPortalAccess(auth.user.id, schoolId, key);
+        if (result.allowed) {
+          allowed = true;
+          break;
+        }
+      }
 
-      if (!result.allowed) {
+      if (!allowed) {
         // Return generic 403 for all denial reasons
         // Do not expose internal subscription state or entitlement details
         throw new ApiError(403, "PORTAL_ACCESS_DENIED", "Access to this portal is not available.");

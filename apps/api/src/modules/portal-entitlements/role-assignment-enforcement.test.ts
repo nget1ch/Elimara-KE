@@ -1,5 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { ROLE_TO_PORTAL_MAPPING, PortalAwareRoleAssignmentEnforcer, RoleAssignmentEnforcementError } from "./role-assignment-enforcement.js";
+import { isValidPortalKey } from "@elimara/database";
+import {
+  ROLE_TO_PORTAL_MAPPING,
+  PortalAwareRoleAssignmentEnforcer,
+  RoleAssignmentEnforcementError,
+  SHARED_MODULE_ROLES,
+} from "./role-assignment-enforcement.js";
 
 /**
  * Mock Prisma client for testing without database access.
@@ -30,7 +36,7 @@ describe("PortalAwareRoleAssignmentEnforcer", () => {
   });
 
   describe("Role mappings", () => {
-    it("confirms six portal-specific role mappings", () => {
+    it("confirms the portal-specific role mappings", () => {
       expect(ROLE_TO_PORTAL_MAPPING).toEqual({
         school_admin: "SCHOOL_ADMIN",
         school_owner_director: "DIRECTOR",
@@ -38,7 +44,38 @@ describe("PortalAwareRoleAssignmentEnforcer", () => {
         deputy_headteacher: "DEPUTY_HEADTEACHER",
         finance_officer: "FINANCE",
         teacher: "TEACHER",
+        librarian: "LIBRARIAN",
+        hr_manager: "HR",
+        academic_dean: "ACADEMICS",
       });
+    });
+
+    it("classifies the Admissions Officer as a shared-module role", () => {
+      expect(SHARED_MODULE_ROLES.has("admissions_officer")).toBe(true);
+      expect(enforcer.getRolePortalMapping("admissions_officer")).toBeNull();
+    });
+
+    it("allows assigning the Admissions Officer without any portal entitlement", async () => {
+      mockClient.subscriptionCount = 0; // even with no plan at all
+
+      await expect(
+        enforcer.validateRoleAssignment("school-123", "admissions_officer"),
+      ).resolves.toBeUndefined();
+    });
+
+    it.each([
+      ["librarian", "LIBRARIAN"],
+      ["hr_manager", "HR"],
+      ["academic_dean", "ACADEMICS"],
+    ])("allows assigning %s when the %s portal is enabled and rejects it when denied", async (roleKey, portalKey) => {
+      mockClient.subscriptionCount = 1;
+      mockClient.subscription = { entitlements: { [portalKey]: true } };
+      await expect(enforcer.validateRoleAssignment("school-123", roleKey)).resolves.toBeUndefined();
+
+      mockClient.overrides = { deny: { id: "o-1", portalKey, action: "DENY" } };
+      await expect(enforcer.validateRoleAssignment("school-123", roleKey)).rejects.toThrow(
+        expect.objectContaining({ code: "PORTAL_NOT_ENTITLED" }),
+      );
     });
 
     it("rejects unknown role identifiers", async () => {
@@ -211,7 +248,7 @@ describe("PortalAwareRoleAssignmentEnforcer", () => {
     it("all role mappings reference valid portals", () => {
       for (const [roleKey, portalKey] of Object.entries(ROLE_TO_PORTAL_MAPPING)) {
         if (portalKey !== null) {
-          expect(portalKey in { SCHOOL_ADMIN: 1, DIRECTOR: 1, HEADTEACHER: 1, DEPUTY_HEADTEACHER: 1, FINANCE: 1, TEACHER: 1 }).toBe(
+          expect(isValidPortalKey(portalKey)).toBe(
             true,
             `Role "${roleKey}" maps to invalid portal "${portalKey}"`,
           );

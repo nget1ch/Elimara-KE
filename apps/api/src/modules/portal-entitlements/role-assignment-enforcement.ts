@@ -15,6 +15,9 @@ export const ROLE_TO_PORTAL_MAPPING: Record<string, PortalKey | null> = {
   deputy_headteacher: "DEPUTY_HEADTEACHER",
   finance_officer: "FINANCE",
   teacher: "TEACHER",
+  librarian: "LIBRARIAN",
+  hr_manager: "HR",
+  academic_dean: "ACADEMICS",
 };
 
 /**
@@ -23,8 +26,9 @@ export const ROLE_TO_PORTAL_MAPPING: Record<string, PortalKey | null> = {
  * Portal entitlement enforcement does not apply to these roles.
  */
 export const SHARED_MODULE_ROLES = new Set<string>([
-  // If any roles are explicitly classified as shared-only (e.g., generic staff roles),
-  // add them here. Currently empty; all known existing roles map to portals.
+  // Admissions and student records are shared modules (also used by School Admin) and are not
+  // gated by a portal entitlement, so the Admissions Officer is a shared-module role.
+  "admissions_officer",
 ]);
 
 export class RoleAssignmentEnforcementError extends Error {
