@@ -65,10 +65,44 @@ describe("getVisibleSchoolNavigationItems", () => {
     ["guardian records", ["students.profile.read", "guardians.profile.read"]],
     ["transfer records", ["students.profile.read", "students.transfer.read"]],
   ])("keeps the registrar dashboard for registrar %s", (_label, permissions) => {
-    const hrefs = getVisibleSchoolNavigationItems({ permissions }).map((item) => item.href);
+    const hrefs = getVisibleSchoolNavigationItems({ permissions }, [], ["registrar"]).map(
+      (item) => item.href,
+    );
 
     expect(hrefs).toContain("/registrar");
     expect(hrefs).toContain("/students");
+  });
+
+  it.each([
+    ["guardian records", ["students.profile.read", "guardians.profile.read"]],
+    ["transfer records", ["students.profile.read", "students.transfer.read"]],
+  ])(
+    "hides the registrar dashboard for %s when the school does not have Registrar enabled",
+    (_label, permissions) => {
+      const hrefs = getVisibleSchoolNavigationItems({ permissions }).map((item) => item.href);
+
+      expect(hrefs).not.toContain("/registrar");
+      expect(hrefs).toContain("/students");
+    },
+  );
+
+  it("never shows the registrar dashboard to a Finance user holding guardian reads", () => {
+    const hrefs = getVisibleSchoolNavigationItems(
+      { permissions: ["finance.fees.read", "finance.payments.read", "guardians.profile.read"] },
+      [],
+      ["registrar"],
+    ).map((item) => item.href);
+
+    expect(hrefs).toContain("/finance");
+    expect(hrefs).not.toContain("/registrar");
+  });
+
+  it("keeps Finance navigation identical whether Registrar is enabled or not", () => {
+    const permissions = ["finance.fees.read", "finance.payments.read", "finance.reports.read"];
+    const disabled = getVisibleSchoolNavigationItems({ permissions });
+    const enabled = getVisibleSchoolNavigationItems({ permissions }, [], ["registrar"]);
+
+    expect(enabled).toEqual(disabled);
   });
 
   it("does not expose Students without the student profile read permission", () => {
@@ -100,10 +134,18 @@ describe("getVisibleSchoolNavigationItems", () => {
 
   it("shows Student Transfers for a server-granted branch read permission", () => {
     expect(
+      getVisibleSchoolNavigationItems(
+        { permissions: [] },
+        ["students.transfer.read"],
+        ["registrar"],
+      ).map((item) => item.href),
+    ).toEqual(["/dashboard", "/registrar", "/student-transfers"]);
+    // Without Registrar provisioned, the shared transfers module stays; the portal does not.
+    expect(
       getVisibleSchoolNavigationItems({ permissions: [] }, ["students.transfer.read"]).map(
         (item) => item.href,
       ),
-    ).toEqual(["/dashboard", "/registrar", "/student-transfers"]);
+    ).toEqual(["/dashboard", "/student-transfers"]);
   });
 
   it("does not expose feature navigation for unknown permission keys", () => {

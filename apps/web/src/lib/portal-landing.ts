@@ -9,6 +9,7 @@
 
 import type { SchoolRoleContext } from "@/lib/auth/school-role-context";
 import { getAuthorizedPortals } from "@/lib/portal-utils";
+import type { PortalId } from "@/lib/portal-ids";
 
 /**
  * Determines the correct landing path for an authenticated user.
@@ -29,13 +30,19 @@ export function getPortalLandingPath(
   permissions: readonly string[] = [],
   roleContext?: SchoolRoleContext,
   activePortalId?: string | null,
+  enabledOptionalPortals: readonly PortalId[] = [],
 ): string | null {
   // Extract server-issued primary role key for non-leadership users (presentation only).
   const primaryRoleKey =
     roleContext?.status === "resolved" ? roleContext.rawPrimaryRoleKey : undefined;
 
   // Get all authorized portals for this user
-  const authorizedPortals = getAuthorizedPortals(permissions, primaryRoleKey ?? undefined, roleContext);
+  const authorizedPortals = getAuthorizedPortals(
+    permissions,
+    primaryRoleKey ?? undefined,
+    roleContext,
+    enabledOptionalPortals,
+  );
 
   // Rule 1: Try to restore previously active portal if still authorized and has a route
   if (activePortalId) {
@@ -132,16 +139,22 @@ export function shouldShowPortalSelection(
   permissions: readonly string[] = [],
   roleContext?: SchoolRoleContext,
   activePortalId?: string | null,
+  enabledOptionalPortals: readonly PortalId[] = [],
 ): boolean {
   // If there's a valid landing path, don't show portal selection
-  if (getPortalLandingPath(permissions, roleContext, activePortalId)) {
+  if (getPortalLandingPath(permissions, roleContext, activePortalId, enabledOptionalPortals)) {
     return false;
   }
 
   // Otherwise, check if user has multiple portals - if so, show selection
   const primaryRoleKey =
     roleContext?.status === "resolved" ? roleContext.rawPrimaryRoleKey : undefined;
-  const authorizedPortals = getAuthorizedPortals(permissions, primaryRoleKey ?? undefined, roleContext);
+  const authorizedPortals = getAuthorizedPortals(
+    permissions,
+    primaryRoleKey ?? undefined,
+    roleContext,
+    enabledOptionalPortals,
+  );
   const portalsWithRoutes = authorizedPortals.filter(
     (portal) => portal.hasDedicatedRoute && portal.href,
   );
@@ -155,9 +168,15 @@ export function shouldShowPortalSelection(
 export function getPortalSelectionOptions(
   permissions: readonly string[] = [],
   roleContext?: SchoolRoleContext,
+  enabledOptionalPortals: readonly PortalId[] = [],
 ) {
   const primaryRoleKey =
     roleContext?.status === "resolved" ? roleContext.rawPrimaryRoleKey : undefined;
-  const authorizedPortals = getAuthorizedPortals(permissions, primaryRoleKey ?? undefined, roleContext);
+  const authorizedPortals = getAuthorizedPortals(
+    permissions,
+    primaryRoleKey ?? undefined,
+    roleContext,
+    enabledOptionalPortals,
+  );
   return authorizedPortals.filter((portal) => portal.hasDedicatedRoute && portal.href);
 }

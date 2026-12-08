@@ -375,6 +375,8 @@ export {
   PORTAL_KEYS,
   SCHOOL_PORTALS,
   isValidPortalKey,
+  OPTIONAL_PORTAL_KEYS,
+  isOptionalPortalKey,
   type PortalKey,
   type ProductStatus,
   type ImplementationStatus,

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { PageHeader } from "@/components/layout/page-header";
 import { PlatformSchoolDetailsSheet } from "@/components/superadmin/platform-school-details-sheet";
+import { PlatformSchoolOptionalPortals } from "@/components/superadmin/platform-school-optional-portals";
 import { PlatformSchoolRegistrationPanel } from "@/components/superadmin/platform-school-registration-panel";
 import { usePlatformAccess } from "@/components/superadmin/superadmin-access-gate";
 import { Badge } from "@/components/ui/badge";
@@ -235,6 +236,8 @@ export function PlatformSchoolDetailsPage() {
               )}
             </CardContent>
           </Card>
+
+          <PlatformSchoolOptionalPortals canManage={canManageSchool} schoolId={school.id} />
 
           <section aria-labelledby="registration-heading" className="scroll-mt-20" id="registration">
             <h2 className="mb-3 text-lg font-semibold" id="registration-heading">

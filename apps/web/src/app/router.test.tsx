@@ -51,9 +51,18 @@ function renderAppRouter(path: string, showCurrentPath = false) {
   );
 }
 
-function mockIdentity(schools: unknown[]) {
+function mockIdentity(schools: unknown[], options: { registrarEnabled?: boolean } = {}) {
   fetchMock.mockImplementation(async (input) => {
     const url = String(input);
+    const entitlements = url.match(/\/schools\/([^/]+)\/portal-entitlements$/);
+    if (entitlements && options.registrarEnabled !== undefined) {
+      return jsonResponse(200, {
+        data: {
+          schoolId: entitlements[1],
+          optionalPortals: [{ key: "REGISTRAR", enabled: options.registrarEnabled }],
+        },
+      });
+    }
     if (url.endsWith("/auth/me")) {
       return jsonResponse(200, {
         data: { user: { id: "user-1", email: "user@example.test" } },
@@ -630,13 +639,16 @@ describe("AppRouter dashboard entry", () => {
   });
 
   it("keeps the Registrar / Student Records label for viewers who can change student records", async () => {
-    mockIdentity([
-      {
-        id: "school-1",
-        name: "Authorized School",
-        permissions: ["students.profile.read", "students.profile.update"],
-      },
-    ]);
+    mockIdentity(
+      [
+        {
+          id: "school-1",
+          name: "Authorized School",
+          permissions: ["students.profile.read", "students.profile.update"],
+        },
+      ],
+      { registrarEnabled: true },
+    );
 
     renderAppRouter("/dashboard");
 
@@ -670,13 +682,16 @@ describe("AppRouter dashboard entry", () => {
   });
 
   it("opens the permission-scoped Student Records dashboard from its navigation link", async () => {
-    mockIdentity([
-      {
-        id: "school-1",
-        name: "Authorized School",
-        permissions: ["students.profile.read", "guardians.profile.read"],
-      },
-    ]);
+    mockIdentity(
+      [
+        {
+          id: "school-1",
+          name: "Authorized School",
+          permissions: ["students.profile.read", "guardians.profile.read"],
+        },
+      ],
+      { registrarEnabled: true },
+    );
 
     renderAppRouter("/dashboard", true);
 
@@ -689,6 +704,53 @@ describe("AppRouter dashboard entry", () => {
     expect(await screen.findByText("Student Records dashboard content")).toBeTruthy();
     expect(await screen.findByText("Current route: /registrar")).toBeTruthy();
   });
+
+  it("closes the Registrar portal route when the school has not enabled Registrar", async () => {
+    mockIdentity(
+      [
+        {
+          id: "school-1",
+          name: "Authorized School",
+          permissions: ["students.profile.read", "guardians.profile.read", "students.transfer.read"],
+        },
+      ],
+      { registrarEnabled: false },
+    );
+
+    renderAppRouter("/registrar");
+
+    expect(await screen.findByText("Portal not available")).toBeTruthy();
+    expect(screen.queryByText("Student Records dashboard content")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Student Records Dashboard" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Registrar / Student Records" })).toBeNull();
+  });
+
+  it.each([true, false])(
+    "lands a Finance user holding guardian reads on Finance only (Registrar enabled: %s)",
+    async (registrarEnabled) => {
+      mockIdentity(
+        [
+          {
+            id: "school-1",
+            name: "Authorized School",
+            permissions: [
+              "finance.fees.read",
+              "finance.payments.read",
+              "finance.reports.read",
+              "guardians.profile.read",
+            ],
+          },
+        ],
+        { registrarEnabled },
+      );
+
+      renderAppRouter("/dashboard", true);
+
+      expect(await screen.findByText("Current route: /finance")).toBeTruthy();
+      expect(screen.queryByText("Registrar / Student Records")).toBeNull();
+      expect(screen.queryByRole("link", { name: "Student Records Dashboard" })).toBeNull();
+    },
+  );
 
   it("redirects unauthenticated visitors to the login route", async () => {
     fetchMock.mockResolvedValueOnce(

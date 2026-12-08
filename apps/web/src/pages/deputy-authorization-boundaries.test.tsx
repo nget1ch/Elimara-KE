@@ -79,10 +79,22 @@ afterEach(() => {
 });
 
 describe("Deputy Headteacher authorization boundaries: navigation", () => {
-  it("shows the Deputy's school modules and no finance, library, admissions or settings", () => {
+  it("hides the Registrar dashboard from the Deputy when the school has not enabled Registrar", () => {
     const hrefs = getVisibleSchoolNavigationItems({ permissions: deputyBaseline }).map(
       (item) => item.href,
     );
+
+    expect(hrefs).not.toContain("/registrar");
+    expect(hrefs).toContain("/students");
+  });
+
+  it("shows the Deputy's school modules and no finance, library, admissions or settings", () => {
+    // School with the optional Registrar portal provisioned.
+    const hrefs = getVisibleSchoolNavigationItems(
+      { permissions: deputyBaseline },
+      [],
+      ["registrar"],
+    ).map((item) => item.href);
 
     for (const href of [
       "/dashboard",

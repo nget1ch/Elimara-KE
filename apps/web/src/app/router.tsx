@@ -12,6 +12,11 @@ import {
   useSchoolRoleContext,
 } from "@/components/leadership/school-leadership-route";
 import { getPortalLandingPath, getPortalSelectionOptions } from "@/lib/portal-landing";
+import {
+  OptionalPortalLoader,
+  useEnabledOptionalPortals,
+  useOptionalPortals,
+} from "@/lib/auth/optional-portals";
 import { PortalSelection } from "@/components/portal-selection";
 import {
   PlatformRoleRoute,
@@ -156,8 +161,10 @@ function DashboardEntry() {
   const { school } = useAuth();
   const roleContext = useSchoolRoleContext();
   const { activePortalId } = useActivePortal();
+  const optionalPortals = useOptionalPortals();
+  const enabledOptionalPortals = useEnabledOptionalPortals();
 
-  if (school && roleContext.status === "loading") {
+  if (school && (roleContext.status === "loading" || optionalPortals.status === "loading")) {
     return (
       <div
         aria-busy="true"
@@ -169,18 +176,56 @@ function DashboardEntry() {
     );
   }
 
-  const landingPath = getPortalLandingPath(school?.permissions, roleContext, activePortalId);
+  const landingPath = getPortalLandingPath(
+    school?.permissions,
+    roleContext,
+    activePortalId,
+    enabledOptionalPortals,
+  );
 
   if (landingPath) {
     return <Navigate to={landingPath} replace />;
   }
 
-  const selectablePortals = getPortalSelectionOptions(school?.permissions, roleContext);
+  const selectablePortals = getPortalSelectionOptions(
+    school?.permissions,
+    roleContext,
+    enabledOptionalPortals,
+  );
   if (selectablePortals.length > 1) {
     return <PortalSelection portals={selectablePortals} />;
   }
 
   return <DashboardPage />;
+}
+
+/**
+ * Registrar / Student Records is an optional portal provisioned per school by the Superadmin.
+ * When the school does not have it, the portal route is closed regardless of permissions.
+ * Presentation only: the underlying student-record APIs remain server-authorized.
+ */
+function RegistrarPortalRoute() {
+  const optionalPortals = useOptionalPortals();
+  if (optionalPortals.status === "loading") {
+    return (
+      <div
+        aria-busy="true"
+        aria-live="polite"
+        className="flex min-h-48 items-center justify-center p-8 text-sm text-muted-foreground"
+      >
+        Loading workspace...
+      </div>
+    );
+  }
+  if (!optionalPortals.enabled.includes("registrar")) {
+    return (
+      <UnauthorizedState
+        description="The Registrar / Student Records portal is not enabled for this school."
+        title="Portal not available"
+      />
+    );
+  }
+  return <RegistrarDashboardPage />;
 }
 const TimetablePage = lazy(() =>
   import("@/pages/timetable-page").then((module) => ({ default: module.TimetablePage })),
@@ -255,7 +300,7 @@ const pageRoutes = [
   { href: "/student", component: StudentPortalPage },
   { href: "/parent", component: ParentPortalPage },
   { href: "/admissions", component: AdmissionsPage },
-  { href: "/registrar", component: RegistrarDashboardPage },
+  { href: "/registrar", component: RegistrarPortalRoute },
   { href: "/students", component: StudentsPage },
   { href: "/student-transfers", component: StudentTransfersPage },
   { href: "/academics", component: AcademicPortalPage },
@@ -417,7 +462,9 @@ export function AppRouter() {
         <Route
           element={
             <SchoolRoleContextLoader>
-              <AppShell />
+              <OptionalPortalLoader>
+                <AppShell />
+              </OptionalPortalLoader>
             </SchoolRoleContextLoader>
           }
         >

@@ -4,6 +4,12 @@
  * Portal entitlements are configured per school via SchoolPortalEntitlementOverride.
  * Shared modules (Attendance, Assessments, Reports, Timetable, Calendar) are accessed
  * via permission checks only; never gated by portal entitlement.
+ *
+ * Provisioning:
+ * - Standard portals are enabled unless the school's plan or an override disables them.
+ * - Optional portals (OPTIONAL_PORTAL_KEYS) are disabled unless the school's plan lists them
+ *   as true or a Superadmin GRANT override enables them. An optional portal is never implied
+ *   by another portal's entitlement (e.g. FINANCE never grants REGISTRAR).
  */
 
 export const SCHOOL_PORTAL_CATALOGUE = {
@@ -125,6 +131,18 @@ export const SCHOOL_PORTALS = PORTAL_KEYS.filter(
  */
 export type ProductStatus = "current" | "planned" | "excluded";
 export type ImplementationStatus = "exists" | "planned" | "not-started";
+
+/**
+ * Portals a Superadmin provisions per school. They stay disabled unless explicitly enabled.
+ */
+export const OPTIONAL_PORTAL_KEYS: readonly PortalKey[] = ["REGISTRAR"];
+
+/**
+ * True when the portal must be explicitly provisioned for a school (fails closed by default).
+ */
+export function isOptionalPortalKey(value: unknown): value is PortalKey {
+  return isValidPortalKey(value) && OPTIONAL_PORTAL_KEYS.includes(value);
+}
 
 /**
  * Validate a portal key

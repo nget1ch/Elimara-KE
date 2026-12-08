@@ -34,6 +34,7 @@ import {
 } from "@/components/layout/workspace-navigation";
 import { Button } from "@/components/ui/button";
 import { getVisibleSchoolNavigationItems } from "@/config/navigation";
+import { useEnabledOptionalPortals } from "@/lib/auth/optional-portals";
 import { ownerSections } from "@/pages/owner-director-portal";
 import { useSchoolData } from "@/lib/api/school-data";
 import { hasParentPortalAccess, isParentOnlyAccess } from "@/lib/api/parent-portal";
@@ -361,6 +362,7 @@ export function AppShell() {
   const branchPermissions =
     branchAccessQuery.data?.data.flatMap((branch) => branch.permissions) ?? [];
   const roleContext = useSchoolRoleContext();
+  const enabledOptionalPortals = useEnabledOptionalPortals();
   const leadershipItems: WorkspaceNavigationItem[] = getLeadershipDashboardLinks(
     roleContext,
   ).map((link) => ({ label: link.label, href: link.path, icon: Building2 }));
@@ -396,7 +398,11 @@ export function AppShell() {
 
   const effectiveLeadershipItems = leadershipItems;
 
-  const navigation = getVisibleSchoolNavigationItems(school, branchPermissions);
+  const navigation = getVisibleSchoolNavigationItems(
+    school,
+    branchPermissions,
+    enabledOptionalPortals,
+  );
 
   const items = navigation;
 

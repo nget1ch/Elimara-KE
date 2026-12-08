@@ -124,6 +124,21 @@ function mockDetailsApi(
   let profile = initialProfile;
   fetchMock.mockImplementation(async (input, init) => {
     const url = String(input);
+    if (url.endsWith("/platform/schools/school-1/portal-entitlements")) {
+      return jsonResponse(200, {
+        data: {
+          schoolId: "school-1",
+          optionalPortals: [
+            {
+              key: "REGISTRAR",
+              displayName: "Registrar Portal",
+              enabled: false,
+              source: "SUBSCRIPTION",
+            },
+          ],
+        },
+      });
+    }
     if (
       url.endsWith("/platform/schools/school-1/registration") &&
       (init?.method === undefined || init.method === "GET")

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { getVisibleSchoolNavigationItems } from "./navigation";
 
-const studentsItem = (permissions: string[]) =>
-  getVisibleSchoolNavigationItems({ permissions }).find((item) => item.href === "/students");
+const studentsItem = (permissions: string[], enabledOptionalPortals = ["registrar" as const]) =>
+  getVisibleSchoolNavigationItems({ permissions }, [], enabledOptionalPortals).find(
+    (item) => item.href === "/students",
+  );
 
 describe("school navigation read-only labels", () => {
   it("names the student list plainly for viewers who cannot change student records", () => {
@@ -23,6 +25,13 @@ describe("school navigation read-only labels", () => {
 
     expect(item?.label).toBe("Registrar / Student Records");
     expect(item?.description).toBe("Manage enrolled student profiles and linked guardian records.");
+  });
+
+  it("does not present the Students list as the Registrar portal when Registrar is not enabled", () => {
+    const item = studentsItem(["students.profile.read", "students.profile.update"], []);
+
+    expect(item?.label).toBe("Students");
+    expect(item?.href).toBe("/students");
   });
 
   it("does not change which items are visible", () => {

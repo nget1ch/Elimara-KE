@@ -20,3 +20,5 @@ export {
 } from "./portal-access-enforcer.js";
 
 export { requirePortalAccess } from "./portal-access-middleware.js";
+
+export { createPortalEntitlementsRouter } from "./portal-entitlements-router.js";

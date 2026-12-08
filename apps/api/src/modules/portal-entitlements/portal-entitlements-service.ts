@@ -1,5 +1,10 @@
 import type { PrismaClient, Prisma } from "@elimara/database";
-import { SCHOOL_PORTAL_CATALOGUE, type PortalKey, isValidPortalKey } from "@elimara/database";
+import {
+  SCHOOL_PORTAL_CATALOGUE,
+  type PortalKey,
+  isOptionalPortalKey,
+  isValidPortalKey,
+} from "@elimara/database";
 
 /**
  * Result of portal entitlement resolution for a school.
@@ -107,8 +112,13 @@ export function resolvePortalEntitlement(
   }
 
   // Extract entitlement from subscription JSON
-  const entitlements = subscription.entitlements as Record<string, boolean>;
-  const isEntitled = entitlements[portalKey] ?? true; // Default to enabled if key not in plan
+  const entitlements = (subscription.entitlements ?? {}) as Record<string, unknown>;
+  const planValue = entitlements[portalKey];
+  // Standard portals default to enabled when the plan does not mention them.
+  // Optional portals (e.g. REGISTRAR) default to disabled: they must be provisioned explicitly
+  // by the plan (`true`) or by a Superadmin GRANT override, never implied by another portal.
+  const isEntitled =
+    typeof planValue === "boolean" ? planValue : !isOptionalPortalKey(portalKey);
 
   return {
     portalKey,

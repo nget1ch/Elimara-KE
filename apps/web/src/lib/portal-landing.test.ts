@@ -141,3 +141,48 @@ describe("Portal Landing Logic", () => {
     });
   });
 });
+
+describe("Registrar as an independent, optional portal", () => {
+  const financeWithGuardianRead = [
+    "finance.fees.read",
+    "finance.payments.read",
+    "finance.reports.read",
+    "guardians.profile.read",
+  ];
+  const registrarRecords = ["students.profile.read", "guardians.profile.read", "students.transfer.read"];
+
+  it("never offers Registrar when the school has not enabled it", () => {
+    const options = getPortalSelectionOptions([...registrarRecords, "finance.fees.read"]);
+    expect(options.map((p) => p.id)).not.toContain("registrar");
+    expect(getPortalLandingPath(registrarRecords)).toBeNull();
+  });
+
+  it("offers Registrar to registrar-record users when the school has enabled it", () => {
+    expect(getPortalLandingPath(registrarRecords, undefined, null, ["registrar"])).toBe("/registrar");
+  });
+
+  it.each([[[]], [["registrar" as const]]])(
+    "keeps a Finance user (with guardian reads) on Finance only, enabled portals: %j",
+    (enabled) => {
+      const options = getPortalSelectionOptions(financeWithGuardianRead, undefined, enabled);
+      expect(options.map((p) => p.id)).toEqual(["finance"]);
+      expect(getPortalLandingPath(financeWithGuardianRead, undefined, null, enabled)).toBe("/finance");
+      expect(shouldShowPortalSelection(financeWithGuardianRead, undefined, null, enabled)).toBe(false);
+    },
+  );
+
+  it("does not restore a remembered Registrar portal after the school disables it", () => {
+    expect(getPortalLandingPath(registrarRecords, undefined, "registrar", [])).toBeNull();
+    expect(getPortalLandingPath(registrarRecords, undefined, "registrar", ["registrar"])).toBe(
+      "/registrar",
+    );
+  });
+
+  it("presents Finance and Registrar as separate portals for a user who holds both", () => {
+    const both = [...registrarRecords, "finance.fees.read", "finance.payments.read"];
+    const ids = getPortalSelectionOptions(both, undefined, ["registrar"]).map((p) => p.id);
+    expect(ids).toContain("finance");
+    expect(ids).toContain("registrar");
+    expect(getPortalSelectionOptions(both, undefined, []).map((p) => p.id)).toEqual(["finance"]);
+  });
+});

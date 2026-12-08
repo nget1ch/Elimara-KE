@@ -103,16 +103,58 @@ describe("resolvePortalEntitlement", () => {
       });
     });
 
-    it("defaults to enabled if portal key not in subscription entitlements", () => {
+    it("defaults a standard portal to enabled if its key is not in subscription entitlements", () => {
+      const sub = createSubscription();
+      const result = resolvePortalEntitlement(TEST_SCHOOL_ID, "LIBRARIAN", sub, null, 1);
+
+      expect(result).toEqual({
+        portalKey: "LIBRARIAN",
+        enabled: true,
+        source: "SUBSCRIPTION",
+        overrideId: null,
+      });
+    });
+
+    it("defaults the optional REGISTRAR portal to disabled if its key is not in subscription entitlements", () => {
       const sub = createSubscription();
       const result = resolvePortalEntitlement(TEST_SCHOOL_ID, "REGISTRAR", sub, null, 1);
 
       expect(result).toEqual({
         portalKey: "REGISTRAR",
-        enabled: true,
+        enabled: false,
         source: "SUBSCRIPTION",
         overrideId: null,
       });
+    });
+
+    it("enables the optional REGISTRAR portal only when the plan lists it explicitly", () => {
+      const sub = createSubscription({ entitlements: { REGISTRAR: true } });
+      const result = resolvePortalEntitlement(TEST_SCHOOL_ID, "REGISTRAR", sub, null, 1);
+
+      expect(result.enabled).toBe(true);
+    });
+
+    it("does not derive REGISTRAR from FINANCE entitlement", () => {
+      const sub = createSubscription({ entitlements: { FINANCE: true } });
+
+      expect(resolvePortalEntitlement(TEST_SCHOOL_ID, "FINANCE", sub, null, 1).enabled).toBe(true);
+      expect(resolvePortalEntitlement(TEST_SCHOOL_ID, "REGISTRAR", sub, null, 1).enabled).toBe(
+        false,
+      );
+    });
+
+    it("enables REGISTRAR with a GRANT override and disables it with DENY, without touching FINANCE", () => {
+      const sub = createSubscription({ entitlements: { FINANCE: true } });
+      const grant = createOverride({ portalKey: "REGISTRAR", action: "GRANT" });
+      const deny = createOverride({ portalKey: "REGISTRAR", action: "DENY" });
+
+      expect(resolvePortalEntitlement(TEST_SCHOOL_ID, "REGISTRAR", sub, grant, 1).enabled).toBe(
+        true,
+      );
+      expect(resolvePortalEntitlement(TEST_SCHOOL_ID, "REGISTRAR", sub, deny, 1).enabled).toBe(
+        false,
+      );
+      expect(resolvePortalEntitlement(TEST_SCHOOL_ID, "FINANCE", sub, null, 1).enabled).toBe(true);
     });
   });
 

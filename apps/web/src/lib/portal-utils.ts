@@ -23,11 +23,14 @@ export interface AuthorizedPortal {
  * - Single module permissions do not grant leadership or whole-portal access.
  * - Fails closed when required authorization contracts are missing.
  * - School Owner and Director are normalized to 'school-owner-director'.
+ * - Optional portals (Registrar) appear only when the school has them provisioned
+ *   (`enabledOptionalPortals`, from the server's portal entitlements). Defaults to none.
  */
 export function getAuthorizedPortals(
   permissions: readonly string[] = [],
   primaryRoleKey?: string,
   roleContext?: SchoolRoleContext,
+  enabledOptionalPortals: readonly PortalId[] = [],
 ): AuthorizedPortal[] {
   const granted = new Set(permissions);
   const portals: AuthorizedPortal[] = [];
@@ -106,55 +109,27 @@ export function getAuthorizedPortals(
     }
   }
 
-  // 6. Registrar / Student Records: requires registrar guardian/transfer/status permissions
-  // `guardians.profile.read` alone does NOT grant Registrar access when the user's primary role
-  // already resolves to a different portal (e.g. finance.officer needs guardian data for billing,
-  // but that is not a Registrar function). The standalone shortcut is only applied when no
-  // authoritative primaryRoleKey maps to another portal.
-
-  let primaryPortalId = primaryRoleKey ? normalizePortalId(primaryRoleKey) : null;
-
-  // If primaryRoleKey is missing, infer primary role from permission pattern to prevent
-  // incorrectly adding Registrar for single-role users like Finance Officer with guardians.profile.read
-  if (!primaryPortalId && primaryRoleKey === null) {
-    // Check if user has finance-only permission pattern (finance.* + minimal read-only)
-    const financeOnly = Array.from(granted).every(
-      (p) =>
-        p.startsWith("finance.") ||
-        p === "reports.finance.read" ||
-        p === "academics.configuration.read" ||
-        p === "guardians.profile.read" // For billing purposes, not registrar
-    ) && Array.from(granted).some((p) => p.startsWith("finance."));
-
-    if (financeOnly) {
-      primaryPortalId = "finance";
-    }
-
-    // Check if user has library-only permission pattern
-    const libraryOnly = Array.from(granted).every((p) => p.startsWith("library.")) && granted.size > 0;
-    if (!primaryPortalId && libraryOnly) {
-      primaryPortalId = "library";
-    }
-
-    // Check if user has teacher-only permission pattern (staff.teaching.read without other staff permissions)
-    const teacherOnly =
-      granted.has("staff.teaching.read") &&
-      !Array.from(granted).some((p) => p.startsWith("staff.") && p !== "staff.teaching.read");
-    if (!primaryPortalId && teacherOnly) {
-      primaryPortalId = "teacher";
-    }
-  }
-
-  const primaryRoleIsNonRegistrar =
-    primaryPortalId !== null && primaryPortalId !== "registrar";
-  if (
-    (!primaryRoleIsNonRegistrar &&
+  // 6. Registrar / Student Records: an independent, optional portal.
+  // - The school must have Registrar provisioned (Superadmin per-school entitlement). It is
+  //   never implied by Finance or any other portal.
+  // - The user must hold Registrar record access. `guardians.profile.read` on its own is a
+  //   shared read (Finance uses it for billing, parents for their children), so it only counts
+  //   for users with no Finance permissions, no parent access, and no other primary portal.
+  if (enabledOptionalPortals.includes("registrar")) {
+    const primaryPortalId = primaryRoleKey ? normalizePortalId(primaryRoleKey) : null;
+    const holdsFinancePermissions = Array.from(granted).some((p) => p.startsWith("finance."));
+    const guardianReadCountsForRegistrar =
+      granted.has("guardians.profile.read") &&
       !granted.has("portal.children.read") &&
-      granted.has("guardians.profile.read")) ||
-    granted.has("students.transfer.read") ||
-    primaryRoleKey === "registrar"
-  ) {
-    addPortal("registrar");
+      !holdsFinancePermissions &&
+      (primaryPortalId === null || primaryPortalId === "registrar");
+    if (
+      granted.has("students.transfer.read") ||
+      primaryRoleKey === "registrar" ||
+      guardianReadCountsForRegistrar
+    ) {
+      addPortal("registrar");
+    }
   }
 
   // 7. Student Self-Service: portal.self.read (TD-3 contract)

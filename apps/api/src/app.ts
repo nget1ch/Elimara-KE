@@ -38,6 +38,7 @@ import type { LeadershipService } from "./modules/leadership/leadership-service.
 import { createLibraryRouter } from "./modules/library/library-router.js";
 import type { LibraryService } from "./modules/library/library-service.js";
 import { createPlatformAdminRouter } from "./modules/platform-admin/platform-admin-router.js";
+import { createPortalEntitlementsRouter } from "./modules/portal-entitlements/portal-entitlements-router.js";
 import type { PlatformAdminService } from "./modules/platform-admin/platform-admin-service.js";
 import { createSchoolConfigurationRouter } from "./modules/schools/school-configuration-router.js";
 import type { SchoolConfigurationService } from "./modules/schools/school-configuration-service.js";
@@ -212,6 +213,12 @@ export function createApp(config: AppConfig, dependencies: AppDependencies): Exp
       apiRouter.use(
         "/v1",
         createPlatformAdminRouter(dependencies.platformAdminService, dependencies.authService, config),
+      );
+    }
+    if (dependencies.prisma) {
+      apiRouter.use(
+        "/v1",
+        createPortalEntitlementsRouter(dependencies.authService, config, dependencies.prisma),
       );
     }
     if (dependencies.teachingService && dependencies.prisma) {

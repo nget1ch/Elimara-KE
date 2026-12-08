@@ -506,9 +506,28 @@ function isItemVisible(
   );
 }
 
+/**
+ * Registrar / Student Records is an optional portal: its dashboard is listed only when the
+ * school has it provisioned. Finance permissions never surface it: guardian reads count as
+ * Registrar access only for users without Finance permissions.
+ */
+function isRegistrarDashboardVisible(
+  granted: ReadonlySet<string>,
+  branchGranted: ReadonlySet<string>,
+  enabledOptionalPortals: readonly PortalId[],
+): boolean {
+  if (!enabledOptionalPortals.includes("registrar")) return false;
+  if (granted.has("students.transfer.read") || branchGranted.has("students.transfer.read")) {
+    return true;
+  }
+  const holdsFinancePermissions = Array.from(granted).some((p) => p.startsWith("finance."));
+  return granted.has("guardians.profile.read") && !holdsFinancePermissions;
+}
+
 export function getVisibleSchoolNavigationItems(
   access: SchoolNavigationAccess,
   branchPermissions: readonly string[] = [],
+  enabledOptionalPortals: readonly PortalId[] = [],
 ) {
   if (hasParentPortalAccess(access?.permissions) || isParentOnlyAccess(access?.permissions)) {
     return navigationItems.filter((item) => item.href === "/parent");
@@ -529,9 +548,25 @@ export function getVisibleSchoolNavigationItems(
   const granted = new Set(access?.permissions ?? []);
   const branchGranted = new Set(branchPermissions);
 
+  const registrarEnabled = enabledOptionalPortals.includes("registrar");
+
   const processItem = (item: NavigationItem): NavigationItem | null => {
     if (!isItemVisible(item, granted, branchGranted)) {
       return null;
+    }
+
+    if (
+      item.href === "/registrar" &&
+      !isRegistrarDashboardVisible(granted, branchGranted, enabledOptionalPortals)
+    ) {
+      return null;
+    }
+
+    // Shared student-records modules stay available by permission, but are not presented as
+    // the Registrar portal when the school does not have Registrar provisioned.
+    if (item.portalId === "registrar" && item.href !== "/registrar" && !registrarEnabled) {
+      const { readOnly, portalId: _portalId, ...shared } = item;
+      return readOnly ? { ...shared, label: readOnly.label, description: readOnly.description } : shared;
     }
 
     if (item.children) {
